@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only live Bitpin public-schema audit. Emits keys/types only, never raw values."""
+"""Read-only Bitpin schema audit; emits keys/types and a small public-field allowlist."""
 import json
 import sys
 import time
