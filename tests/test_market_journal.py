@@ -160,6 +160,31 @@ class MarketJournalTests(unittest.TestCase):
         self.assertEqual(state["written"], 3)
         self.assertFalse(state["order_authorized"])
 
+    def test_async_journal_orderly_restart_preserves_all_flushed_records(self):
+        from bitpin.market_journal import make_async_journal_sink
+
+        first_journal = self.make_journal()
+        first_sink = make_async_journal_sink(first_journal, "DOGE_USDT", max_queue=4)
+        for index in range(3):
+            first_sink({"kind": "websocket_public_trade",
+                        "payload": {"symbol": "DOGE_USDT", "id": "restart-%d" % index,
+                                    "price": "1"}})
+        self.assertEqual(first_sink.flush(timeout=2), 3)
+        self.assertEqual(first_sink.close(timeout=2), 3)
+
+        restarted = self.make_journal()
+        second_sink = make_async_journal_sink(restarted, "DOGE_USDT", max_queue=2)
+        second_sink({"kind": "websocket_public_trade",
+                     "payload": {"symbol": "DOGE_USDT", "id": "after-restart",
+                                 "price": "2"}})
+        self.assertEqual(second_sink.close(timeout=2), 1)
+
+        rows = self.read_records()
+        self.assertEqual(len(rows), 4)
+        self.assertEqual([row["payload"]["id"] for row in rows],
+                         ["restart-0", "restart-1", "restart-2", "after-restart"])
+        self.assertEqual(restarted.recovery_status, "clean")
+
     def test_bounded_async_sink_overflow_fails_closed(self):
         import threading
         from bitpin.market_journal import BoundedAsyncJournalSink
