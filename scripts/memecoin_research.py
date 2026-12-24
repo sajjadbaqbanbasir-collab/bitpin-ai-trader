@@ -177,6 +177,49 @@ def rank_active_memecoin_symbols(client, quote_assets=("USDT",), now=None,
     return tuple(item[0] for item in ranked[:max_symbols])
 
 
+def _install_bitpin_sdk_iso_timestamp_compat(core_parse, websocket_parse):
+    """Temporarily accept Bitpin ISO-8601 WebSocket timestamps in the official SDK.
+
+    The SDK's REST trade schema uses numeric seconds, while public WebSocket
+    publications may carry ISO-8601 strings. Keep the compatibility patch scoped
+    to this read-only research collection and restore the SDK functions afterward.
+    """
+    original_seconds_to_ms = core_parse.seconds_to_ms
+    original_ws_ms = websocket_parse._ms
+
+    def iso_fallback(value):
+        if isinstance(value, str):
+            return core_parse.iso_to_ms(value)
+        return None
+
+    def seconds_to_ms_compatible(value):
+        try:
+            return original_seconds_to_ms(value)
+        except (ValueError, TypeError):
+            converted = iso_fallback(value)
+            if converted is not None:
+                return converted
+            raise
+
+    def websocket_ms_compatible(value):
+        try:
+            return original_ws_ms(value)
+        except (ValueError, TypeError):
+            converted = iso_fallback(value)
+            if converted is not None:
+                return converted
+            raise
+
+    core_parse.seconds_to_ms = seconds_to_ms_compatible
+    websocket_parse._ms = websocket_ms_compatible
+
+    def restore():
+        core_parse.seconds_to_ms = original_seconds_to_ms
+        websocket_parse._ms = original_ws_ms
+
+    return restore
+
+
 def collect_public_trade_stream(client, quote_assets=("USDT",), max_symbols=12):
     """Subscribe to the most active Bitpin-listed meme markets concurrently.
 
@@ -244,14 +287,25 @@ def collect_public_trade_stream(client, quote_assets=("USDT",), max_symbols=12):
             )
             return trade_results, control
 
+    # The official SDK currently assumes numeric WebSocket timestamps. Bitpin
+    # public events can carry ISO-8601 timestamps, so adapt its two parsing
+    # entrypoints only for this bounded research session and always restore them.
+    from bitpin_sdk._core import parse as sdk_core_parse
+    from bitpin_sdk.ws import parse as sdk_ws_parse
+    restore_sdk_parsers = _install_bitpin_sdk_iso_timestamp_compat(
+        sdk_core_parse, sdk_ws_parse
+    )
     try:
-        results, ticker_control_result = asyncio.run(asyncio.wait_for(
-            collect_all(), timeout=PUBLIC_TRADE_STREAM_TIMEOUT + 10.0
-        ))
-    except Exception as exc:
-        detail = f"{type(exc).__name__}: {str(exc)[:160]}"
-        results = [(symbol, (), "unavailable", detail) for symbol in selected]
-        ticker_control_result = ("unavailable", detail)
+        try:
+            results, ticker_control_result = asyncio.run(asyncio.wait_for(
+                collect_all(), timeout=PUBLIC_TRADE_STREAM_TIMEOUT + 10.0
+            ))
+        except Exception as exc:
+            detail = f"{type(exc).__name__}: {str(exc)[:160]}"
+            results = [(symbol, (), "unavailable", detail) for symbol in selected]
+            ticker_control_result = ("unavailable", detail)
+    finally:
+        restore_sdk_parsers()
     cache = {symbol: (status, rows, error) for symbol, rows, status, error in results}
     first_symbol = selected[0]
     control_status, control_error = ticker_control_result
