@@ -1,0 +1,80 @@
+import unittest
+
+from bitpin.candle_analysis import analyze_multi_timeframe_candles
+
+
+class CandleAnalysisTests(unittest.TestCase):
+    NOW = 1790000000.0
+
+    def candles(self, timeframe, count=60, trend=1.0):
+        seconds = {"1m": 60, "5m": 300, "1h": 3600}[timeframe]
+        rows = []
+        for index in range(count):
+            close = 100.0 + index * trend
+            rows.append({
+                "ts": self.NOW - (count - index) * seconds,
+                "open": close - 0.25, "high": close + 1,
+                "low": close - 1, "close": close, "volume": 10 + index,
+            })
+        return rows
+
+    def test_multi_timeframe_ema_rsi_atr_and_trend_features(self):
+        data = {tf: self.candles(tf) for tf in ("1m", "5m", "1h")}
+        result = analyze_multi_timeframe_candles(data, self.NOW)
+        self.assertEqual(result["status"], "available")
+        self.assertEqual(result["trend_alignment"], "aligned")
+        for timeframe in ("1m", "5m", "1h"):
+            item = result["timeframes"][timeframe]
+            self.assertEqual(item["status"], "available")
+            self.assertEqual(item["trend"], "bullish")
+            self.assertIsNotNone(item["ema20"])
+            self.assertIsNotNone(item["ema50"])
+            self.assertIsNotNone(item["rsi14"])
+            self.assertIsNotNone(item["atr14_percent"])
+        self.assertFalse(result["order_authorized"])
+
+    def test_missing_timeframe_is_explicitly_unavailable(self):
+        result = analyze_multi_timeframe_candles(
+            {"1m": self.candles("1m")}, self.NOW
+        )
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual(result["timeframes"]["5m"]["status"], "unavailable")
+        self.assertEqual(result["trend_alignment"], "mixed_or_incomplete")
+
+    def test_partial_candle_is_not_used_and_old_data_is_stale(self):
+        rows = self.candles("1m")
+        rows.append({
+            "ts": self.NOW, "open": 200, "high": 201,
+            "low": 199, "close": 200, "volume": 1,
+        })
+        result = analyze_multi_timeframe_candles(
+            {tf: rows if tf == "1m" else self.candles(tf)
+             for tf in ("1m", "5m", "1h")}, self.NOW
+        )
+        self.assertEqual(result["timeframes"]["1m"]["closed_candle_count"], 60)
+        old = self.candles("1m")
+        old = [{**row, "ts": row["ts"] - 1000} for row in old]
+        stale = analyze_multi_timeframe_candles(
+            {"1m": old}, self.NOW
+        )
+        self.assertEqual(stale["timeframes"]["1m"]["status"], "stale")
+
+    def test_invalid_ohlc_and_duplicate_timestamps_are_reported(self):
+        rows = self.candles("1m")
+        rows.append(dict(rows[-1]))
+        rows.append({"ts": self.NOW - 60, "open": 10, "high": 5,
+                     "low": 7, "close": 8, "volume": 1})
+        result = analyze_multi_timeframe_candles({"1m": rows}, self.NOW)
+        item = result["timeframes"]["1m"]
+        self.assertEqual(item["duplicate_timestamp_count"], 1)
+        self.assertEqual(item["invalid_count"], 1)
+
+    def test_invalid_clock_is_rejected(self):
+        for value in (True, 0, -1, float("nan"), float("inf")):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    analyze_multi_timeframe_candles({}, value)
+
+
+if __name__ == "__main__":
+    unittest.main()
