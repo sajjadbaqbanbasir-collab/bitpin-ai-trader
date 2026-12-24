@@ -26,6 +26,10 @@ class MemecoinResearchReport:
     candidates: Tuple[Dict[str, Any], ...]
     errors: Tuple[Dict[str, str], ...]
     news_status: str
+    screened_count: int = 0
+    eligible_for_paper_count: int = 0
+    rejected_count: int = 0
+    error_count: int = 0
     execution_mode: str = "paper_only"
     order_authorized: bool = False
 
@@ -161,4 +165,12 @@ class MemecoinResearchCycle:
             candidates=tuple(results),
             errors=tuple(errors),
             news_status=news_risk.status,
+            screened_count=len(results),
+            eligible_for_paper_count=sum(
+                1 for row in results if row["screening"].eligible_for_paper
+            ),
+            rejected_count=sum(
+                1 for row in results if not row["screening"].eligible_for_paper
+            ),
+            error_count=len(errors),
         )
