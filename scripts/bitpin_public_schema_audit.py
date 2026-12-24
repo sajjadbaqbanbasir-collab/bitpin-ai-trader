@@ -169,6 +169,48 @@ def candle_trade_crosscheck(symbol, now):
         return {"status": "error", "error_type": type(exc).__name__, "detail": str(exc)[:160]}
 
 
+
+def candle_resolution_report(symbol, timeframe, now, limit=120):
+    """Record requested vs returned candle resolution and timestamp cadence."""
+    seconds = {"1m": 60, "5m": 300, "1h": 3600}[timeframe]
+    try:
+        payload = get_json("/api/v1/mkt/candles/", {
+            "symbol": symbol, "res": timeframe,
+            "from": now - limit * seconds, "to": now,
+        })
+        items = rows(payload)
+        timestamps, resolutions = [], {}
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            stamp = as_seconds(item.get("ts", item.get("time")))
+            if stamp is not None:
+                timestamps.append(stamp)
+            value = item.get("resolution")
+            key = str(value) if value is not None else "missing"
+            resolutions[key] = resolutions.get(key, 0) + 1
+        timestamps = sorted(set(timestamps))
+        intervals = [b - a for a, b in zip(timestamps, timestamps[1:])]
+        ordered = sorted(intervals)
+        median = (ordered[len(ordered) // 2] if ordered else None)
+        return {
+            "status": "ok", "requested_resolution": timeframe,
+            "expected_interval_seconds": seconds, "requested_limit": limit,
+            "returned_count": len(items), "timestamped_unique_count": len(timestamps),
+            "returned_resolution_counts": resolutions,
+            "first_timestamp": timestamps[0] if timestamps else None,
+            "latest_timestamp": timestamps[-1] if timestamps else None,
+            "median_observed_interval_seconds": median,
+            "max_observed_interval_seconds": max(intervals) if intervals else None,
+            "median_cadence_ratio": median / seconds if median is not None else None,
+            "gap_count_over_1_5x": sum(1 for value in intervals if value > seconds * 1.5),
+            "item_keys": sorted(str(k) for k in items[0])[:100]
+                if items and isinstance(items[0], dict) else [],
+        }
+    except Exception as exc:
+        return {"status": "error", "requested_resolution": timeframe,
+                "error_type": type(exc).__name__, "detail": str(exc)[:160]}
+
 def main():
     endpoints = {}
     try:
@@ -206,16 +248,14 @@ def main():
             "Endpoint sample only; not evidence of complete 24h trade coverage."
         )
         now = int(time.time())
-        candles = endpoint_report(
-            "/api/v1/mkt/candles/",
-            {"symbol": chosen, "res": "1m", "from": now - 86400, "to": now},
+        for timeframe in ("1m", "5m", "1h"):
+            report["endpoints"]["candles_" + timeframe] = candle_resolution_report(
+                chosen, timeframe, now, limit=120
+            )
+        report["endpoints"]["candles_note"] = (
+            "Returned resolution labels and timestamp cadence are diagnostic only. "
+            "OHLCV volume semantics are unverified and are not quote turnover."
         )
-        candles["requested_window_seconds"] = 86400
-        candles["requested_resolution"] = "1m"
-        candles["note"] = (
-            "OHLCV volume semantics must be verified before treating it as quote turnover."
-        )
-        report["endpoints"]["candles_1m_24h"] = candles
         report["volume_semantics_crosscheck"] = candle_trade_crosscheck(chosen, now)
     else:
         report["sample_symbol"] = None
