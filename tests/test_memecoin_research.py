@@ -255,6 +255,25 @@ class MemecoinResearchCycleTests(unittest.TestCase):
             self.assertFalse(row["token_risk"]["order_authorized"])
             self.assertFalse(row["screening"].order_authorized)
 
+    def test_token_risk_annotation_survives_cli_json_serialization(self):
+        report = MemecoinResearchCycle(
+            FakeMarketData(), FakeRSS(), clock=lambda: 1000
+        ).run()
+        payload = research_cli.asdict(report)
+        encoded = research_cli.json.dumps(
+            payload, ensure_ascii=False, indent=2, default=str
+        )
+        decoded = research_cli.json.loads(encoded)
+        self.assertEqual(len(decoded["candidates"]), report.screened_count)
+        for candidate in decoded["candidates"]:
+            self.assertEqual(candidate["token_risk"]["status"], "not_assessed")
+            self.assertIn(
+                "provider_not_configured",
+                candidate["token_risk"]["unknown_fields"],
+            )
+            self.assertFalse(candidate["token_risk"]["order_authorized"])
+            self.assertFalse(candidate["screening"]["order_authorized"])
+
     def test_token_risk_without_provider_is_explicitly_not_assessed(self):
         report = MemecoinResearchCycle(
             FakeMarketData(), FakeRSS(), clock=lambda: 1000
