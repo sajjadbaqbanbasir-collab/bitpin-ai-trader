@@ -3,8 +3,6 @@
 Every scenario reruns walk-forward fitting and OOS evaluation independently.
 This module is descriptive only and never connects to a broker or order API.
 """
-import math
-
 from .walk_forward_evaluation import evaluate_walk_forward
 
 
