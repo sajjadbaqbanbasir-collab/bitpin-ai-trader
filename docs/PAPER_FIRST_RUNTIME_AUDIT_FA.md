@@ -129,3 +129,29 @@ This is a runtime guard on the `cmd_paper` Runner instance, not a global ban on 
 در خروجی ممیزی زنده، فقط فیلدهای عمومیِ محدود و غیرحساس برای ردیف‌های کاندیدا ثبت می‌شوند: برای ارزها `currency`، `name` و `tradable)؛ برای شبکه‌ها `code`، `title`، `title_fa`، `can_deposit` و `can_withdraw`. فیلدهایی مانند الگوی آدرس، آدرس قرارداد یا سایر مقادیر خام منتشر نمی‌شوند. وجود کد شبکه‌ای هم‌نام با نماد ارز، رابطهٔ قطعی ارز-شبکه را ثابت نمی‌کند؛ خروجی صرفاً برای کشف امکان تطبیق بعدی است.
 
 ممیزی بازارها نیز ردیف‌های کاندیدا را از فیلد `base` پیدا می‌کند و فقط `base`، `quote`، `symbol`، `tradable` و `suspended` را در metadata عمومی ثبت می‌کند. این فیلدها برای شناسایی جفت‌ارزهای موجود و وضعیت معاملاتی آن‌ها هستند؛ با metadata شبکه یا قرارداد توکن یکی نیستند.
+
+
+## نتیجهٔ ممیزی زنده بازار/ارز/شبکه Bitpin — 2026-12-25
+
+اجرای read-only پژوهش و ممیزی عمومی در GitHub Actions، run `51681264035`، با موفقیت تمام شد. artifact ممیزی schema نشان داد:
+
+- endpoint بازارها 1,397 ردیف داشت و با تطبیق فیلد `base`، برای هر یک از DOGE، SHIB و PEPE جفت‌های `_IRT` و `_USDT` پیدا شدند؛ هر شش ردیف نمونه `tradable=true` و `suspended=false` داشتند.
+- endpoint ارزها 770 ردیف داشت؛ metadata عمومی DOGE، SHIB و PEPE هر سه `tradable=true` گزارش شد. این فیلد، به‌تنهایی وضعیت یک جفت‌ارز یا شبکه را اثبات نمی‌کند.
+- endpoint شبکه‌ها 63 ردیف داشت؛ فقط یک ردیف با `code=DOGE` به candidate bases فعلی match شد و `can_deposit=false` و `can_withdraw=false` داشت. این ردیف را نباید به‌عنوان وضعیت بازار یا mapping قطعی قرارداد تعبیر کرد. نبود match برای SHIB/PEPE نیز اثبات نبود شبکه آن‌ها نیست.
+- رزولوشن برگشتی کندل‌ها در هر سه تایم‌فریم با درخواست تطابق داشت؛ بااین‌حال cadence یک‌دقیقه‌ای برای نمونه DOGE دارای gap بود (میانه 3 دقیقه و 83 فاصله بیش از 1.5 برابر انتظار)، و 5m نیز 36 gap داشت. این داده sparse بودن/علت آن را به‌تنهایی توضیح نمی‌دهد.
+- گزارش پژوهش همان اجرا: 12 نماد screened، صفر Paper-eligible، 12 rejected، صفر error؛ news status برابر unknown؛ 150 headline از 14 منبع و 24/26 feed موفق؛ `execution_mode=paper_only` و `order_authorized=false`.
+
+## محدودیت CoinPaprika در تطبیق قرارداد — 2026-12-25
+
+CoinPaprika Free API بدون API key قابل استفاده است، اما مستندات فعلی آن Free را برای استفاده شخصی معرفی می‌کنند؛ استفاده تجاری به پلن پولی نیاز دارد. بنابراین این پروژه فقط در چارچوب مجاز شخصی می‌تواند از آن به‌عنوان cross-check کمکی استفاده کند و نباید وابستگی پولی ایجاد کند.
+
+endpoint قرارداد CoinPaprika می‌تواند از ترکیب platform ID و آدرس قرارداد به شناسه/اطلاعات coin هدایت کند؛ این فقط یک cross-check هویت در منبع CoinPaprika است. این endpoint به‌تنهایی ثابت نمی‌کند که:
+- آن قرارداد همان دارایی پایهٔ فهرست‌شده در Bitpin است؛
+- شبکهٔ دقیق مورد استفاده برای واریز/برداشت در Bitpin با همان platform مطابقت دارد؛
+- قرارداد از نظر honeypot، مالیات، مالکیت متمرکز، قابلیت mint/blacklist/pause یا ریسک rug امن است.
+
+در نتیجه CoinPaprika verifier مجاز برای clearance خودکار نیست. تا زمانی که Bitpin یک mapping رسمی و قابل اتکای currency-to-network/contract یا منبع مستقل معتبر و هم‌تراز ارائه نکند و provider ممیزی امنیت قرارداد جداگانه پیکربندی نشود، `contract_risk_unknown` باید fail-closed باقی بماند. نبود داده، نماد مشابه، یا تطبیق صرفاً بر اساس ticker هرگز نباید به Paper eligibility تبدیل شود.
+
+منابع:
+- https://coinpaprika.com/api
+- https://github.com/coinpaprika/skills/blob/main/coinpaprika-api/references/openapi.yml
