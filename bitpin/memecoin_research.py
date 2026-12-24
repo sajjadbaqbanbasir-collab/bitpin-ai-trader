@@ -35,6 +35,7 @@ class MemecoinResearchReport:
     news_feeds_tried: int = 0
     news_feeds_ok: int = 0
     news_feeds_failed: int = 0
+    news_feed_results: Tuple[Dict[str, Any], ...] = ()
     execution_mode: str = "paper_only"
     order_authorized: bool = False
 
@@ -202,4 +203,8 @@ class MemecoinResearchCycle:
             news_feeds_tried=_safe_count(feed_stats.get("tried")),
             news_feeds_ok=_safe_count(feed_stats.get("ok")),
             news_feeds_failed=_safe_count(feed_stats.get("failed_count")),
+            news_feed_results=tuple(
+                row for row in feed_stats.get("results", ())
+                if isinstance(row, dict)
+            ) if isinstance(feed_stats.get("results", ()), (list, tuple)) else (),
         )
