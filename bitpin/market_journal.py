@@ -344,8 +344,12 @@ class JsonlMarketJournal:
             manifest = json.loads(raw.decode("utf-8"))
         except Exception:
             raise JournalError("malformed rotation manifest; refusing journal writes")
-        if not isinstance(manifest, dict) or manifest.get("version") != 1:
+        if (not isinstance(manifest, dict) or
+                type(manifest.get("version")) is not int or
+                manifest.get("version") != 1):
             raise JournalError("unsupported rotation manifest; refusing journal writes")
+        if set(manifest) != {"version", "transaction_id", "state", "entries"}:
+            raise JournalError("unexpected rotation manifest fields")
         if manifest.get("state") not in ("prepared", "committed", "rolled_back"):
             raise JournalError("invalid rotation transaction state")
         transaction_id = manifest.get("transaction_id")
@@ -357,7 +361,9 @@ class JsonlMarketJournal:
         expected = [self.path] + [self.path + "." + str(i)
                                   for i in range(1, self.max_files)]
         for index, entry in enumerate(entries):
-            if not isinstance(entry, dict) or entry.get("destination") != expected[index]:
+            if (not isinstance(entry, dict) or
+                    set(entry) != {"destination", "existed", "backup", "stage"} or
+                    entry.get("destination") != expected[index]):
                 raise JournalError("rotation manifest destination mismatch")
             prefix = self.path + ".rotation." + transaction_id + "."
             expected_backup = prefix + "backup." + str(index)
