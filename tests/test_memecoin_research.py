@@ -140,6 +140,25 @@ class MemecoinResearchCycleTests(unittest.TestCase):
                              for row in with_candles.candidates))
         self.assertEqual(with_candles.candidates[0]["technical_analysis"]["status"], "available")
 
+    def test_report_output_forces_paper_only_when_snapshot_claims_live(self):
+        class UnsafeSnapshotMarketData(FakeMarketData):
+            def candidate_snapshot(self, symbol):
+                row = super().candidate_snapshot(symbol)
+                row["execution_mode"] = "live"
+                row["order_authorized"] = True
+                return row
+
+        report = MemecoinResearchCycle(
+            UnsafeSnapshotMarketData(), FakeRSS(), clock=lambda: 1000
+        ).run()
+        self.assertEqual(report.execution_mode, "paper_only")
+        self.assertFalse(report.order_authorized)
+        for candidate in report.candidates:
+            self.assertEqual(candidate["snapshot"]["execution_mode"], "paper_only")
+            self.assertFalse(candidate["snapshot"]["order_authorized"])
+            self.assertEqual(candidate["screening"].execution_mode, "paper_only")
+            self.assertFalse(candidate["screening"].order_authorized)
+
     def test_report_counts_distinguish_scanned_results_from_paper_eligible(self):
         report = MemecoinResearchCycle(
             FakeMarketData(), FakeRSS(), clock=lambda: 1000
