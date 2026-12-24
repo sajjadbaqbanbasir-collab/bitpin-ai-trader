@@ -70,8 +70,8 @@ class BitpinReadOnlyMarketData:
             base, quote = parse_symbol(symbol)
         except ValueError:
             raise ValueError("invalid Bitpin market symbol")
-        fetched_at = float(self.clock())
-        if not math.isfinite(fetched_at) or fetched_at <= 0:
+        fetch_started_at = float(self.clock())
+        if not math.isfinite(fetch_started_at) or fetch_started_at <= 0:
             raise ValueError("clock must return a positive finite epoch timestamp")
 
         market_rows = self.client.markets()
@@ -126,6 +126,10 @@ class BitpinReadOnlyMarketData:
                     matches_status = "available" if matches else "empty"
             except Exception:
                 matches, matches_status = (), "unavailable"
+
+        fetched_at = float(self.clock())
+        if not math.isfinite(fetched_at) or fetched_at < fetch_started_at:
+            raise ValueError("clock must return a finite non-decreasing epoch timestamp")
 
         return {
             "symbol": symbol, "base": base, "quote": quote,
