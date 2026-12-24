@@ -21,6 +21,7 @@ class MarketIntegrityTests(unittest.TestCase):
         result = analyze_market_integrity(rows, [["9.9", "10"], ["9.8", "10"]],
                                           [["10.1", "10"], ["10.2", "10"]], 1000)
         self.assertEqual(result["status"], "observation_only")
+        self.assertEqual(result["max_age_seconds"], 300)
         self.assertEqual(result["trade_count"], 6)
         self.assertFalse(result["order_authorized"])
         self.assertEqual(result["execution_mode"], "paper_only")
