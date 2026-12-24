@@ -37,7 +37,9 @@ class ScreeningConfig:
     reject_unknown_contract_risk: bool = True
 
     def __post_init__(self) -> None:
-        if isinstance(self.max_data_age_seconds, bool) or self.max_data_age_seconds <= 0:
+        if (isinstance(self.max_data_age_seconds, bool)
+                or not isinstance(self.max_data_age_seconds, int)
+                or self.max_data_age_seconds <= 0):
             raise ValueError("max_data_age_seconds must be a positive integer")
         for name in ("max_spread_bps", "min_quote_volume_24h",
                      "min_bid_depth_quote", "min_ask_depth_quote"):
