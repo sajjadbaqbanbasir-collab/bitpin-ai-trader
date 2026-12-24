@@ -232,3 +232,25 @@ def simulate_portfolio_replay(events, decisions, initial_cash,
         "queue_position": "not_modelled",
         "book_continuity": "unknown",
     }
+
+
+
+def simulate_portfolio_journal_replay(replay_result, decisions, initial_cash,
+                                      latency_seconds=0,
+                                      max_book_age_seconds=5, fee=0.0035):
+    """Run portfolio replay only from a validated JournalReplayReader result."""
+    required = ("events", "continuity", "execution_mode", "order_authorized")
+    if any(not hasattr(replay_result, name) for name in required):
+        raise PortfolioReplayError("invalid journal replay result")
+    if replay_result.continuity != "unknown":
+        raise PortfolioReplayError("journal continuity must remain unknown")
+    if (replay_result.execution_mode != "paper_only"
+            or replay_result.order_authorized is not False):
+        raise PortfolioReplayError("journal replay is not paper-only")
+    if not isinstance(replay_result.events, (tuple, list)):
+        raise PortfolioReplayError("journal replay events must be a sequence")
+    return simulate_portfolio_replay(
+        replay_result.events, decisions, initial_cash,
+        latency_seconds=latency_seconds,
+        max_book_age_seconds=max_book_age_seconds, fee=fee,
+    )
