@@ -110,9 +110,16 @@ def _analyze_one(rows, timeframe, now):
     gaps = sum(1 for left, right in zip(stamps, stamps[1:])
                if right - left > seconds * 1.5)
     gap_limit = max(2, int(len(valid) * 0.05))
-    status = ("stale" if latest_age > seconds * 2 else
-              "gappy" if gaps > gap_limit else
-              "insufficient_history" if len(valid) < 50 else "available")
+    quality_flags = []
+    if latest_age > seconds * 2:
+        quality_flags.append("latest_closed_candle_stale")
+    if gaps > gap_limit:
+        quality_flags.append("excessive_candle_gaps")
+    if len(valid) < 50:
+        quality_flags.append("insufficient_history")
+    status = ("stale" if "latest_closed_candle_stale" in quality_flags else
+              "gappy" if "excessive_candle_gaps" in quality_flags else
+              "insufficient_history" if "insufficient_history" in quality_flags else "available")
     ema20, ema50 = _ema(closes, 20), _ema(closes, 50)
     rsi14 = _rsi(closes, 14)
     atr14 = None
@@ -133,7 +140,7 @@ def _analyze_one(rows, timeframe, now):
         "status": status, "timeframe": timeframe,
         "raw_count": len(raw), "closed_candle_count": len(valid),
         "invalid_count": invalid, "duplicate_timestamp_count": duplicate_count,
-        "gap_count": gaps, "latest_candle_age_seconds": latest_age,
+        "quality_flags": quality_flags, "gap_count": gaps, "latest_candle_age_seconds": latest_age,
         "last_close": closes[-1], "ema20": ema20, "ema50": ema50,
         "rsi14": rsi14, "atr14": atr14,
         "atr14_percent": (atr14 / closes[-1] * 100.0) if atr14 is not None and closes[-1] > 0 else None,
