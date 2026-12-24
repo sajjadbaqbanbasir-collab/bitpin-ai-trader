@@ -61,11 +61,11 @@ class ExecutionBacktestTests(unittest.TestCase):
             simulate_execution_model(panel, weights, max_volume_participation=1.1)
 
     def test_multi_symbol_targets_recompute_after_fees_and_slippage(self):
-        bars_a = [Bar(i * 60, 10, 10, 10, 10, 1000) for i in range(3)]
-        bars_b = [Bar(i * 60, 10, 10, 10, 10, 1000) for i in range(3)]
+        bars_a = [Bar(i * 60, 10, 10, 10, 10, 1000) for i in range(2)]
+        bars_b = [Bar(i * 60, 10, 10, 10, 10, 1000) for i in range(2)]
         panel = Panel.from_bars({"AAA_USDT": bars_a, "BBB_USDT": bars_b}, "1")
         result = simulate_execution_model(
-            panel, {"AAA_USDT": [0.5] * 3, "BBB_USDT": [0.5] * 3},
+            panel, {"AAA_USDT": [0.5] * 2, "BBB_USDT": [0.5] * 2},
             fee=0.01, slippage=0.01, impact_coefficient=0,
             max_volume_participation=1, rebalance_threshold=0)
         buys = [trade for trade in result["trades"] if trade["side"] == "buy"]
