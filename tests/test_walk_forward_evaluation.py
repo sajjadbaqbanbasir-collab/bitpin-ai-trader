@@ -41,7 +41,10 @@ class WalkForwardEvaluationTests(unittest.TestCase):
 
         def fitter(train_panel, fold):
             seen_training_lengths.append(len(train_panel))
-            self.assertLess(train_panel.ts[-1], fold["test_start_ts"])
+            self.assertLessEqual(train_panel.ts[-1], fold["train_end_ts"])
+            self.assertNotIn("test_start_ts", fold)
+            self.assertNotIn("test_end_ts", fold)
+            self.assertNotIn("test_indices", fold)
             return ConstantStrategy(0.5)
 
         result = evaluate_walk_forward(
@@ -54,6 +57,8 @@ class WalkForwardEvaluationTests(unittest.TestCase):
         for fold in result["folds"]:
             self.assertIn("strategy", fold)
             self.assertIn("buy_and_hold", fold)
+            self.assertEqual(fold["benchmark_execution_model"]["type"], "equal_weight_buy_and_hold")
+            self.assertEqual(fold["benchmark_execution_model"]["volume_caps"], "not_modelled")
             self.assertGreater(fold["causality_checks"], 0)
 
     def test_fitter_receives_only_selected_training_rows(self):
