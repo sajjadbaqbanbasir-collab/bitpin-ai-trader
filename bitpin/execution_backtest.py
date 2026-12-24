@@ -6,6 +6,7 @@ slippage/market impact. OHLCV cannot reveal queue position or true intrabar path
 reports must not be interpreted as exchange-grade fill reconstruction.
 """
 import math
+from decimal import Decimal
 
 from .backtest import Panel
 from .markets import DEFAULT_TAKER_FEE
@@ -27,13 +28,16 @@ def simulate_execution_model(panel, weights, start=0, init_equity=1.0,
     This is a stress approximation, not a calibrated market-impact model.
     """
     def finite_number(name, value, minimum=None, maximum=None):
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
+            raise ValueError("%s must be a finite number" % name)
+        value = float(value)
+        if not math.isfinite(value):
             raise ValueError("%s must be a finite number" % name)
         if minimum is not None and value < minimum:
             raise ValueError("%s is below its minimum" % name)
         if maximum is not None and value > maximum:
             raise ValueError("%s is above its maximum" % name)
-        return float(value)
+        return value
 
     fee = finite_number("fee", fee, 0, 0.5)
     slippage = finite_number("slippage", slippage, 0, 0.1)
@@ -89,6 +93,7 @@ def simulate_execution_model(panel, weights, start=0, init_equity=1.0,
                     if bar_base_capacity <= 0:
                         continue
                     if delta < 0:
+                        is_partial = False
                         requested_base = units[s] if full_exit else min(units[s], -delta * eq_open / px_open)
                         filled_base = min(requested_base, bar_base_capacity)
                         if filled_base <= 0:
@@ -106,6 +111,7 @@ def simulate_execution_model(panel, weights, start=0, init_equity=1.0,
                         requested_quote = min(delta * eq_open, cash)
                         quote_capacity = bar_base_capacity * px_open
                         filled_quote = min(requested_quote, quote_capacity)
+                        is_partial = filled_quote + 1e-12 < requested_quote
                         if filled_quote <= 0:
                             continue
                         impact_slip = impact * math.sqrt(min(1.0, filled_quote / (float(volume) * px_open)))
@@ -123,7 +129,7 @@ def simulate_execution_model(panel, weights, start=0, init_equity=1.0,
                         "side": side, "requested_base": requested_base,
                         "filled_base": filled_base, "fill_price": fill_price,
                         "fee": fee_paid, "slippage_rate": effective_slippage,
-                        "partial": filled_base + 1e-12 < requested_base,
+                        "partial": is_partial or (side == "sell" and filled_base + 1e-12 < requested_base),
                         "bar_volume": float(volume), "latency_bars": latency_bars,
                     })
 
