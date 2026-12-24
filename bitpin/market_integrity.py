@@ -123,6 +123,9 @@ def analyze_market_integrity(trades, bids, asks, now_ts, max_age_seconds=300,
 
     return {
         "status": status,
+        # Keep the strict analysis freshness threshold explicit in reports.
+        # Symbol ranking uses a wider 15-minute window only to prioritize reads.
+        "max_age_seconds": max_age_seconds,
         "flags": tuple(flags),
         "trade_count": len(valid),
         "raw_trade_count": len(raw),
