@@ -45,6 +45,15 @@ class TokenRiskTests(unittest.TestCase):
                 result = self.assess(verifier=verifier)
                 self.assertIn("trusted_verifier", result["unknown_fields"])
 
+    def test_detected_risk_stays_flagged_when_provenance_is_unknown(self):
+        evidence = dict(self.evidence, mint_authority=True)
+        result = self.assess(evidence, verifier=None)
+        self.assertEqual(result["status"], "flagged")
+        self.assertIn("mint_authority_enabled", result["findings"])
+        self.assertIn("trusted_verifier", result["unknown_fields"])
+        self.assertFalse(result["evidence_valid"])
+        self.assertFalse(result["order_authorized"])
+
     def test_verifier_exception_fails_closed(self):
         def broken(evidence):
             raise RuntimeError("verification unavailable")
