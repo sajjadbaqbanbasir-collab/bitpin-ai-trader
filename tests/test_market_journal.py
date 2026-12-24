@@ -117,12 +117,12 @@ class MarketJournalTests(unittest.TestCase):
         journal = self.make_journal(
             max_bytes=1024, max_files=2, max_record_bytes=512, fsync=True)
         with mock.patch("bitpin.market_journal.os.replace",
-                        side_effect=recording_replace), \\
-             mock.patch("bitpin.market_journal.os.fsync",
-                        side_effect=recording_fsync):
-            for _ in range(8):
-                journal.append(self.event({
-                    "symbol": "DOGE_USDT", "price": "0.123456789"}))
+                        side_effect=recording_replace):
+            with mock.patch("bitpin.market_journal.os.fsync",
+                            side_effect=recording_fsync):
+                for _ in range(8):
+                    journal.append(self.event({
+                        "symbol": "DOGE_USDT", "price": "0.123456789"}))
 
         self.assertTrue(rotation_seen, "test should exercise journal rotation")
         self.assertTrue(directory_synced_after_rotation,
