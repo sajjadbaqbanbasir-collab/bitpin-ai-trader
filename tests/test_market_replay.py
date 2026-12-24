@@ -162,7 +162,7 @@ class MarketReplayTests(unittest.TestCase):
         with open(self.path, "r", encoding="utf-8") as handle:
             row = json.loads(handle.readline())
         with open(old_path, "w", encoding="utf-8") as handle:
-            handle.write(json.dumps(row) + "\\n")
+            handle.write(json.dumps(row) + "\n")
         with self.assertRaises(ReplayError):
             MultiJournalReplayReader([old_path, self.path]).read()
 
@@ -184,7 +184,7 @@ class MarketReplayTests(unittest.TestCase):
         duplicate_event_id = rows[1]["event_id"]
         rows[1]["received_at"] = 1700000001.0
         with open(old_path, "w", encoding="utf-8") as handle:
-            handle.write("".join(json.dumps(row) + "\\n" for row in rows))
+            handle.write("".join(json.dumps(row) + "\n" for row in rows))
         self.journal.append({
             "kind": "websocket_public_trade",
             "payload": {"symbol": "DOGE_USDT", "id": "different-trade", "price": "1"},
@@ -194,7 +194,7 @@ class MarketReplayTests(unittest.TestCase):
         later["event_id"] = duplicate_event_id
         later["received_at"] = 1700000002.0
         with open(self.path, "w", encoding="utf-8") as handle:
-            handle.write(json.dumps(later) + "\\n")
+            handle.write(json.dumps(later) + "\n")
         with self.assertRaises(ReplayError):
             MultiJournalReplayReader([old_path, self.path]).read()
 
