@@ -27,6 +27,9 @@ MEMECOIN_BASES = ["DOGE","SHIB","PEPE","BONK","FLOKI","WIF","TURBO","POPCAT","BR
 PUBLIC_API_TIMEOUT = 5
 PUBLIC_API_RETRIES = 1
 PUBLIC_TRADE_STREAM_TIMEOUT = 45.0
+# The official SDK exposes a dedicated market domain; probe its public WS
+# endpoint independently from the org-domain REST client.
+PUBLIC_WS_DOMAIN = "market"
 
 
 class _PublicMarketClient:
@@ -255,7 +258,7 @@ def collect_public_trade_stream(client, quote_assets=("USDT",), max_symbols=12):
     )
 
     async def collect_all():
-        async with AsyncBitpin(Config()) as stream:
+        async with AsyncBitpin(Config(domain=PUBLIC_WS_DOMAIN)) as stream:
             async def collect_one(symbol):
                 try:
                     rows = await asyncio.wait_for(
