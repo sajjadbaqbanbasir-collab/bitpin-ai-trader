@@ -6,7 +6,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from scripts.memecoin_research import build_report
+from scripts.memecoin_research import build_report, _PublicMarketClient
 
 
 class PublicOnlyClient:
@@ -38,6 +38,29 @@ class QuietRSS:
 
 
 class MemecoinResearchCLITests(unittest.TestCase):
+    def test_public_facade_exposes_no_order_or_account_methods(self):
+        class Underlying:
+            has_credentials = False
+            def markets(self): return []
+            def tickers(self): return []
+            def orderbook(self, symbol): return {}
+            def matches(self, symbol): return []
+            def place_order(self, *args, **kwargs):
+                raise AssertionError("order method must not be exposed")
+
+        facade = _PublicMarketClient(Underlying())
+        self.assertEqual(facade.markets(), [])
+        self.assertEqual(facade.tickers(), [])
+        self.assertFalse(hasattr(facade, "place_order"))
+        self.assertFalse(hasattr(facade, "wallets"))
+        self.assertFalse(hasattr(facade, "authenticate"))
+
+    def test_public_facade_rejects_credentialed_client(self):
+        class Credentialed:
+            has_credentials = True
+        with self.assertRaises(ValueError):
+            _PublicMarketClient(Credentialed())
+
     def test_build_report_uses_public_market_methods_only_and_never_authorizes_orders(self):
         client = PublicOnlyClient()
         report = build_report(client, QuietRSS(), now=1000)
