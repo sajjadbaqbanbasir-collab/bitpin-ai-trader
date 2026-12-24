@@ -6,6 +6,7 @@ loads config files or API credentials and has no order/broker/runner imports.
 """
 import argparse
 import json
+from decimal import Decimal
 import os
 import sys
 import time
@@ -79,7 +80,7 @@ def _trade_timestamp(row):
     if isinstance(value, bool) or value is None:
         return None
     try:
-        if isinstance(value, (int, float)):
+        if isinstance(value, (int, float, Decimal)):
             stamp = float(value)
             if stamp > 100000000000:
                 stamp /= 1000.0
