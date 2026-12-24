@@ -107,11 +107,13 @@ def _analyze_one(rows, timeframe, now):
         unique.append(item)
     valid = unique
     if not valid:
-        return {"status": "insufficient_data", "timeframe": timeframe,
-                "raw_count": len(raw), "closed_candle_count": 0,
+        resolution_unverified = bool(resolution_missing or resolution_mismatch)
+        return {"status": "resolution_unverified" if resolution_unverified else "insufficient_data",
+                "timeframe": timeframe, "raw_count": len(raw), "closed_candle_count": 0,
                 "invalid_count": invalid, "duplicate_timestamp_count": duplicate_count,
                 "resolution_missing_count": resolution_missing,
                 "resolution_mismatch_count": resolution_mismatch,
+                "quality_flags": ["candle_resolution_unverified"] if resolution_unverified else [],
                 "latest_candle_age_seconds": None}
     stamps = [item[0] for item in valid]
     closes = [float(item[1]["close"]) for item in valid]
