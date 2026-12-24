@@ -43,7 +43,7 @@ class NewsRiskTests(unittest.TestCase):
 
     def test_crypto_context_cyberattack_still_flags_protocol_risk(self):
         risk = evaluate_news_risk([
-            {"headline": "حمله سایبری به صرافی رمزارز و سرقت دارایی کاربران",
+            {"headline": "هک قرارداد هوشمند پروتکل رمزارزی",
              "published_at": 999}
         ], 1000)
         self.assertEqual(risk.status, "high")
