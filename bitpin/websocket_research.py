@@ -101,7 +101,8 @@ class BitpinWebSocketResearchCollector:
 
         self._events.clear()
         self._dropped = 0
-        self._sink_failed = False
+        # Sink failures are sticky for the collector lifetime: a later successful
+        # callback must not erase evidence that an earlier event was lost.
         initial_book = await self.client.fetch_order_book(symbol)
         self._record("rest_initial_order_book", initial_book)
 
