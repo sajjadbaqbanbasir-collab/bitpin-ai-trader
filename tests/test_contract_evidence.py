@@ -93,6 +93,34 @@ class ContractEvidenceTests(unittest.TestCase):
         evidence = dict(self.evidence, official_source_url="http://dogecoin.com/")
         self.assertFalse(is_verified_bitpin_contract_evidence(evidence, self.snapshot, 1100))
 
+
+    def test_https_provenance_rejects_embedded_credentials(self):
+        evidence = dict(self.evidence,
+                        official_source_url="https://trusted.example@attacker.example/path")
+        self.assertFalse(is_verified_bitpin_contract_evidence(
+            evidence, self.snapshot, 1100,
+            trusted_verifier=lambda evidence, snapshot: True
+        ))
+
+    def test_structural_rejection_happens_before_trusted_verifier_call(self):
+        evidence = dict(self.evidence, explorer_verification_url="http://bad.example/")
+        calls = []
+        def verifier(evidence, snapshot):
+            calls.append(True)
+            return True
+        self.assertFalse(is_verified_bitpin_contract_evidence(
+            evidence, self.snapshot, 1100, trusted_verifier=verifier
+        ))
+        self.assertEqual(calls, [])
+
+    def test_malformed_https_port_is_rejected(self):
+        evidence = dict(self.evidence, official_source_url="https://example.com:bad/")
+        self.assertFalse(is_verified_bitpin_contract_evidence(
+            evidence, self.snapshot, 1100,
+            trusted_verifier=lambda evidence, snapshot: True
+        ))
+
+
     def test_research_cycle_rejects_bare_clear_provider_result(self):
         cycle = MemecoinResearchCycle(
             market_data=object(), rss_researcher=object(),
