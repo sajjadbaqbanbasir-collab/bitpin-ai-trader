@@ -38,6 +38,11 @@ class MemecoinResearchReport:
     news_feeds_ok: int = 0
     news_feeds_failed: int = 0
     news_feed_results: Tuple[Dict[str, Any], ...] = ()
+    token_risk_flagged_count: int = 0
+    token_risk_review_required_count: int = 0
+    token_risk_unavailable_count: int = 0
+    token_risk_not_assessed_count: int = 0
+    token_risk_no_flags_detected_count: int = 0
     execution_mode: str = "paper_only"
     order_authorized: bool = False
 
@@ -249,4 +254,19 @@ class MemecoinResearchCycle:
                 row for row in feed_stats.get("results", ())
                 if isinstance(row, dict)
             ) if isinstance(feed_stats.get("results", ()), (list, tuple)) else (),
+            token_risk_flagged_count=sum(
+                1 for row in results if row["token_risk"]["status"] == "flagged"
+            ),
+            token_risk_review_required_count=sum(
+                1 for row in results if row["token_risk"]["status"] == "review_required"
+            ),
+            token_risk_unavailable_count=sum(
+                1 for row in results if row["token_risk"]["status"] == "unavailable"
+            ),
+            token_risk_not_assessed_count=sum(
+                1 for row in results if row["token_risk"]["status"] == "not_assessed"
+            ),
+            token_risk_no_flags_detected_count=sum(
+                1 for row in results if row["token_risk"]["status"] == "no_flags_detected"
+            ),
         )
