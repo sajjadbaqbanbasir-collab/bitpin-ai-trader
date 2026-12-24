@@ -163,6 +163,31 @@ class ReadOnlyMarketDataTests(unittest.TestCase):
         self.assertEqual(row["matches_rest_count"], 1)
         self.assertEqual(row["recent_trades"][0]["id"], "m1")
 
+    def test_bounded_rest_poll_trades_are_merged_and_deduplicated(self):
+        class MatchesClient(FakePublicClient):
+            def matches(self, symbol):
+                return [{"id": "m1", "price": "0.1", "base_amount": "10",
+                         "quote_amount": "1", "side": "buy", "time": 1789999990}]
+
+        def poll(symbol):
+            self.assertEqual(symbol, "DOGE_USDT")
+            return [
+                {"id": "m1", "price": "0.1", "base_amount": "10",
+                 "quote_amount": "1", "side": "buy", "time": 1789999990},
+                {"id": "m2", "price": "0.101", "base_amount": "5",
+                 "quote_amount": "0.505", "side": "sell", "time": 1789999999},
+            ]
+
+        row = BitpinReadOnlyMarketData(
+            MatchesClient(), clock=lambda: 1790000000,
+            trade_rest_poll_provider=poll,
+        ).candidate_snapshot("DOGE_USDT")
+        self.assertEqual(row["matches_rest_count"], 1)
+        self.assertEqual(row["matches_rest_poll_count"], 2)
+        self.assertEqual(row["matches_rest_poll_status"], "available")
+        self.assertEqual(row["source"], "bitpin_public_rest+rest_poll")
+        self.assertEqual({x["id"] for x in row["recent_trades"]}, {"m1", "m2"})
+
     def test_depth_levels_are_bounded(self):
         with self.assertRaises(ValueError):
             BitpinReadOnlyMarketData(FakePublicClient(), depth_levels=51)
