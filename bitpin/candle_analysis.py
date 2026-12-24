@@ -107,8 +107,12 @@ def _analyze_one(rows, timeframe, now):
     lows = [float(item[1]["low"]) for item in valid]
     volumes = [float(item[1]["volume"]) for item in valid]
     latest_age = now - stamps[-1]
-    gaps = sum(1 for left, right in zip(stamps, stamps[1:])
-               if right - left > seconds * 1.5)
+    intervals = [right - left for left, right in zip(stamps, stamps[1:])]
+    gaps = sum(1 for interval in intervals if interval > seconds * 1.5)
+    sorted_intervals = sorted(intervals)
+    median_interval = (sorted_intervals[len(sorted_intervals) // 2]
+                       if sorted_intervals else None)
+    max_interval = max(intervals, default=None)
     gap_limit = max(2, int(len(valid) * 0.05))
     quality_flags = []
     if latest_age > seconds * 2:
@@ -141,6 +145,11 @@ def _analyze_one(rows, timeframe, now):
         "raw_count": len(raw), "closed_candle_count": len(valid),
         "invalid_count": invalid, "duplicate_timestamp_count": duplicate_count,
         "quality_flags": quality_flags, "gap_count": gaps, "latest_candle_age_seconds": latest_age,
+        # Cadence diagnostics distinguish sparse exchange activity from a timestamp /
+        # response-window problem without inventing candles or changing eligibility.
+        "first_candle_timestamp": stamps[0], "latest_candle_timestamp": stamps[-1],
+        "expected_interval_seconds": seconds, "median_observed_interval_seconds": median_interval,
+        "max_observed_interval_seconds": max_interval,
         "last_close": closes[-1], "ema20": ema20, "ema50": ema50,
         "rsi14": rsi14, "atr14": atr14,
         "atr14_percent": (atr14 / closes[-1] * 100.0) if atr14 is not None and closes[-1] > 0 else None,
