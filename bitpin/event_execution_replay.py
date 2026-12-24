@@ -44,10 +44,15 @@ def _levels(rows, side):
     result = []
     previous = None
     for row in rows:
-        if not isinstance(row, (list, tuple)) or len(row) < 2:
+        if isinstance(row, dict):
+            price_value = row.get("price")
+            amount_value = row.get("amount", row.get("quantity", row.get("volume")))
+        elif isinstance(row, (list, tuple)) and len(row) >= 2:
+            price_value, amount_value = row[0], row[1]
+        else:
             raise SnapshotExecutionError("%s level is malformed" % side)
-        price = _number(row[0], "level price", 0.000000000001)
-        amount = _number(row[1], "level amount", 0.000000000001)
+        price = _number(price_value, "level price", 0.000000000001)
+        amount = _number(amount_value, "level amount", 0.000000000001)
         if previous is not None:
             if side == "bids" and price > previous:
                 raise SnapshotExecutionError("bid levels are not descending")
@@ -82,6 +87,8 @@ def _validated_snapshot(event, symbol, max_age_seconds):
     payload = event.get("payload")
     if not isinstance(payload, dict):
         raise SnapshotExecutionError("snapshot payload is missing")
+    if payload.get("symbol") not in (None, symbol):
+        raise SnapshotExecutionError("payload symbol mismatch")
     bids = _levels(payload.get("bids"), "bids")
     asks = _levels(payload.get("asks"), "asks")
     if bids[0][0] >= asks[0][0]:
