@@ -224,6 +224,8 @@ class JsonlMarketJournal:
         return self.path + ".rotation-manifest.json"
 
     def _sync_transaction_directory(self):
+        # Directory descriptors and directory fsync are POSIX-specific.
+        # Windows keeps file-level fsync but cannot provide this durability step.
         if os.name != "posix":
             return
         flags = os.O_RDONLY
@@ -253,13 +255,20 @@ class JsonlMarketJournal:
                 offset += written
             os.fsync(fd)
         except Exception:
+            # Close before unlinking: Windows does not permit removing an open file.
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            fd = None
             try:
                 os.unlink(temporary)
             except OSError:
                 pass
             raise
         finally:
-            os.close(fd)
+            if fd is not None:
+                os.close(fd)
         os.replace(temporary, destination)
         self._sync_transaction_directory()
 
