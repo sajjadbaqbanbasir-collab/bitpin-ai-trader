@@ -115,7 +115,7 @@ class MemecoinResearchCycleTests(unittest.TestCase):
                 rows = {}
                 for timeframe, seconds in (("1m", 60), ("5m", 300), ("1h", 3600)):
                     rows[timeframe] = [
-                        {"ts": 900 + index * seconds, "open": 100 + index,
+                        {"ts": 1000 - (60 - index) * seconds, "open": 100 + index,
                          "high": 102 + index, "low": 99 + index,
                          "close": 101 + index, "volume": 10}
                         for index in range(60)
@@ -138,7 +138,7 @@ class MemecoinResearchCycleTests(unittest.TestCase):
         self.assertEqual(with_candles.eligible_for_paper_count, 0)
         self.assertFalse(any(row["screening"].order_authorized
                              for row in with_candles.candidates))
-        self.assertIn("technical_analysis", with_candles.candidates[0])
+        self.assertEqual(with_candles.candidates[0]["technical_analysis"]["status"], "available")
 
     def test_report_counts_distinguish_scanned_results_from_paper_eligible(self):
         report = MemecoinResearchCycle(
