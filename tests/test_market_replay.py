@@ -4,7 +4,7 @@ import tempfile
 import unittest
 
 from bitpin.market_journal import JsonlMarketJournal
-from bitpin.market_replay import JournalReplayReader, ReplayError
+from bitpin.market_replay import JournalReplayReader, MultiJournalReplayReader, ReplayError
 
 
 class MarketReplayTests(unittest.TestCase):
@@ -117,6 +117,66 @@ class MarketReplayTests(unittest.TestCase):
         self.assertEqual(first.continuity, "unknown")
         self.assertEqual(first.execution_mode, "paper_only")
         self.assertFalse(first.order_authorized)
+
+
+    def test_multifile_replay_requires_explicit_oldest_to_newest_order(self):
+        old_path = self.path + ".1"
+        old_journal = JsonlMarketJournal(old_path, clock=lambda: 1699999998.0)
+        old_journal.append({
+            "kind": "websocket_public_trade",
+            "payload": {"symbol": "DOGE_USDT", "id": "older", "price": "1"},
+        })
+        self.append_trade("newer")
+        result = MultiJournalReplayReader([old_path, self.path]).read()
+        self.assertEqual(result.records_read, 2)
+        self.assertEqual([e["payload"]["id"] for e in result.events],
+                         ["older", "newer"])
+        self.assertEqual(result.continuity, "unknown")
+        self.assertEqual(result.execution_mode, "paper_only")
+        self.assertFalse(result.order_authorized)
+
+    def test_multifile_replay_rejects_reverse_chronology(self):
+        old_path = self.path + ".1"
+        JsonlMarketJournal(old_path, clock=lambda: 1700000001.0).append({
+            "kind": "websocket_public_trade",
+            "payload": {"symbol": "DOGE_USDT", "id": "later", "price": "1"},
+        })
+        self.append_trade("earlier")
+        with self.assertRaises(ReplayError):
+            MultiJournalReplayReader([old_path, self.path]).read()
+
+    def test_multifile_replay_deduplicates_trade_ids_across_segments(self):
+        old_path = self.path + ".1"
+        JsonlMarketJournal(old_path, clock=lambda: 1700000000.0).append({
+            "kind": "websocket_public_trade",
+            "payload": {"symbol": "DOGE_USDT", "id": "same", "price": "1"},
+        })
+        self.append_trade("same")
+        result = MultiJournalReplayReader([old_path, self.path]).read()
+        self.assertEqual(len(result.events), 1)
+        self.assertEqual(result.duplicate_trade_records, 1)
+
+    def test_multifile_replay_rejects_duplicate_event_ids_across_segments(self):
+        old_path = self.path + ".1"
+        self.append_trade("first")
+        with open(self.path, "r", encoding="utf-8") as handle:
+            row = json.loads(handle.readline())
+        with open(old_path, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(row) + "\\n")
+        with self.assertRaises(ReplayError):
+            MultiJournalReplayReader([old_path, self.path]).read()
+
+    def test_multifile_replay_rejects_duplicate_paths_and_total_limits(self):
+        with self.assertRaises(ValueError):
+            MultiJournalReplayReader([self.path, self.path])
+        self.append_trade("one")
+        other = self.path + ".1"
+        JsonlMarketJournal(other, clock=lambda: 1700000000.0).append({
+            "kind": "websocket_public_trade",
+            "payload": {"symbol": "DOGE_USDT", "id": "two", "price": "1"},
+        })
+        with self.assertRaises(ReplayError):
+            MultiJournalReplayReader([other, self.path], max_records=1).read()
 
 
 if __name__ == "__main__":
