@@ -216,6 +216,40 @@ class MarketJournalTests(unittest.TestCase):
         release.set()
         self.assertEqual(sink.close(timeout=2), 2)
 
+    def test_bounded_async_sink_flush_timeout_is_bounded(self):
+        import threading
+        from bitpin.market_journal import BoundedAsyncJournalSink
+
+        started = threading.Event()
+        release = threading.Event()
+
+        class SlowJournal:
+            def append(self, event, symbol=None):
+                started.set()
+                release.wait(2)
+
+        sink = BoundedAsyncJournalSink(SlowJournal(), max_queue=2, symbol="DOGE_USDT")
+        sink.submit({"kind": "websocket_public_trade", "payload": {"id": "x"}})
+        self.assertTrue(started.wait(1))
+        with self.assertRaises(JournalError):
+            sink.flush(timeout=0.01)
+        release.set()
+        self.assertEqual(sink.flush(timeout=2), 1)
+        self.assertEqual(sink.close(timeout=2), 1)
+
+    def test_bounded_async_sink_flush_rejects_invalid_timeout(self):
+        from bitpin.market_journal import BoundedAsyncJournalSink
+
+        class EmptyJournal:
+            def append(self, event, symbol=None):
+                pass
+
+        sink = BoundedAsyncJournalSink(EmptyJournal(), max_queue=1, symbol="DOGE_USDT")
+        for invalid in (True, -1, float("inf"), float("nan"), "1"):
+            with self.assertRaises(ValueError):
+                sink.flush(timeout=invalid)
+        self.assertEqual(sink.close(timeout=2), 0)
+
     def test_bounded_async_sink_surfaces_disk_errors(self):
         from bitpin.market_journal import BoundedAsyncJournalSink
 
