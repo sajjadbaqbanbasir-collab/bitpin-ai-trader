@@ -41,7 +41,9 @@ class RSSOnlyResearcher:
         self._allowed = {url for _, url, _ in news_feeds.FEED_TABLE}
         self._transport = make_news_transport(None, max_bytes=news_feeds.FEED_MAX_BYTES)
         self._fetch_impl = fetch or self._default_fetch
-        self._routes = {url: route for _, url, route in news_feeds.FEED_TABLE}
+        # RSS-only mode has no configured proxy: use direct transport for every built-in HTTPS feed.
+        # The exact URL allowlist remains unchanged; only the transport route is normalized here.
+        self._routes = {url: "direct" for _, url, _ in news_feeds.FEED_TABLE}
 
     def _fetch_allowed(self, url, route, timeout):
         # Validate before invoking even an injected fetcher: dependency injection
