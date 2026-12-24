@@ -4,11 +4,14 @@ import sys
 import unittest
 from unittest import mock
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
 
 from bitpin.broker import LiveBroker, PaperBroker
 from bitpin.runner import Runner
 from bitpin.paper_first import PaperOnlyRuntimeError, run_paper_cycle, validate_paper_runner
+from test_runner import FixedWeights, RunnerBase
 
 
 class FakeRunner:
@@ -89,6 +92,29 @@ class PaperFirstRuntimeTests(unittest.TestCase):
 
     def test_validate_returns_none_for_valid_runner(self):
         self.assertIsNone(validate_paper_runner(self.real_runner(self.paper_broker())))
+
+
+class PaperFirstRealIntegrationTests(RunnerBase):
+    def test_real_runner_constructor_and_real_paper_broker_run_one_simulated_cycle(self):
+        runner = self.runner(FixedWeights())
+        self.assertIs(type(runner), Runner)
+        self.assertIs(type(runner.broker), PaperBroker)
+        self.assertEqual(runner.mode, "paper")
+        self.assertEqual(runner.broker.mode, "paper")
+
+        # If any code path accidentally tries to use LiveBroker order methods,
+        # fail immediately. The actual PaperBroker uses only synthetic candles
+        # and an in-memory order book supplied by RunnerBase.
+        with mock.patch.object(LiveBroker, "market_buy", side_effect=AssertionError("live buy attempted")), \\
+             mock.patch.object(LiveBroker, "market_sell", side_effect=AssertionError("live sell attempted")), \\
+             mock.patch.object(LiveBroker, "place_limit", side_effect=AssertionError("live limit attempted")):
+            report = run_paper_cycle(runner)
+
+        self.assertEqual(report["status"], "ok")
+        self.assertEqual([(fill["side"], fill["symbol"]) for fill in report["fills"]],
+                         [("buy", "AAA_IRT"), ("buy", "BBB_IRT")])
+        self.assertGreater(runner.broker.balances()["AAA"], 0)
+        self.assertGreater(runner.broker.balances()["BBB"], 0)
 
 
 if __name__ == "__main__":
