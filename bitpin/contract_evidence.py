@@ -20,7 +20,15 @@ def _https_url(value):
         parsed = urlparse(value.strip())
     except ValueError:
         return False
-    return parsed.scheme == "https" and bool(parsed.netloc)
+    if parsed.scheme != "https" or not parsed.hostname:
+        return False
+    if parsed.username is not None or parsed.password is not None:
+        return False
+    try:
+        parsed.port  # Accessing port validates malformed/out-of-range port values.
+    except ValueError:
+        return False
+    return True
 
 def is_verified_bitpin_contract_evidence(evidence, snapshot, now_ts,
                                          max_age_seconds=30 * 24 * 60 * 60,
@@ -57,11 +65,6 @@ def is_verified_bitpin_contract_evidence(evidence, snapshot, now_ts,
         return False
     if not callable(trusted_verifier):
         return False
-    try:
-        if trusted_verifier(evidence, snapshot) is not True:
-            return False
-    except Exception:
-        return False
     if not all(_https_url(evidence.get(key)) for key in (
         "official_source_url", "explorer_verification_url",
         "bitpin_network_source_url",
@@ -78,5 +81,11 @@ def is_verified_bitpin_contract_evidence(evidence, snapshot, now_ts,
             or not isfinite(stamp)):
         return False
     if stamp <= 0 or stamp > now_ts or now_ts - stamp > max_age_seconds:
+        return False
+    # Invoke an external verifier only after all cheap structural checks pass.
+    try:
+        if trusted_verifier(evidence, snapshot) is not True:
+            return False
+    except Exception:
         return False
     return True
