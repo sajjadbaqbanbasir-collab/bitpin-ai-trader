@@ -92,6 +92,7 @@ class MemecoinResearchCycle:
         for symbol in selected:
             try:
                 snapshot = self.market_data.candidate_snapshot(symbol)
+                screen_now = max(float(stamp), float(snapshot.get("fetched_at") or stamp))
                 risk_status = self._contract_risk(snapshot)
                 volume_known = snapshot.get("quote_volume_24h") is not None
                 candidate = dict(snapshot)
@@ -99,7 +100,7 @@ class MemecoinResearchCycle:
                 # conservative screening sentinel; unknown remains explicit below.
                 candidate["quote_volume_24h"] = snapshot.get("quote_volume_24h") or 0
                 candidate["contract_risk_status"] = risk_status
-                base = screen_candidate(candidate, set(active), stamp, self.screening_config)
+                base = screen_candidate(candidate, set(active), screen_now, self.screening_config)
                 screened = apply_rss_only_news_risk(base, news_risk)
                 if not volume_known:
                     reasons = tuple(screened.reasons) + ("quote_volume_unknown",)
@@ -109,7 +110,7 @@ class MemecoinResearchCycle:
                     snapshot.get("recent_trades", ()),
                     snapshot.get("bid_levels", ()),
                     snapshot.get("ask_levels", ()),
-                    stamp,
+                    screen_now,
                 )
                 public_snapshot = {
                     key: value for key, value in snapshot.items()
@@ -131,7 +132,7 @@ class MemecoinResearchCycle:
         status = "completed_with_candidates" if results else (
             "completed_no_markets" if not selected else "completed_with_errors")
         return MemecoinResearchReport(
-            generated_at=float(stamp),
+            generated_at=max(float(stamp), float(self.clock())),
             status=status,
             active_symbols=active,
             scanned_symbols=selected,
