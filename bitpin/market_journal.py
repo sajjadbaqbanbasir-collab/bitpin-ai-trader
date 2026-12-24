@@ -328,7 +328,7 @@ class JsonlMarketJournal:
             raise JournalError("malformed rotation manifest; refusing journal writes")
         if not isinstance(manifest, dict) or manifest.get("version") != 1:
             raise JournalError("unsupported rotation manifest; refusing journal writes")
-        if manifest.get("state") not in ("prepared", "committed"):
+        if manifest.get("state") not in ("prepared", "committed", "rolled_back"):
             raise JournalError("invalid rotation transaction state")
         transaction_id = manifest.get("transaction_id")
         entries = manifest.get("entries")
@@ -373,7 +373,7 @@ class JsonlMarketJournal:
         manifest = self._load_rotation_manifest()
         if manifest is None:
             return
-        if manifest["state"] == "committed":
+        if manifest["state"] in ("committed", "rolled_back"):
             self._remove_transaction_artifacts(manifest)
             return
         # Prepared transactions are rolled back from immutable backup copies.
@@ -391,6 +391,15 @@ class JsonlMarketJournal:
                 except FileNotFoundError:
                     pass
         self._sync_transaction_directory()
+        # Persist the rollback decision before deleting any backup. If cleanup
+        # is interrupted, the next startup can safely finish cleanup without
+        # trying to restore from backups that may already have been removed.
+        manifest["state"] = "rolled_back"
+        encoded_manifest = json.dumps(
+            manifest, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+        self._write_transaction_file(self._transaction_manifest_path(),
+                                     encoded_manifest)
         self._remove_transaction_artifacts(manifest)
         self.recovery_status = "rotation_rolled_back"
 
