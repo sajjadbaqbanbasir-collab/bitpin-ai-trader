@@ -1,4 +1,5 @@
 import unittest
+from decimal import Decimal
 
 from bitpin.token_risk import assess_token_risk
 
@@ -110,6 +111,15 @@ class TokenRiskTests(unittest.TestCase):
                 result = self.assess(dict(self.evidence, top_holder_pct=value))
                 self.assertEqual(result["status"], "review_required")
                 self.assertIn("top_holder_pct", result["unknown_fields"])
+
+    def test_decimal_timestamps_and_concentrations_are_supported(self):
+        evidence = dict(self.evidence, evidence_timestamp=Decimal("1000"),
+                        top_holder_pct=Decimal("5.5"),
+                        top10_holder_pct=Decimal("30.5"))
+        result = self.assess(evidence)
+        self.assertEqual(result["status"], "no_flags_detected")
+        self.assertTrue(result["evidence_valid"])
+        self.assertFalse(result["order_authorized"])
 
     def test_invalid_assessment_configuration_fails_closed(self):
         result = self.assess(top_holder_review_pct=101)
