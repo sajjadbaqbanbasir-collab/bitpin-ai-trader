@@ -180,7 +180,11 @@ class BitpinReadOnlyMarketData:
                 matches_status = "available" if matches else "empty"
             except Exception as exc:
                 websocket_status = ("timeout" if "timeout" in type(exc).__name__.lower()
-                                    else "unavailable")
+                                    or type(exc).__name__ == "RequestTimeout" else "unavailable")
+        stream_diagnostics = getattr(self.trade_stream_provider, "diagnostics", {})
+        stream_detail = stream_diagnostics.get(symbol, {}) if isinstance(stream_diagnostics, dict) else {}
+        websocket_error = (str(stream_detail.get("error", ""))[:200]
+                           if isinstance(stream_detail, dict) else "")
 
         fetched_at = float(self.clock())
         if not math.isfinite(fetched_at) or fetched_at < fetch_started_at:
@@ -205,6 +209,7 @@ class BitpinReadOnlyMarketData:
             "matches_rest_count": rest_match_count,
             "matches_websocket_count": len(websocket_trades),
             "matches_websocket_status": websocket_status,
+            "matches_websocket_error": websocket_error,
             "depth_levels": self.depth_levels,
             "volume_status": "available" if quote_volume is not None else "unknown",
             "source": ("bitpin_public_rest+websocket" if websocket_trades
