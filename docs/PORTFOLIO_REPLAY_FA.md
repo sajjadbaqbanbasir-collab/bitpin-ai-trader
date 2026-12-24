@@ -29,6 +29,6 @@
 
 ## اجرا
 
-`simulate_portfolio_replay(events, decisions, initial_cash, ...)`
+`simulate_portfolio_replay(events, decisions, initial_cash, ...)` یا آداپتور سخت‌گیرانه `simulate_portfolio_journal_replay(replay_result, decisions, initial_cash, ...)` که خروجی `JournalReplayReader` را بررسی می‌کند.
 
 همواره `execution_mode=paper_only` و `order_authorized=false` برمی‌گرداند. این ماژول هیچ broker، runner، API سفارش یا credential وارد نمی‌کند.
