@@ -29,7 +29,28 @@ class RSSOnlyTests(unittest.TestCase):
         self.assertTrue(result.items)
         self.assertTrue(calls)
         self.assertTrue(all(url in {u for _, u, _ in news_feeds.FEED_TABLE} for url, _, _ in calls))
+        self.assertTrue(all(route == "direct" for _, route, _ in calls))
         self.assertTrue(all(item["untrusted_content"] for item in result.items))
+
+    def test_every_builtin_feed_uses_the_direct_route_without_allowlist_errors(self):
+        calls = []
+        def fetch(url, route, timeout):
+            calls.append((url, route))
+            site = next(site for site, feed_url, _ in news_feeds.FEED_TABLE if feed_url == url)
+            body = (('<?xml version="1.0"?><rss version="2.0"><channel>'
+                    '<item><title>Market update from %s</title>'
+                    '<link>https://%s/example-story</link>'
+                    '<pubDate>Thu, 24 Dec 2026 12:00:00 +0000</pubDate>'
+                    '</item></channel></rss>') % (site, site)).encode("utf-8")
+            return 200, body
+
+        result = RSSOnlyResearcher(fetch=fetch, clock=lambda: NOW, deadline=5).research()
+        self.assertEqual(len(calls), len(news_feeds.FEED_TABLE))
+        self.assertTrue(all(route == "direct" for _, route in calls))
+        self.assertTrue(result.ok, result.error)
+        self.assertEqual(result.feeds["tried"], len(news_feeds.FEED_TABLE))
+        self.assertEqual(result.feeds["ok"], len(news_feeds.FEED_TABLE))
+        self.assertEqual(result.feeds["failed_count"], 0)
 
     def test_no_fresh_headlines_fails_closed(self):
         researcher = RSSOnlyResearcher(
@@ -47,7 +68,7 @@ class RSSOnlyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             researcher._fetch_allowed("https://attacker.example/feed.xml", "proxy", 1)
         with self.assertRaises(ValueError):
-            researcher._fetch_allowed(news_feeds.FEED_TABLE[0][1], "direct", 1)
+            researcher._fetch_allowed(news_feeds.FEED_TABLE[0][1], "proxy", 1)
         self.assertEqual(calls, [])
 
     def test_rejects_invalid_clock(self):
