@@ -77,6 +77,20 @@ class ReadOnlyMarketDataTests(unittest.TestCase):
         with self.assertRaises(MarketDataUnavailable):
             BitpinReadOnlyMarketData(client).candidate_snapshot("DOGE_USDT")
 
+
+    def test_public_matches_are_captured_when_supported(self):
+        class MatchesClient(FakePublicClient):
+            def matches(self, symbol):
+                self.calls.append(("matches", symbol))
+                return [{"id": "m1", "price": "0.1", "base_amount": "10",
+                         "quote_amount": "1", "side": "buy", "time": 1789999990}]
+        client = MatchesClient()
+        row = BitpinReadOnlyMarketData(client, clock=lambda: 1790000000).candidate_snapshot("DOGE_USDT")
+        self.assertEqual(row["matches_status"], "available")
+        self.assertEqual(row["recent_trades"][0]["id"], "m1")
+        self.assertEqual(row["bid_levels"][0], ("0.100", "1000"))
+        self.assertIn(("matches", "DOGE_USDT"), client.calls)
+
     def test_depth_levels_are_bounded(self):
         with self.assertRaises(ValueError):
             BitpinReadOnlyMarketData(FakePublicClient(), depth_levels=51)
