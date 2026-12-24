@@ -52,13 +52,15 @@ class CandidateMetadataAuditTests(unittest.TestCase):
         )
         self.assertNotIn("precision", result["candidate_items"][0]["public_metadata"])
 
-    def test_network_rows_match_nested_currency_code(self):
+    def test_network_rows_match_code_and_emit_only_safe_fields(self):
         payload = [
-            {"name": "Dogecoin network", "currency": {"code": "DOGE"}, "can_deposit": True},
-            {"name": "Bitcoin network", "currency": {"code": "BTC"}, "can_deposit": True},
+            {"code": "DOGE", "title": "Dogecoin network", "can_deposit": True,
+             "can_withdraw": True, "address_pattern": "private-pattern"},
+            {"code": "BTC", "title": "Bitcoin network", "can_deposit": True,
+             "can_withdraw": True, "address_pattern": "private-pattern"},
         ]
         result = audit.endpoint_report(
-            "/api/v1/mkt/networks/", candidate_fields=("currency",),
+            "/api/v1/mkt/networks/", candidate_fields=("code",),
             safe_fields=("code", "title", "can_deposit", "can_withdraw"), payload=payload
         )
         self.assertEqual(len(result["candidate_items"]), 1)
@@ -68,6 +70,7 @@ class CandidateMetadataAuditTests(unittest.TestCase):
             {"code": "DOGE", "title": "Dogecoin network", "can_deposit": True,
              "can_withdraw": True},
         )
+        self.assertNotIn("address_pattern", result["candidate_items"][0]["public_metadata"])
 
 
 if __name__ == "__main__":
