@@ -111,6 +111,8 @@ def simulate_snapshot_execution(events, symbol, side, quantity,
     eligible = decision + latency
     previous_received = None
     chosen = None
+    # Validate the complete input sequence before selecting a snapshot. Stopping
+    # at the first eligible book would hide a later receive-time regression.
     for event in events:
         if not isinstance(event, dict):
             raise SnapshotExecutionError("event list contains a malformed item")
@@ -118,15 +120,11 @@ def simulate_snapshot_execution(events, symbol, side, quantity,
         if previous_received is not None and received < previous_received:
             raise SnapshotExecutionError("event receive timestamps moved backwards")
         previous_received = received
-        if event.get("event_type") not in (
+        if chosen is None and event.get("event_type") in (
             "rest_initial_order_book", "websocket_order_book_snapshot",
             "rest_resync_order_book",
-        ):
-            continue
-        if received < eligible:
-            continue
-        chosen = event
-        break
+        ) and received >= eligible:
+            chosen = event
     if chosen is None:
         return {
             "status": "rejected", "reason": "no_book_snapshot_after_latency",
