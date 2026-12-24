@@ -83,5 +83,48 @@ class NewsRiskTests(unittest.TestCase):
         self.assertIn("high_impact_news_risk", result.reasons)
 
 
+    def test_rss_only_low_risk_never_automatically_clears_candidate(self):
+        from types import SimpleNamespace
+        from bitpin.news_risk import screen_candidate_with_rss_only_news
+        brief = SimpleNamespace(
+            ok=True, degraded=True, status="headlines_only", mode="rss_only",
+            fetched_at=1000,
+            items=[{"headline": "Markets open with mixed trading",
+                    "published_at": 995, "source": "Reuters"}],
+        )
+        result = screen_candidate_with_rss_only_news(
+            {"symbol": "DOGE_USDT", "observed_at": 990, "spread_bps": 20,
+             "quote_volume_24h": 100000, "bid_depth_quote": 10000,
+             "ask_depth_quote": 10000, "contract_risk_status": "clear"},
+            {"DOGE_USDT"}, 1000, brief)
+        self.assertFalse(result.eligible_for_paper)
+        self.assertEqual(result.status, "requires_manual_news_review")
+        self.assertIn("rss_only_requires_manual_review", result.reasons)
+        self.assertFalse(result.order_authorized)
+
+    def test_rss_only_high_impact_headline_vetoes_candidate(self):
+        from types import SimpleNamespace
+        from bitpin.news_risk import screen_candidate_with_rss_only_news
+        brief = SimpleNamespace(
+            ok=True, degraded=True, status="headlines_only", mode="rss_only",
+            fetched_at=1000,
+            items=[{"headline": "Major exchange hacked; withdrawals suspended",
+                    "published_at": 995}],
+        )
+        result = screen_candidate_with_rss_only_news(
+            {"symbol": "DOGE_USDT", "observed_at": 990, "spread_bps": 20,
+             "quote_volume_24h": 100000, "bid_depth_quote": 10000,
+             "ask_depth_quote": 10000, "contract_risk_status": "clear"},
+            {"DOGE_USDT"}, 1000, brief)
+        self.assertFalse(result.eligible_for_paper)
+        self.assertIn("high_impact_news_risk", result.reasons)
+
+    def test_rss_only_unavailable_fails_closed(self):
+        from bitpin.news_risk import evaluate_rss_only_brief
+        risk = evaluate_rss_only_brief(None, 1000)
+        self.assertEqual(risk.status, "severe")
+        self.assertEqual(risk.risk_score, 100)
+
+
 if __name__ == "__main__":
     unittest.main()
