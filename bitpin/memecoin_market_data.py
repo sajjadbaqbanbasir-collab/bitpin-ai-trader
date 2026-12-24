@@ -202,6 +202,24 @@ class BitpinReadOnlyMarketData:
             except Exception as exc:
                 websocket_status = ("timeout" if "timeout" in type(exc).__name__.lower()
                                     or type(exc).__name__ == "RequestTimeout" else "unavailable")
+        candles_by_timeframe, candle_status = {}, {}
+        candle_method = getattr(self.client, "candles", None)
+        if callable(candle_method):
+            for timeframe in ("1m", "5m", "1h"):
+                try:
+                    raw_candles = candle_method(symbol, timeframe=timeframe, limit=120)
+                    if isinstance(raw_candles, dict):
+                        raw_candles = raw_candles.get("results", raw_candles.get("candles", ()))
+                    if isinstance(raw_candles, (list, tuple)):
+                        candles_by_timeframe[timeframe] = tuple(raw_candles)
+                        candle_status[timeframe] = "available" if raw_candles else "empty"
+                    else:
+                        candle_status[timeframe] = "invalid_response"
+                except Exception as exc:
+                    candle_status[timeframe] = "unavailable:" + type(exc).__name__
+        else:
+            candle_status = {timeframe: "not_configured" for timeframe in ("1m", "5m", "1h")}
+
         stream_diagnostics = getattr(self.trade_stream_provider, "diagnostics", {})
         stream_detail = stream_diagnostics.get(symbol, {}) if isinstance(stream_diagnostics, dict) else {}
         websocket_error = (str(stream_detail.get("error", ""))[:200]
@@ -227,6 +245,8 @@ class BitpinReadOnlyMarketData:
             "bid_levels": tuple((str(p), str(q)) for p, q in book["bids"][:self.depth_levels]),
             "ask_levels": tuple((str(p), str(q)) for p, q in book["asks"][:self.depth_levels]),
             "recent_trades": matches, "matches_status": matches_status,
+            "candles_by_timeframe": candles_by_timeframe,
+            "candle_fetch_status": candle_status,
             "matches_rest_count": rest_match_count,
             "matches_rest_poll_count": len(rest_poll_trades),
             "matches_rest_poll_new_count": rest_poll_new_count,
