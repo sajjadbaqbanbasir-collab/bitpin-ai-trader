@@ -1,0 +1,51 @@
+import unittest
+
+from bitpin.memecoin_policy import screen_candidate
+from bitpin.news_risk import (
+    NewsRiskValidationError, apply_news_risk, evaluate_news_risk,
+)
+
+
+class NewsRiskTests(unittest.TestCase):
+    def candidate(self):
+        return screen_candidate({
+            "symbol": "DOGE_USDT", "observed_at": 990, "spread_bps": 20,
+            "quote_volume_24h": 100000, "bid_depth_quote": 10000,
+            "ask_depth_quote": 10000, "contract_risk_status": "clear",
+        }, {"DOGE_USDT"}, 1000)
+
+    def test_recent_high_impact_news_blocks_paper_eligibility(self):
+        risk = evaluate_news_risk([
+            {"headline": "Major exchange hacked; withdrawals suspended",
+             "published_at": 995}
+        ], 1000)
+        result = apply_news_risk(self.candidate(), risk)
+        self.assertEqual(risk.status, "high")
+        self.assertFalse(result.eligible_for_paper)
+        self.assertIn("high_impact_news_risk", result.reasons)
+        self.assertFalse(result.order_authorized)
+
+    def test_old_and_future_headlines_are_not_treated_as_current(self):
+        risk = evaluate_news_risk([
+            {"headline": "Exchange hacked", "published_at": 1},
+            {"headline": "Exchange hacked", "published_at": 1001},
+        ], 1000, max_age_seconds=100)
+        self.assertEqual(risk.status, "low")
+        self.assertEqual(risk.stale_items, 2)
+
+    def test_unrelated_headline_does_not_block_paper(self):
+        risk = evaluate_news_risk([
+            {"headline": "New developer conference announced", "published_at": 999}
+        ], 1000)
+        result = apply_news_risk(self.candidate(), risk)
+        self.assertEqual(risk.status, "low")
+        self.assertTrue(result.eligible_for_paper)
+        self.assertFalse(result.order_authorized)
+
+    def test_malformed_news_fails_closed_by_validation(self):
+        with self.assertRaises(NewsRiskValidationError):
+            evaluate_news_risk([{"headline": "Exchange hacked"}], 1000)
+
+
+if __name__ == "__main__":
+    unittest.main()
