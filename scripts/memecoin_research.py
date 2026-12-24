@@ -21,6 +21,10 @@ from bitpin.news_rss_only import RSSOnlyResearcher  # noqa: E402
 
 MEMECOIN_BASES = ["DOGE","SHIB","PEPE","BONK","FLOKI","WIF","TURBO","POPCAT","BRETT","BOME","PNUT","PENGU","MEW","MOG","GOAT","FARTCOIN","BABYDOGE","DOGS","ELON","MEME","NOT","MOODENG","CHEEMS","CHILLGUY","PONKE","TOSHI","USELESS","MUBARAK","PIPPIN","NEIROCTO","BANANA","BROCCOLI","SPX","ACT","CATI","WHY"]
 
+# Conservative retry settings for idempotent public GETs only. The CLI facade
+# below exposes no order methods and the client is constructed without credentials.
+PUBLIC_API_TIMEOUT = 5
+PUBLIC_API_RETRIES = 1
 
 
 class _PublicMarketClient:
@@ -50,6 +54,17 @@ class _PublicMarketClient:
         return self.__client.matches(symbol)
 
 
+def create_public_market_client():
+    """Create an unauthenticated public-data client with bounded GET retry resilience."""
+    client = BitpinClient(
+        timeout=PUBLIC_API_TIMEOUT,
+        max_retries=PUBLIC_API_RETRIES,
+        backoff_base=1.0,
+        backoff_max=1.0,
+    )
+    return _PublicMarketClient(client)
+
+
 def build_report(client, rss_researcher, quote_assets=("USDT",), depth_levels=10, now=None,
                  max_symbols=12, candidate_bases=MEMECOIN_BASES):
     """Build a report using injected public-data dependencies (no credentials)."""
@@ -76,7 +91,7 @@ def main(argv=None):
         parser.error("--depth-levels must be between 1 and 50")
 
     # Deliberately instantiate without api_key, secret_key, or state_dir.
-    client = _PublicMarketClient(BitpinClient(timeout=3, max_retries=0))
+    client = create_public_market_client()
     researcher = RSSOnlyResearcher()
     try:
         report = build_report(
