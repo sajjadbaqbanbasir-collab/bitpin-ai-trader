@@ -3,6 +3,8 @@
 import json
 import sys
 import time
+from decimal import Decimal, InvalidOperation
+from datetime import datetime
 import urllib.parse
 import urllib.request
 
@@ -72,6 +74,82 @@ def endpoint_report(path, params=None, symbol_fields=()):
         return {"status": "error", "error_type": type(exc).__name__, "detail": str(exc)[:160]}
 
 
+def as_seconds(value):
+    try:
+        number = float(value)
+        return number / 1000 if number > 10_000_000_000 else number
+    except (TypeError, ValueError):
+        if isinstance(value, str):
+            try:
+                return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                return None
+    return None
+
+
+def decimal_value(value):
+    try:
+        return Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+
+
+def candle_trade_crosscheck(symbol, now):
+    """Diagnostic only: compare latest closed 1m candle with returned trade sample."""
+    try:
+        candle_payload = get_json("/api/v1/mkt/candles/", {
+            "symbol": symbol, "res": "1m", "from": now - 86400, "to": now,
+        })
+        match_payload = get_json("/api/v1/mth/matches/%s/" % symbol)
+        candle_rows = rows(candle_payload)
+        trade_rows = rows(match_payload)
+        normalized = []
+        for candle in candle_rows:
+            if isinstance(candle, dict):
+                ts = as_seconds(candle.get("ts", candle.get("time")))
+                if ts is not None:
+                    normalized.append((ts, candle))
+        normalized.sort(key=lambda pair: pair[0])
+        if not normalized:
+            return {"status": "unavailable", "reason": "no_timestamped_candles"}
+        closed = [(ts, row) for ts, row in normalized if ts + 60 <= now]
+        if not closed:
+            return {"status": "unavailable", "reason": "no_closed_candle"}
+        candle_ts, candle = closed[-1]
+        base_total = Decimal("0")
+        quote_total = Decimal("0")
+        count = 0
+        for trade in trade_rows:
+            if not isinstance(trade, dict):
+                continue
+            trade_ts = as_seconds(trade.get("time"))
+            if trade_ts is None or not (candle_ts <= trade_ts < candle_ts + 60):
+                continue
+            base = decimal_value(trade.get("base_amount"))
+            quote = decimal_value(trade.get("quote_amount"))
+            if base is not None and quote is not None:
+                base_total += base
+                quote_total += quote
+                count += 1
+        candle_volume = decimal_value(candle.get("volume"))
+        def rel_error(left, right):
+            if left is None or right is None or left == 0:
+                return None
+            return float(abs(left - right) / abs(left))
+        return {
+            "status": "diagnostic",
+            "candle_timestamp": int(candle_ts),
+            "trade_sample_count_in_candle": count,
+            "endpoint_trade_sample_size": len(trade_rows),
+            "candle_volume_type": "number" if candle_volume is not None else "unknown",
+            "relative_error_vs_sampled_base_amount": rel_error(candle_volume, base_total),
+            "relative_error_vs_sampled_quote_amount": rel_error(candle_volume, quote_total),
+            "warning": "Recent matches are capped samples; a match does not prove complete trade coverage or volume units.",
+        }
+    except Exception as exc:
+        return {"status": "error", "error_type": type(exc).__name__, "detail": str(exc)[:160]}
+
+
 def main():
     report = {
         "generated_at": int(time.time()),
@@ -113,6 +191,7 @@ def main():
             "OHLCV volume semantics must be verified before treating it as quote turnover."
         )
         report["endpoints"]["candles_1m_24h"] = candles
+        report["volume_semantics_crosscheck"] = candle_trade_crosscheck(chosen, now)
     else:
         report["sample_symbol"] = None
     print(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True))
