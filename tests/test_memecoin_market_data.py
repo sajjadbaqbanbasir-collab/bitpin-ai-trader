@@ -114,6 +114,55 @@ class ReadOnlyMarketDataTests(unittest.TestCase):
         self.assertEqual(row["bid_levels"][0], ("0.100", "1000"))
         self.assertIn(("matches", "DOGE_USDT"), client.calls)
 
+    def test_public_websocket_trades_are_merged_and_deduplicated(self):
+        class MatchesClient(FakePublicClient):
+            def matches(self, symbol):
+                return [{"id": "m1", "price": "0.1", "base_amount": "10",
+                         "quote_amount": "1", "side": "buy", "time": 1789999990}]
+
+        def stream(symbol, timeout):
+            self.assertEqual(symbol, "DOGE_USDT")
+            self.assertEqual(timeout, 2.0)
+            return [
+                {"id": "m1", "timestamp": 1789999990000, "price": "0.1",
+                 "amount": "10", "cost": "1", "side": "buy",
+                 "info": {"id": "m1", "price": "0.1", "base_amount": "10",
+                          "quote_amount": "1", "side": "buy", "time": 1789999990}},
+                {"id": "m2", "timestamp": 1789999999000, "price": "0.101",
+                 "amount": "5", "cost": "0.505", "side": "sell",
+                 "info": {"id": "m2", "price": "0.101", "base_amount": "5",
+                          "quote_amount": "0.505", "side": "sell", "time": 1789999999}},
+            ]
+
+        row = BitpinReadOnlyMarketData(
+            MatchesClient(), clock=lambda: 1790000000,
+            trade_stream_provider=stream, trade_stream_timeout=2.0,
+        ).candidate_snapshot("DOGE_USDT")
+        self.assertEqual(row["matches_rest_count"], 1)
+        self.assertEqual(row["matches_websocket_count"], 2)
+        self.assertEqual(row["matches_websocket_status"], "available")
+        self.assertEqual(row["matches_status"], "available")
+        self.assertEqual(row["source"], "bitpin_public_rest+websocket")
+        self.assertEqual({x["id"] for x in row["recent_trades"]}, {"m1", "m2"})
+
+    def test_websocket_timeout_preserves_rest_matches_and_diagnostic(self):
+        class MatchesClient(FakePublicClient):
+            def matches(self, symbol):
+                return [{"id": "m1", "price": "0.1", "base_amount": "10",
+                         "quote_amount": "1", "side": "buy", "time": 1789999990}]
+
+        def timeout(symbol, timeout):
+            raise TimeoutError("no public trade update")
+
+        row = BitpinReadOnlyMarketData(
+            MatchesClient(), clock=lambda: 1790000000,
+            trade_stream_provider=timeout,
+        ).candidate_snapshot("DOGE_USDT")
+        self.assertEqual(row["matches_websocket_status"], "timeout")
+        self.assertEqual(row["matches_websocket_count"], 0)
+        self.assertEqual(row["matches_rest_count"], 1)
+        self.assertEqual(row["recent_trades"][0]["id"], "m1")
+
     def test_depth_levels_are_bounded(self):
         with self.assertRaises(ValueError):
             BitpinReadOnlyMarketData(FakePublicClient(), depth_levels=51)
