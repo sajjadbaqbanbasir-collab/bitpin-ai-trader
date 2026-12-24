@@ -115,7 +115,7 @@ class MemecoinResearchCycleTests(unittest.TestCase):
                 rows = {}
                 for timeframe, seconds in (("1m", 60), ("5m", 300), ("1h", 3600)):
                     rows[timeframe] = [
-                        {"ts": 1000000 - (60 - index) * seconds, "open": 100 + index,
+                        {"ts": 1000000 - (60 - index) * seconds, "resolution": timeframe, "open": 100 + index,
                          "high": 102 + index, "low": 99 + index,
                          "close": 101 + index, "volume": 10}
                         for index in range(60)
