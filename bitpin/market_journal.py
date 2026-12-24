@@ -303,8 +303,10 @@ class BoundedAsyncJournalSink:
         self.symbol = symbol
         self._queue = queue.Queue(maxsize=max_queue)
         self._lock = threading.Lock()
+        self._progress = threading.Condition(self._lock)
         self._close_lock = threading.Lock()
         self._failure = None
+        self._processed = 0
         self._closed = False
         self._sentinel_sent = False
         self._overflows = 0
@@ -334,6 +336,10 @@ class BoundedAsyncJournalSink:
                                     "asynchronous journal write failed: %s" % type(exc).__name__)
             finally:
                 self._queue.task_done()
+                if item is not None:
+                    with self._progress:
+                        self._processed += 1
+                        self._progress.notify_all()
 
     def __call__(self, event):
         return self.submit(event)
@@ -356,9 +362,22 @@ class BoundedAsyncJournalSink:
             self._accepted += 1
         return True
 
-    def flush(self):
-        self._queue.join()
-        with self._lock:
+    def flush(self, timeout=None):
+        import time
+        if timeout is not None:
+            if (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
+                    or not math.isfinite(timeout) or timeout < 0):
+                raise ValueError("timeout must be a finite non-negative number")
+            deadline = time.monotonic() + timeout
+        else:
+            deadline = None
+        with self._progress:
+            target = self._accepted
+            while self._processed < target:
+                remaining = None if deadline is None else deadline - time.monotonic()
+                if remaining is not None and remaining <= 0:
+                    raise JournalError("timed out waiting for journal flush")
+                self._progress.wait(remaining)
             if self._failure is not None:
                 raise JournalError("asynchronous journal sink failed")
             return self._written
