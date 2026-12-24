@@ -24,9 +24,29 @@ class ContractEvidenceTests(unittest.TestCase):
         }
 
     def test_complete_fresh_exact_bitpin_evidence_is_accepted(self):
-        self.assertTrue(is_verified_bitpin_contract_evidence(self.evidence, self.snapshot, 1100))
+        verifier = lambda evidence, snapshot: True
+        self.assertTrue(is_verified_bitpin_contract_evidence(
+            self.evidence, self.snapshot, 1100, trusted_verifier=verifier
+        ))
 
-    def test_bare_clear_string_is_not_evidence(self):
+    def test_self_asserted_flags_without_trusted_verifier_are_not_proof(self):
+        self.assertFalse(is_verified_bitpin_contract_evidence(
+            self.evidence, self.snapshot, 1100
+        ))
+
+    def test_verifier_rejection_and_exception_fail_closed(self):
+        self.assertFalse(is_verified_bitpin_contract_evidence(
+            self.evidence, self.snapshot, 1100,
+            trusted_verifier=lambda evidence, snapshot: False
+        ))
+        def broken_verifier(evidence, snapshot):
+            raise RuntimeError("verification unavailable")
+        self.assertFalse(is_verified_bitpin_contract_evidence(
+            self.evidence, self.snapshot, 1100,
+            trusted_verifier=broken_verifier
+        ))
+
+    def test_bare_clear_string_is_not_evidence:
         self.assertFalse(is_verified_bitpin_contract_evidence("clear", self.snapshot, 1100))
 
     def test_missing_provenance_fields_fail_closed(self):
