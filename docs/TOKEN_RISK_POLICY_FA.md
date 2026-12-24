@@ -32,3 +32,14 @@
 این ماژول rug pull، honeypot، مالیات خرید/فروش، نقدینگی قابل برداشت، مالکیت واقعی آدرس‌ها یا تطبیق قرارداد با بازار Bitpin را اثبات نمی‌کند. تمرکز هولدرها ممکن است تحت تأثیر آدرس صرافی/خزانه/بریج باشد. این ماژول فعلاً به غربالگری و Paper eligibility متصل نیست.
 
 DEX/on-chain فقط داده پژوهشی است؛ هیچ شبکه یا DEX محل اجرای سفارش نیست. هیچ API پولی، کلید خصوصی، کلید Bitpin یا سفارش واقعی استفاده نمی‌شود.
+
+
+## نمایش در گزارش پژوهش — 2026-12-25
+
+خروجی token risk اکنون در هر candidate با کلید مستقل `token_risk` به‌صورت annotation ثبت می‌شود و شامل `status`، `findings`، `unknown_fields`، `evidence_valid`، `scope` و `order_authorized=false` است.
+
+- اگر provider تنظیم نشده باشد، وضعیت `not_assessed` و `provider_not_configured` ثبت می‌شود؛ نبود provider به معنی نبود خطر نیست.
+- اگر provider خطا بدهد، وضعیت `unavailable` ثبت می‌شود و چرخه پژوهش برای سایر نمادها ادامه می‌یابد.
+- اگر یک قابلیت خطرناک صریحاً گزارش شود، `flagged` حتی در صورت نبود verifier حفظ می‌شود؛ در همان زمان `trusted_verifier` در `unknown_fields` می‌ماند و `evidence_valid=false` خواهد بود.
+- annotation عمداً به screening، دلایل رد، شمار Paper-eligible یا تصمیم سفارش ورودی نمی‌دهد. فقط گزارش پژوهشی را غنی می‌کند.
+- تا زمان ممیزی منبع، مجوز استفاده و پیکربندی verifier مستقل، هیچ داده‌ای به‌عنوان clearance امنیتی تلقی نمی‌شود.
