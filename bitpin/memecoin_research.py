@@ -1,0 +1,109 @@
+"""Independent, read-only memecoin research cycle for Bitpin.
+
+This workflow intentionally does not import Runner, Broker, LiveBroker, or any
+order API. It discovers active Bitpin markets, snapshots public market data,
+collects zero-model-cost RSS headlines, and produces a fail-closed research
+report. Contract-risk status remains unknown until a separately audited provider
+is configured; no candidate is auto-cleared on RSS-only news.
+"""
+from dataclasses import dataclass, replace
+from typing import Any, Dict, Iterable, Optional, Tuple
+import time
+
+from .memecoin_policy import ScreeningConfig, screen_candidate
+from .news_risk import evaluate_rss_only_brief, apply_rss_only_news_risk
+
+
+@dataclass(frozen=True)
+class MemecoinResearchReport:
+    generated_at: float
+    status: str
+    active_symbols: Tuple[str, ...]
+    scanned_symbols: Tuple[str, ...]
+    candidates: Tuple[Dict[str, Any], ...]
+    errors: Tuple[Dict[str, str], ...]
+    news_status: str
+    execution_mode: str = "paper_only"
+    order_authorized: bool = False
+
+
+class MemecoinResearchCycle:
+    """One read-only research pass over active Bitpin USDT markets by default."""
+
+    def __init__(self, market_data, rss_researcher, clock=time.time,
+                 quote_assets=("USDT",), screening_config=None,
+                 contract_risk_provider=None):
+        if market_data is None or rss_researcher is None:
+            raise ValueError("market_data and rss_researcher are required")
+        quotes = tuple(str(q).upper() for q in quote_assets)
+        if not quotes or any(not q.isalnum() for q in quotes):
+            raise ValueError("quote_assets must contain valid asset codes")
+        self.market_data = market_data
+        self.rss_researcher = rss_researcher
+        self.clock = clock
+        self.quote_assets = frozenset(quotes)
+        self.screening_config = screening_config or ScreeningConfig()
+        self.contract_risk_provider = contract_risk_provider
+
+    def _contract_risk(self, snapshot):
+        if self.contract_risk_provider is None:
+            return "unknown"
+        try:
+            value = self.contract_risk_provider(snapshot)
+        except Exception:
+            return "unavailable"
+        return value if value in ("clear", "flagged", "unknown", "unavailable") else "unknown"
+
+    def run(self, now=None):
+        stamp = self.clock() if now is None else now
+        if isinstance(stamp, bool) or not isinstance(stamp, (int, float)):
+            raise ValueError("now must be a Unix timestamp")
+        active = tuple(self.market_data.active_symbols())
+        selected = tuple(s for s in active
+                         if isinstance(s, str) and s.rsplit("_", 1)[-1].upper() in self.quote_assets)
+        try:
+            news = self.rss_researcher.research(now=stamp)
+            news_risk = evaluate_rss_only_brief(news, stamp)
+        except Exception:
+            news = None
+            news_risk = evaluate_rss_only_brief(None, stamp)
+
+        results, errors = [], []
+        for symbol in selected:
+            try:
+                snapshot = self.market_data.candidate_snapshot(symbol)
+                risk_status = self._contract_risk(snapshot)
+                volume_known = snapshot.get("quote_volume_24h") is not None
+                candidate = dict(snapshot)
+                # The policy requires a numeric field. Zero is used only as a
+                # conservative screening sentinel; unknown remains explicit below.
+                candidate["quote_volume_24h"] = snapshot.get("quote_volume_24h") or 0
+                candidate["contract_risk_status"] = risk_status
+                base = screen_candidate(candidate, set(active), stamp, self.screening_config)
+                screened = apply_rss_only_news_risk(base, news_risk)
+                if not volume_known:
+                    reasons = tuple(screened.reasons) + ("quote_volume_unknown",)
+                    screened = replace(screened, status="rejected", eligible_for_paper=False,
+                                        reasons=reasons, order_authorized=False)
+                results.append({
+                    "symbol": symbol,
+                    "snapshot": snapshot,
+                    "contract_risk_status": risk_status,
+                    "quote_volume_status": "available" if volume_known else "unknown",
+                    "screening": screened,
+                    "news_risk": news_risk,
+                })
+            except Exception as exc:
+                errors.append({"symbol": symbol, "error": type(exc).__name__})
+
+        status = "completed_with_candidates" if results else (
+            "completed_no_markets" if not selected else "completed_with_errors")
+        return MemecoinResearchReport(
+            generated_at=float(stamp),
+            status=status,
+            active_symbols=active,
+            scanned_symbols=selected,
+            candidates=tuple(results),
+            errors=tuple(errors),
+            news_status=news_risk.status,
+        )
