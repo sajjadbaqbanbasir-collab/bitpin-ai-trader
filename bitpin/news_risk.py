@@ -31,7 +31,7 @@ _RULES = {
     ),
     "protocol_or_security_incident": (
         "protocol exploit", "bridge exploit", "smart contract exploit", "security breach",
-        "هک قرارداد", "آسیب‌پذیری", "اکسپلویت", "حمله سایبری",
+        "هک قرارداد", "اکسپلویت قرارداد هوشمند",
     ),
     "regulatory_shock": (
         "ban crypto", "crypto ban", "regulatory crackdown", "sec enforcement",
@@ -87,11 +87,25 @@ def evaluate_news_risk(items: Iterable[Dict[str, Any]], now_ts: Any,
             continue
         folded = headline.casefold()
         for category, phrases in _RULES.items():
-            if any(phrase.casefold() in folded for phrase in phrases):
-                categories.add(category)
-                if headline not in headlines:
-                    headlines.append(headline)
-                break
+            matched = next((phrase for phrase in phrases if phrase.casefold() in folded), None)
+            if matched is None:
+                continue
+            # Generic cyber/security wording must be tied to a crypto market,
+            # exchange, wallet, protocol, bridge, or smart-contract context.
+            if category == "protocol_or_security_incident" and matched.casefold() in (
+                    "security breach", "cyber attack", "حمله سایبری", "آسیب‌پذیری", "اکسپلویت"):
+                context = (
+                    "crypto", "cryptocurrency", "blockchain", "exchange", "wallet",
+                    "protocol", "smart contract", "token", "defi", "bridge",
+                    "رمزارز", "ارز دیجیتال", "بلاکچین", "صرافی", "کیف پول",
+                    "قرارداد هوشمند", "پروتکل", "توکن", "دیفای", "پل میان‌زنجیره",
+                )
+                if not any(term in folded for term in context):
+                    continue
+            categories.add(category)
+            if headline not in headlines:
+                headlines.append(headline)
+            break
 
     for category in categories:
         score += _SEVERITY[category]
