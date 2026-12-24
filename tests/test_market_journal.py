@@ -218,6 +218,71 @@ class MarketJournalTests(unittest.TestCase):
                 self.assertEqual(handle.read(), content)
         self.assertEqual(recovered.recovery_status, "clean")
 
+
+    @unittest.skipUnless(os.name == "posix", "SIGKILL process recovery requires POSIX")
+    def test_sigkill_during_rotation_recovers_original_segments_on_restart(self):
+        import signal
+        import subprocess
+        import sys
+        import textwrap
+
+        journal = self.make_journal(
+            max_bytes=1024, max_files=3, max_record_bytes=512)
+        while not os.path.exists(self.path) or os.path.getsize(self.path) < 800:
+            journal.append(self.event({
+                "symbol": "DOGE_USDT", "price": "0.123456789"}))
+        before = {
+            path: open(path, "rb").read()
+            for path in (self.path, self.path + ".1", self.path + ".2")
+            if os.path.exists(path)
+        }
+
+        child = textwrap.dedent("""
+            import os
+            import signal
+            import sys
+            from bitpin.market_journal import JsonlMarketJournal
+
+            path = sys.argv[1]
+            real_replace = os.replace
+            installed = []
+
+            def kill_after_first_stage_install(source, target):
+                result = real_replace(source, target)
+                if ".rotation." in source and ".stage." in source:
+                    installed.append(target)
+                    if len(installed) == 1:
+                        os.kill(os.getpid(), signal.SIGKILL)
+                return result
+
+            os.replace = kill_after_first_stage_install
+            journal = JsonlMarketJournal(
+                path, clock=lambda: 1700000000.0,
+                max_bytes=1024, max_files=3, max_record_bytes=512)
+            journal.append({
+                "kind": "websocket_public_trade",
+                "payload": {"symbol": "DOGE_USDT", "price": "0.987654321"}
+            })
+        """)
+        result = subprocess.run(
+            [sys.executable, "-c", child, self.path],
+            cwd=os.getcwd(), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            timeout=10)
+        self.assertEqual(result.returncode, -signal.SIGKILL,
+                         "child must be terminated by SIGKILL; stderr=%r" %
+                         result.stderr[-2000:])
+        manifest_path = self.path + ".rotation-manifest.json"
+        self.assertTrue(os.path.exists(manifest_path),
+                        "SIGKILL should leave the prepared manifest for recovery")
+
+        recovered = self.make_journal(
+            max_bytes=1024, max_files=3, max_record_bytes=512)
+        self.assertFalse(os.path.exists(manifest_path))
+        for original_path, original_content in before.items():
+            with open(original_path, "rb") as handle:
+                self.assertEqual(handle.read(), original_content)
+        self.assertEqual(recovered.recovery_status, "clean")
+
     def test_single_file_rotation_discards_old_segment_only_after_commit(self):
         journal = self.make_journal(
             max_bytes=1024, max_files=1, max_record_bytes=512)
