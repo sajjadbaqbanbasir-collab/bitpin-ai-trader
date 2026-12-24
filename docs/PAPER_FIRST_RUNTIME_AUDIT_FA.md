@@ -84,3 +84,22 @@ This is a runtime guard on the `cmd_paper` Runner instance, not a global ban on 
 - `https://github.com/bitpin-dev/bitpin-sdk/blob/main/docs/en/market-data.md`
 - `https://github.com/bitpin-dev/bitpin-sdk/blob/main/python/src/bitpin_sdk/_sync/client.py`
 - `https://github.com/bitpin-dev/bitpin-sdk/blob/main/spec/bitpin.yaml`
+
+
+## تحلیل چندبازه‌ای کندل‌های عمومی Bitpin — 2026-12-25
+
+مسیر پژوهش فقط از endpoint عمومی OHLCV استفاده می‌کند و هیچ API key لازم ندارد:
+
+- endpoint: `GET /api/v1/mkt/candles/`
+- پارامترهای درخواست: `symbol`, `res`, `from`, `to` (زمان Unix بر حسب ثانیه)
+- بازه‌های جمع‌آوری‌شده: `1m`, `5m`, `1h`
+- سقف هر snapshot در این پروژه: 120 کندل برای هر بازه؛ در نتیجه حداکثر 3 درخواست کندل به‌ازای هر نماد.
+- SDK رسمی حداکثر 10,000 کندل در هر درخواست و سقف پیش‌فرض 300 درخواست کندل در دقیقه را مستند می‌کند؛ این پروژه عمداً بسیار پایین‌تر از این سقف کار می‌کند.
+- کندل در حال تشکیل از محاسبه شاخص‌ها کنار گذاشته می‌شود. timestamp ناقص، OHLC نامعتبر، حجم منفی، کندل تکراری، داده آینده یا داده کهنه به‌عنوان داده معتبر پذیرفته نمی‌شود.
+- شاخص‌های توصیفی: EMA20، EMA50، RSI14، ATR14 و درصد ATR، حجم آخرین کندل و میانگین حجم 20 کندل؛ روند هر بازه فقط وقتی تاریخچه کافی باشد برچسب‌گذاری می‌شود.
+- هم‌جهتی فقط زمانی اعلام می‌شود که هر سه بازه داده کافی و روند یکسان داشته باشند. در غیر این صورت نتیجه `mixed_or_incomplete` باقی می‌ماند.
+- این شاخص‌ها سیگنال خرید/فروش یا مجوز سفارش نیستند؛ اجرای پروژه همچنان Paper-only و `order_authorized=false` است.
+
+منابع رسمی:
+- https://github.com/bitpin-dev/bitpin-sdk/blob/main/docs/en/market-data.md
+- https://github.com/bitpin-dev/bitpin-sdk/blob/main/spec/bitpin.yaml
