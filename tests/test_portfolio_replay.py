@@ -1,7 +1,9 @@
 import unittest
+from types import SimpleNamespace
 
 from bitpin.portfolio_replay import (
     PortfolioReplayError, simulate_portfolio_replay,
+    simulate_portfolio_journal_replay,
 )
 
 
@@ -99,6 +101,20 @@ class PortfolioReplayTests(unittest.TestCase):
                 {"decision_received_at": 100, "symbol": "AAA_USDT",
                  "side": "buy", "quantity": 1},
             ], 100)
+
+
+    def test_journal_adapter_requires_unknown_continuity_and_paper_mode(self):
+        replay = SimpleNamespace(
+            events=(book("AAA_USDT", 101),), continuity="unknown",
+            execution_mode="paper_only", order_authorized=False,
+        )
+        result = simulate_portfolio_journal_replay(
+            replay, [{"decision_received_at": 100, "symbol": "AAA_USDT",
+                     "side": "buy", "quantity": 1}], 100, fee=0)
+        self.assertEqual(len(result["fills"]), 1)
+        replay.execution_mode = "live"
+        with self.assertRaises(PortfolioReplayError):
+            simulate_portfolio_journal_replay(replay, [], 100)
 
     def test_rejects_boolean_and_non_finite_money(self):
         with self.assertRaises(PortfolioReplayError):
