@@ -33,7 +33,7 @@ class MemecoinResearchCycle:
 
     def __init__(self, market_data, rss_researcher, clock=time.time,
                  quote_assets=("USDT",), screening_config=None,
-                 contract_risk_provider=None, max_symbols=None):
+                 contract_risk_provider=None, max_symbols=None, candidate_bases=None):
         if market_data is None or rss_researcher is None:
             raise ValueError("market_data and rss_researcher are required")
         quotes = tuple(str(q).upper() for q in quote_assets)
@@ -48,6 +48,10 @@ class MemecoinResearchCycle:
         if max_symbols is not None and (isinstance(max_symbols, bool) or not isinstance(max_symbols, int) or max_symbols < 1):
             raise ValueError("max_symbols must be a positive integer or None")
         self.max_symbols = max_symbols
+        self.candidate_bases = (None if candidate_bases is None else
+                                tuple(dict.fromkeys(str(x).upper() for x in candidate_bases)))
+        if self.candidate_bases is not None and not self.candidate_bases:
+            raise ValueError("candidate_bases must not be empty when provided")
 
     def _contract_risk(self, snapshot):
         if self.contract_risk_provider is None:
@@ -65,6 +69,15 @@ class MemecoinResearchCycle:
         active = tuple(self.market_data.active_symbols())
         selected = tuple(s for s in active
                          if isinstance(s, str) and s.rsplit("_", 1)[-1].upper() in self.quote_assets)
+        # When configured, scan only the curated meme-coin universe, in priority order.
+        if self.candidate_bases is not None:
+            active_set = set(selected)
+            selected = tuple(
+                f"{base}_{quote}"
+                for base in self.candidate_bases
+                for quote in sorted(self.quote_assets)
+                if f"{base}_{quote}" in active_set
+            )
         # Bound public REST calls per run; active_symbols still records the full catalogue.
         if self.max_symbols is not None:
             selected = selected[:self.max_symbols]
