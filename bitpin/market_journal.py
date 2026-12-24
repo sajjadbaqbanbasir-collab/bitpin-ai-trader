@@ -1,0 +1,276 @@
+"""Bounded, append-only JSONL journal for public Bitpin market research.
+
+Opt-in only: constructing the journal does not create a file. The first append
+creates it with restrictive permissions. Only an allowlisted subset of public
+market fields is persisted; credentials, account data and arbitrary objects are
+never serialized.
+"""
+import datetime
+import json
+import os
+import re
+import stat
+import threading
+import uuid
+
+
+_SCHEMA_VERSION = 1
+_EVENT_KINDS = frozenset((
+    "rest_initial_order_book",
+    "websocket_order_book_snapshot",
+    "rest_resync_order_book",
+    "websocket_public_trade",
+))
+_TOP_LEVEL_FIELDS = frozenset((
+    "symbol", "bids", "asks", "id", "trade_id", "side", "price",
+    "amount", "quantity", "volume", "timestamp", "datetime",
+))
+_LEVEL_FIELDS = frozenset(("price", "amount", "quantity", "volume"))
+_SECRET_PARTS = ("token", "secret", "password", "authorization", "api_key",
+                 "apikey", "credential", "cookie", "account", "wallet",
+                 "email", "phone", "address", "signature")
+
+
+class JournalError(Exception):
+    """Raised when the journal cannot safely persist or validate data."""
+
+
+class JsonlMarketJournal:
+    """A bounded local JSONL journal; no network, exchange, or order access."""
+
+    def __init__(self, path, max_bytes=10 * 1024 * 1024, max_files=3,
+                 max_record_bytes=256 * 1024, clock=None, fsync=False):
+        if not isinstance(path, str) or not path:
+            raise ValueError("path must be a non-empty string")
+        for name, value, low, high in (
+            ("max_bytes", max_bytes, 1024, 1024 * 1024 * 1024),
+            ("max_files", max_files, 1, 20),
+            ("max_record_bytes", max_record_bytes, 256, 1024 * 1024),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+                raise ValueError("%s is outside its allowed range" % name)
+        if max_record_bytes > max_bytes:
+            raise ValueError("max_record_bytes cannot exceed max_bytes")
+        self.path = os.path.abspath(path)
+        self.max_bytes = max_bytes
+        self.max_files = max_files
+        self.max_record_bytes = max_record_bytes
+        self.clock = clock or __import__("time").time
+        self.fsync = bool(fsync)
+        self.recovery_status = "not_checked"
+        self._lock = threading.RLock()
+        self._validate_parent()
+        self._recover_and_validate_existing()
+
+    def _validate_parent(self):
+        parent = os.path.dirname(self.path)
+        if not os.path.isdir(parent):
+            raise JournalError("journal parent directory must already exist")
+        if os.path.islink(parent):
+            raise JournalError("journal parent directory must not be a symlink")
+        if os.path.basename(self.path) in ("", ".", ".."):
+            raise JournalError("invalid journal filename")
+
+    def _read_existing(self):
+        flags = os.O_RDONLY
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        try:
+            fd = os.open(self.path, flags)
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            raise JournalError("cannot safely open existing journal: %s" % type(exc).__name__)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
+                raise JournalError("journal path is not a regular file")
+            if info.st_size > self.max_bytes:
+                raise JournalError("existing journal exceeds configured max_bytes")
+            chunks = []
+            remaining = self.max_bytes + 1
+            while remaining:
+                chunk = os.read(fd, min(65536, remaining))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                remaining -= len(chunk)
+            return b"".join(chunks)
+        finally:
+            os.close(fd)
+
+    def _recover_and_validate_existing(self):
+        data = self._read_existing()
+        if data is None or not data:
+            self.recovery_status = "clean_or_new"
+            return
+        if not data.endswith(b"\n"):
+            last_newline = data.rfind(b"\n")
+            valid_prefix = data[:last_newline + 1] if last_newline >= 0 else b""
+            # Validate the complete prefix before modifying the file.
+            self._validate_lines(valid_prefix)
+            self._truncate_to(len(valid_prefix))
+            self.recovery_status = "truncated_incomplete_final_line"
+            return
+        self._validate_lines(data)
+        self.recovery_status = "clean"
+
+    @staticmethod
+    def _validate_lines(data):
+        if not data:
+            return
+        for line in data.splitlines():
+            try:
+                record = json.loads(line.decode("utf-8"))
+            except Exception:
+                raise JournalError("malformed journal record; refusing to overwrite")
+            if not isinstance(record, dict) or record.get("schema_version") != _SCHEMA_VERSION:
+                raise JournalError("invalid journal schema; refusing to overwrite")
+
+    def _truncate_to(self, size):
+        flags = os.O_WRONLY
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        fd = os.open(self.path, flags)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise JournalError("journal path is not a regular file")
+            os.ftruncate(fd, size)
+            if self.fsync:
+                os.fsync(fd)
+        finally:
+            os.close(fd)
+
+    @staticmethod
+    def _safe_value(value, depth=0):
+        if depth > 3:
+            return None
+        if value is None or isinstance(value, (bool, int, float)):
+            return value
+        if isinstance(value, str):
+            return value[:256]
+        if isinstance(value, (list, tuple)):
+            return [JsonlMarketJournal._safe_value(item, depth + 1)
+                    for item in list(value)[:1000]]
+        return None
+
+    @classmethod
+    def _safe_payload(cls, payload):
+        if not isinstance(payload, dict):
+            raise JournalError("event payload must be a mapping")
+        clean = {}
+        for key, value in payload.items():
+            if not isinstance(key, str):
+                continue
+            normalized = key.lower()
+            if any(part in normalized for part in _SECRET_PARTS):
+                continue
+            if key not in _TOP_LEVEL_FIELDS:
+                continue
+            if key in ("bids", "asks"):
+                if not isinstance(value, (list, tuple)):
+                    continue
+                levels = []
+                for level in list(value)[:1000]:
+                    if isinstance(level, (list, tuple)) and len(level) >= 2:
+                        levels.append([cls._safe_value(x, 1) for x in level[:3]])
+                    elif isinstance(level, dict):
+                        levels.append({k: cls._safe_value(v, 1)
+                                       for k, v in level.items()
+                                       if k in _LEVEL_FIELDS})
+                clean[key] = levels
+            else:
+                clean[key] = cls._safe_value(value)
+        return clean
+
+    def _rotate_if_needed(self, incoming_size):
+        try:
+            current_size = os.path.getsize(self.path)
+        except FileNotFoundError:
+            current_size = 0
+        if current_size + incoming_size <= self.max_bytes:
+            return
+        oldest = self.path + "." + str(self.max_files - 1)
+        if self.max_files > 1:
+            try:
+                os.remove(oldest)
+            except FileNotFoundError:
+                pass
+            for index in range(self.max_files - 2, 0, -1):
+                source = self.path + "." + str(index)
+                target = self.path + "." + str(index + 1)
+                if os.path.exists(source):
+                    os.replace(source, target)
+            if os.path.exists(self.path):
+                os.replace(self.path, self.path + ".1")
+        else:
+            # With one retained file, rotation starts a fresh journal.
+            if os.path.exists(self.path):
+                os.remove(self.path)
+
+    def append(self, event, symbol=None):
+        if not isinstance(event, dict):
+            raise JournalError("event must be a mapping")
+        kind = event.get("kind")
+        if kind not in _EVENT_KINDS:
+            raise JournalError("unsupported public market event kind")
+        payload = self._safe_payload(event.get("payload"))
+        safe_symbol = symbol if isinstance(symbol, str) else payload.get("symbol")
+        if not isinstance(safe_symbol, str) or not re.match(r"^[A-Za-z0-9_]{2,40}$", safe_symbol):
+            raise JournalError("a valid public market symbol is required")
+        try:
+            received = float(self.clock())
+        except Exception:
+            raise JournalError("journal clock is unavailable")
+        if received <= 0 or received != received:
+            raise JournalError("journal clock returned an invalid timestamp")
+        source_timestamp = payload.get("timestamp")
+        record = {
+            "schema_version": _SCHEMA_VERSION,
+            "event_id": str(uuid.uuid4()),
+            "source": "bitpin_public_market",
+            "event_type": kind,
+            "symbol": safe_symbol,
+            "received_at": received,
+            "source_timestamp": source_timestamp,
+            "payload": payload,
+            "status": "recorded",
+        }
+        try:
+            encoded = (json.dumps(record, ensure_ascii=False, sort_keys=True,
+                                  separators=(",", ":"), allow_nan=False) + "\n").encode("utf-8")
+        except Exception:
+            raise JournalError("event could not be encoded safely")
+        if len(encoded) > self.max_record_bytes or len(encoded) > self.max_bytes:
+            raise JournalError("event exceeds configured record size")
+        with self._lock:
+            self._rotate_if_needed(len(encoded))
+            flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+            if hasattr(os, "O_NOFOLLOW"):
+                flags |= os.O_NOFOLLOW
+            fd = os.open(self.path, flags, 0o600)
+            try:
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode):
+                    raise JournalError("journal path is not a regular file")
+                if hasattr(os, "fchmod"):
+                    os.fchmod(fd, 0o600)
+                if info.st_size + len(encoded) > self.max_bytes:
+                    raise JournalError("journal capacity exceeded")
+                written = os.write(fd, encoded)
+                if written != len(encoded):
+                    raise JournalError("short journal write; record may be incomplete")
+                if self.fsync:
+                    os.fsync(fd)
+            finally:
+                os.close(fd)
+        return record["event_id"]
+
+
+def make_journal_sink(journal, symbol):
+    """Bind a journal and symbol to the collector's synchronous event_sink API."""
+    if journal is None:
+        raise ValueError("journal is required")
+    def sink(event):
+        journal.append(event, symbol=symbol)
+    return sink
