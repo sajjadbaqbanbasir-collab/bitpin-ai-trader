@@ -47,6 +47,9 @@ class MemecoinResearchCycleTests(unittest.TestCase):
         self.assertEqual(tuple(market.snapshots), ("DOGE_USDT", "PEPE_USDT"))
         self.assertFalse(report.order_authorized)
         self.assertEqual(report.execution_mode, "paper_only")
+        self.assertEqual(report.candidates[0]["market_integrity"]["status"], "insufficient_recent_trade_data")
+        self.assertEqual(report.candidates[0]["market_integrity"]["source_status"], "unavailable")
+        self.assertNotIn("recent_trades", report.candidates[0]["snapshot"])
 
     def test_unknown_contract_risk_and_rss_only_never_auto_clear(self):
         report = MemecoinResearchCycle(FakeMarketData(), FakeRSS(),
