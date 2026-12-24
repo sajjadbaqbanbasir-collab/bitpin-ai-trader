@@ -5,6 +5,7 @@ currency code to an explicitly supported network and a verified contract.
 Symbol-only matching and bare provider strings are never sufficient.
 """
 from urllib.parse import urlparse
+from math import isfinite
 
 _REQUIRED_TEXT = (
     "bitpin_currency_code", "network_code", "network_name", "chain_id",
@@ -26,7 +27,8 @@ def is_verified_bitpin_contract_evidence(evidence, snapshot, now_ts,
     """Return True only for fresh, exact, provenance-backed Bitpin evidence."""
     if not isinstance(evidence, dict) or not isinstance(snapshot, dict):
         return False
-    if isinstance(now_ts, bool) or not isinstance(now_ts, (int, float)):
+    if (isinstance(now_ts, bool) or not isinstance(now_ts, (int, float))
+            or not isfinite(now_ts)):
         return False
     if (isinstance(max_age_seconds, bool) or not isinstance(max_age_seconds, int)
             or max_age_seconds <= 0):
@@ -58,7 +60,8 @@ def is_verified_bitpin_contract_evidence(evidence, snapshot, now_ts,
     if len(address) < 8:
         return False
     stamp = evidence.get("evidence_timestamp")
-    if isinstance(stamp, bool) or not isinstance(stamp, (int, float)):
+    if (isinstance(stamp, bool) or not isinstance(stamp, (int, float))
+            or not isfinite(stamp)):
         return False
     if stamp <= 0 or stamp > now_ts or now_ts - stamp > max_age_seconds:
         return False
