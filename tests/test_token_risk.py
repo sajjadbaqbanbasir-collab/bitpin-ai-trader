@@ -121,6 +121,17 @@ class TokenRiskTests(unittest.TestCase):
         self.assertTrue(result["evidence_valid"])
         self.assertFalse(result["order_authorized"])
 
+    def test_non_finite_and_overflow_decimal_values_remain_unknown(self):
+        for value in (Decimal("NaN"), Decimal("Infinity"),
+                      Decimal("-Infinity"), Decimal("1e10000")):
+            with self.subTest(value=value):
+                evidence = dict(self.evidence, top_holder_pct=value)
+                result = self.assess(evidence)
+                self.assertEqual(result["status"], "review_required")
+                self.assertIn("top_holder_pct", result["unknown_fields"])
+                self.assertFalse(result["evidence_valid"])
+                self.assertFalse(result["order_authorized"])
+
     def test_invalid_assessment_configuration_fails_closed(self):
         result = self.assess(top_holder_review_pct=101)
         self.assertEqual(result["status"], "review_required")
