@@ -27,14 +27,14 @@ class ExecutionBacktestTests(unittest.TestCase):
         self.assertEqual(delayed["trades"][0]["signal_ts"], 0)
 
     def test_volume_cap_produces_partial_fill_and_retries(self):
-        panel = make_panel([10] * 4, [10] * 4, [10] * 4)
+        panel = make_panel([10] * 4, [10] * 4, [0.01] * 4)
         result = simulate_execution_model(
             panel, {"DOGE_USDT": [1] * 4}, fee=0, slippage=0,
             impact_coefficient=0, max_volume_participation=0.1,
             rebalance_threshold=0)
         self.assertGreaterEqual(len(result["trades"]), 2)
         self.assertTrue(result["trades"][0]["partial"])
-        self.assertAlmostEqual(result["trades"][0]["filled_base"], 1.0)
+        self.assertAlmostEqual(result["trades"][0]["filled_base"], 0.001)
         self.assertTrue(all(t["filled_base"] <= t["bar_volume"] * 0.1 + 1e-12
                             for t in result["trades"]))
 
