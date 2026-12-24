@@ -70,7 +70,12 @@ def _trade_timestamp(row):
     """Parse a public trade timestamp without assuming one Bitpin wire format."""
     if not isinstance(row, dict):
         return None
-    value = row.get("time", row.get("timestamp"))
+    value = None
+    for key in ("time", "timestamp", "ts", "created_at", "createdAt", "date"):
+        candidate = row.get(key)
+        if candidate not in (None, "") and not isinstance(candidate, bool):
+            value = candidate
+            break
     if isinstance(value, bool) or value is None:
         return None
     try:
@@ -140,6 +145,20 @@ def rank_active_memecoin_symbols(client, quote_assets=("USDT",), now=None,
             times = [value for row in rows
                      if (value := _trade_timestamp(row)) is not None
                      and value <= stamp]
+            timestamp_samples = []
+            for sample in rows[:3]:
+                if isinstance(sample, dict):
+                    timestamp_samples.append({
+                        "keys": sorted(str(key)[:40] for key in sample.keys())[:30],
+                        "timestamp_fields": {
+                            key: {"type": type(sample.get(key)).__name__,
+                                  "value": str(sample.get(key))[:80]}
+                            for key in ("time", "timestamp", "ts", "created_at", "createdAt", "date")
+                            if key in sample
+                        },
+                    })
+                else:
+                    timestamp_samples.append({"row_type": type(sample).__name__})
             fresh_count = sum(stamp - value <= 15 * 60 for value in times)
             latest = max(times, default=0.0)
             diagnostics.append({
@@ -147,6 +166,7 @@ def rank_active_memecoin_symbols(client, quote_assets=("USDT",), now=None,
                 "request_status": request_status, "rows_returned": len(rows),
                 "valid_timestamps": len(times), "fresh_trades_15m": fresh_count,
                 "latest_trade_age_seconds": round(stamp - latest, 3) if latest else None,
+                "timestamp_samples": timestamp_samples,
                 "error": error,
             })
             ranked.append((symbol, fresh_count, len(times), latest, -order))
