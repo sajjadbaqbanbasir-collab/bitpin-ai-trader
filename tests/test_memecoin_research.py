@@ -87,6 +87,16 @@ class MemecoinResearchCycleTests(unittest.TestCase):
         self.assertEqual(report.candidates[0]["market_integrity"]["source_status"], "unavailable")
         self.assertNotIn("recent_trades", report.candidates[0]["snapshot"])
 
+    def test_report_counts_distinguish_scanned_results_from_paper_eligible(self):
+        report = MemecoinResearchCycle(
+            FakeMarketData(), FakeRSS(), clock=lambda: 1000
+        ).run()
+        self.assertEqual(report.status, "completed_with_candidates")
+        self.assertEqual(report.screened_count, 2)
+        self.assertEqual(report.eligible_for_paper_count, 0)
+        self.assertEqual(report.rejected_count, 2)
+        self.assertEqual(report.error_count, 0)
+
     def test_unknown_contract_risk_and_rss_only_never_auto_clear(self):
         report = MemecoinResearchCycle(FakeMarketData(), FakeRSS(),
                                        clock=lambda: 1000).run()
