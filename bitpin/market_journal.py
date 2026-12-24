@@ -335,6 +335,9 @@ class BoundedAsyncJournalSink:
             finally:
                 self._queue.task_done()
 
+    def __call__(self, event):
+        return self.submit(event)
+
     def submit(self, event):
         import queue
         with self._lock:
