@@ -261,12 +261,12 @@ def collect_public_trade_stream(client, quote_assets=("USDT",), max_symbols=12):
                     status = "timeout" if type(exc).__name__ in ("RequestTimeout", "TimeoutError") else "unavailable"
                     return symbol, (), status, f"{type(exc).__name__}: {str(exc)[:160]}"
 
-            async def ticker_control():
+            async def ticker_control(symbol):
                 # A ticker event on the same public WebSocket connection separates
                 # a general connection/subscription problem from a matches-channel issue.
                 try:
                     await asyncio.wait_for(
-                        stream.watch_ticker(selected[0], timeout=PUBLIC_TRADE_STREAM_TIMEOUT),
+                        stream.watch_ticker(symbol, timeout=PUBLIC_TRADE_STREAM_TIMEOUT),
                         timeout=PUBLIC_TRADE_STREAM_TIMEOUT + 5.0,
                     )
                     return "available", ""
@@ -281,13 +281,25 @@ def collect_public_trade_stream(client, quote_assets=("USDT",), max_symbols=12):
                     status = "timeout" if type(exc).__name__ in ("RequestTimeout", "TimeoutError") else "unavailable"
                     return status, detail
 
-            # Start with one high-activity market only. A 12-channel fan-out
-            # can obscure whether the public connection itself is healthy.
-            # Expand subscriptions only after this bounded smoke probe succeeds.
-            probe_symbols = selected[:1]
+            # Probe the most recently active selected market, not merely the
+            # highest 15-minute count: an old last print is unlikely to produce
+            # a WebSocket event during this short smoke-test window.
+            latest_age = {
+                row.get("symbol"): row.get("latest_trade_age_seconds")
+                for row in selection_diagnostics
+                if isinstance(row, dict)
+            }
+            probe_symbol = min(
+                selected,
+                key=lambda symbol: (
+                    latest_age.get(symbol) is None,
+                    latest_age.get(symbol) if latest_age.get(symbol) is not None else float("inf"),
+                ),
+            )
+            probe_symbols = (probe_symbol,)
             trade_results, control = await asyncio.gather(
                 asyncio.gather(*(collect_one(symbol) for symbol in probe_symbols)),
-                ticker_control(),
+                ticker_control(probe_symbol),
             )
             return trade_results, control
 
@@ -315,13 +327,13 @@ def collect_public_trade_stream(client, quote_assets=("USDT",), max_symbols=12):
         for symbol in selected
     }
     cache.update({symbol: (status, rows, error) for symbol, rows, status, error in results})
-    first_symbol = selected[0]
+    probe_symbol = next(iter(provider_symbols := [s for s, _rows, _status, _error in results]), selected[0])
     control_status, control_error = ticker_control_result
-    status, rows, error = cache[first_symbol]
+    status, rows, error = cache[probe_symbol]
     control_detail = f"ticker_control={control_status}"
     if control_error:
         control_detail += f" ({control_error[:120]})"
-    cache[first_symbol] = (status, rows, f"{error}; {control_detail}".strip("; "))
+    cache[probe_symbol] = (status, rows, f"{error}; {control_detail}".strip("; "))
 
     def provider(symbol, timeout=None):
         status, rows, error = cache.get(symbol, ("not_probed", (), "no diagnostic available"))
