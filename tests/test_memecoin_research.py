@@ -265,6 +265,12 @@ class MemecoinResearchCycleTests(unittest.TestCase):
         )
         decoded = research_cli.json.loads(encoded)
         self.assertEqual(len(decoded["candidates"]), report.screened_count)
+        self.assertEqual(decoded["token_risk_not_assessed_count"], report.screened_count)
+        self.assertEqual(decoded["token_risk_flagged_count"], 0)
+        self.assertEqual(decoded["token_risk_review_required_count"], 0)
+        self.assertEqual(decoded["token_risk_unavailable_count"], 0)
+        self.assertEqual(decoded["token_risk_no_flags_detected_count"], 0)
+        self.assertFalse(decoded["order_authorized"])
         for candidate in decoded["candidates"]:
             self.assertEqual(candidate["token_risk"]["status"], "not_assessed")
             self.assertIn(
