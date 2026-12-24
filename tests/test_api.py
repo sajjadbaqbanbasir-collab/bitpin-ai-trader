@@ -118,6 +118,27 @@ class HelpersTest(unittest.TestCase):
         self.assertEqual(throttle_wait({"detail": "slow down"}, 4, 60), 4)
         self.assertEqual(throttle_wait(None, 2, 60), 2)
 
+    def test_public_candles_are_allowlisted_and_timeframe_is_bounded(self):
+        path = "/api/v1/mkt/candles/"
+        self.t.add("GET", path, (200, [
+            {"open": "10", "high": "12", "low": "9", "close": "11",
+             "volume": "5", "ts": self.clock.t - 60, "resolution": "1m",
+             "time": int((self.clock.t - 60) * 1000)}
+        ]))
+        client = BitpinClient(transport=self.t, state_dir=self.dir,
+                              clock=self.clock, sleep=self.clock.sleep)
+        rows = client.candles("DOGE_USDT", timeframe="1m", limit=120)
+        self.assertEqual(len(rows), 1)
+        call = self.t.calls[-1]
+        self.assertEqual(call["query"]["symbol"], "DOGE_USDT")
+        self.assertEqual(call["query"]["res"], "1m")
+        self.assertEqual(int(call["query"]["to"]), int(self.clock.t))
+        self.assertEqual(int(call["query"]["from"]), int(self.clock.t) - 120 * 60)
+        with self.assertRaises(ValueError):
+            client.candles("DOGE_USDT", timeframe="2m", limit=120)
+        with self.assertRaises(ValueError):
+            client.candles("DOGE_USDT", timeframe="1m", limit=10001)
+
     def test_https_required(self):
         with self.assertRaises(ValueError):
             BitpinClient("http://api.bitpin.org")
