@@ -33,6 +33,14 @@ class PaperFirstRuntimeTests(unittest.TestCase):
         self.assertEqual(run_paper_cycle(runner), {"status": "paper"})
         self.assertEqual(runner.calls, 1)
 
+    def test_rejects_paper_broker_subclass(self):
+        class ExtendedPaperBroker(PaperBroker):
+            pass
+        runner = FakeRunner(ExtendedPaperBroker.__new__(ExtendedPaperBroker))
+        with self.assertRaises(PaperOnlyRuntimeError):
+            run_paper_cycle(runner)
+        self.assertEqual(runner.calls, 0)
+
     def test_rejects_duck_typed_broker(self):
         class Lookalike:
             mode = "paper"
