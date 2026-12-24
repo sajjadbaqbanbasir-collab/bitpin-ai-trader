@@ -115,6 +115,7 @@ class BitpinWebSocketResearchCollector:
             and trades_status == "received"
             and resync_status == "not_required"
             and not self._sink_failed
+            and self._dropped == 0
         )
         return WebSocketResearchSample(
             symbol=symbol,
