@@ -60,6 +60,9 @@ class _PublicMarketClient:
     def matches(self, symbol):
         return self.__client.matches(symbol)
 
+    def candles(self, symbol, timeframe="1h", limit=120):
+        return self.__client.candles(symbol, timeframe=timeframe, limit=limit)
+
 
 def create_public_market_client():
     """Create an unauthenticated public-data client with bounded GET retry resilience."""
