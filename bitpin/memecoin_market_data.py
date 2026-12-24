@@ -1,6 +1,6 @@
 """Read-only Bitpin market snapshots for memecoin research.
 
-Only public markets(), tickers(), and orderbook() client methods are called.
+Only public markets(), tickers(), orderbook(), and optional matches() client methods are called.
 """
 from decimal import Decimal, InvalidOperation
 import math
