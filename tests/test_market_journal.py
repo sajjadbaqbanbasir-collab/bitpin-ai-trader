@@ -95,6 +95,40 @@ class MarketJournalTests(unittest.TestCase):
                         "durable mode should fsync the parent directory")
 
     @unittest.skipUnless(os.name == "posix", "directory fsync requires POSIX")
+    def test_fsync_mode_syncs_parent_directory_after_rotation(self):
+        import stat
+        from unittest import mock
+
+        real_fsync = os.fsync
+        real_replace = os.replace
+        rotation_seen = []
+        directory_synced_after_rotation = []
+
+        def recording_replace(source, target):
+            result = real_replace(source, target)
+            rotation_seen.append(True)
+            return result
+
+        def recording_fsync(fd):
+            if rotation_seen and stat.S_ISDIR(os.fstat(fd).st_mode):
+                directory_synced_after_rotation.append(True)
+            return real_fsync(fd)
+
+        journal = self.make_journal(
+            max_bytes=1024, max_files=2, max_record_bytes=512, fsync=True)
+        with mock.patch("bitpin.market_journal.os.replace",
+                        side_effect=recording_replace), \\
+             mock.patch("bitpin.market_journal.os.fsync",
+                        side_effect=recording_fsync):
+            for _ in range(8):
+                journal.append(self.event({
+                    "symbol": "DOGE_USDT", "price": "0.123456789"}))
+
+        self.assertTrue(rotation_seen, "test should exercise journal rotation")
+        self.assertTrue(directory_synced_after_rotation,
+                        "rotation metadata should be followed by directory fsync")
+
+    @unittest.skipUnless(os.name == "posix", "directory fsync requires POSIX")
     def test_directory_fsync_error_fails_closed(self):
         import stat
         from unittest import mock
