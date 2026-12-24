@@ -25,6 +25,7 @@ MEMECOIN_BASES = ["DOGE","SHIB","PEPE","BONK","FLOKI","WIF","TURBO","POPCAT","BR
 # below exposes no order methods and the client is constructed without credentials.
 PUBLIC_API_TIMEOUT = 5
 PUBLIC_API_RETRIES = 1
+PUBLIC_TRADE_STREAM_TIMEOUT = 3.0
 
 
 class _PublicMarketClient:
@@ -65,10 +66,28 @@ def create_public_market_client():
     return _PublicMarketClient(client)
 
 
+def create_public_trade_stream():
+    """Create the official Bitpin public WebSocket client without account credentials."""
+    try:
+        from bitpin_sdk import Bitpin
+    except ImportError:
+        return None
+    stream = Bitpin()
+    if stream.config.has_credentials:
+        stream.close()
+        raise ValueError("public trade stream must not contain account credentials")
+    return stream
+
+
 def build_report(client, rss_researcher, quote_assets=("USDT",), depth_levels=10, now=None,
-                 max_symbols=12, candidate_bases=MEMECOIN_BASES):
+                 max_symbols=12, candidate_bases=MEMECOIN_BASES,
+                 trade_stream_provider=None):
     """Build a report using injected public-data dependencies (no credentials)."""
-    market_data = BitpinReadOnlyMarketData(client, depth_levels=depth_levels)
+    market_data = BitpinReadOnlyMarketData(
+        client, depth_levels=depth_levels,
+        trade_stream_provider=trade_stream_provider,
+        trade_stream_timeout=PUBLIC_TRADE_STREAM_TIMEOUT,
+    )
     cycle = MemecoinResearchCycle(
         market_data, rss_researcher, quote_assets=quote_assets,
         max_symbols=max_symbols, candidate_bases=candidate_bases
@@ -93,11 +112,14 @@ def main(argv=None):
     # Deliberately instantiate without api_key, secret_key, or state_dir.
     client = create_public_market_client()
     researcher = RSSOnlyResearcher()
+    stream_client = None
     try:
+        stream_client = create_public_trade_stream()
         report = build_report(
             client, researcher, quote_assets=tuple(args.quotes or ("USDT",)),
             depth_levels=args.depth_levels, now=time.time(),
-            max_symbols=args.max_symbols
+            max_symbols=args.max_symbols,
+            trade_stream_provider=(stream_client.watch_trades if stream_client else None),
         )
         print(json.dumps(asdict(report), ensure_ascii=False, indent=2, default=str))
         return 0 if report.status == "completed_with_candidates" else 2
@@ -110,6 +132,12 @@ def main(argv=None):
             "order_authorized": False,
         }, ensure_ascii=False, indent=2))
         return 2
+    finally:
+        if stream_client is not None:
+            try:
+                stream_client.close()
+            except Exception:
+                pass
 
 
 if __name__ == "__main__":
