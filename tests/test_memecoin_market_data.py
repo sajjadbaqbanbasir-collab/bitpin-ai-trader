@@ -1,0 +1,88 @@
+import unittest
+from decimal import Decimal
+
+from bitpin.memecoin_market_data import BitpinReadOnlyMarketData, MarketDataUnavailable
+
+
+class FakePublicClient:
+    def __init__(self):
+        self.calls = []
+        self.market_rows = [
+            {"symbol": "DOGE_USDT", "tradable": True, "suspended": False},
+            {"symbol": "SCAM_USDT", "tradable": False, "suspended": False},
+            {"symbol": "PEPE_IRT", "active": True, "suspended": False},
+        ]
+        self.ticker_rows = [
+            {"symbol": "DOGE_USDT", "quote_volume_24h": "125000", "timestamp": 1790000000000},
+            {"symbol": "PEPE_IRT", "volume": "999999"},
+        ]
+        self.books = {
+            "DOGE_USDT": {"bids": [["0.100", "1000"], ["0.099", "2000"]],
+                          "asks": [["0.101", "1500"], ["0.102", "2500"]]},
+            "PEPE_IRT": {"bids": [["10", "100"]], "asks": [["11", "100"]]},
+        }
+
+    def markets(self):
+        self.calls.append("markets")
+        return self.market_rows
+
+    def tickers(self):
+        self.calls.append("tickers")
+        return self.ticker_rows
+
+    def orderbook(self, symbol):
+        self.calls.append(("orderbook", symbol))
+        return self.books[symbol]
+
+
+class ReadOnlyMarketDataTests(unittest.TestCase):
+    def test_active_symbols_use_only_active_tradable_bitpin_markets(self):
+        client = FakePublicClient()
+        adapter = BitpinReadOnlyMarketData(client, clock=lambda: 1790000000)
+        self.assertEqual(adapter.active_symbols(), ("DOGE_USDT", "PEPE_IRT"))
+        self.assertEqual(client.calls, ["markets"])
+
+    def test_snapshot_normalizes_book_volume_and_source_timestamp(self):
+        client = FakePublicClient()
+        adapter = BitpinReadOnlyMarketData(client, clock=lambda: 1790000000, depth_levels=2)
+        row = adapter.candidate_snapshot("doge_usdt")
+        self.assertAlmostEqual(float(row["spread_bps"]), 99.50248756218905)
+        self.assertEqual(row["quote_volume_24h"], Decimal("125000"))
+        self.assertEqual(row["bid_depth_quote"], Decimal("298.000"))
+        self.assertEqual(row["ask_depth_quote"], Decimal("406.500"))
+        self.assertEqual(row["observed_at"], 1790000000.0)
+        self.assertEqual(row["timestamp_kind"], "exchange")
+        self.assertEqual(row["source"], "bitpin_public_rest")
+        self.assertFalse(row["order_authorized"])
+        self.assertEqual(client.calls, ["markets", "tickers", ("orderbook", "DOGE_USDT")])
+
+    def test_base_volume_is_not_misrepresented_as_quote_volume(self):
+        row = BitpinReadOnlyMarketData(FakePublicClient(), clock=lambda: 1790000000).candidate_snapshot("PEPE_IRT")
+        self.assertIsNone(row["quote_volume_24h"])
+        self.assertEqual(row["volume_status"], "unknown")
+        self.assertEqual(row["timestamp_kind"], "local_fetch_time")
+
+    def test_inactive_or_unknown_markets_are_rejected_before_ticker_or_book(self):
+        client = FakePublicClient()
+        adapter = BitpinReadOnlyMarketData(client)
+        with self.assertRaises(MarketDataUnavailable):
+            adapter.candidate_snapshot("SCAM_USDT")
+        with self.assertRaises(MarketDataUnavailable):
+            adapter.candidate_snapshot("NOTLISTED_USDT")
+        self.assertEqual(client.calls, ["markets", "markets"])
+
+    def test_invalid_and_crossed_order_books_fail_closed(self):
+        client = FakePublicClient()
+        client.books["DOGE_USDT"] = {"bids": [["0.102", "100"]], "asks": [["0.101", "100"]]}
+        with self.assertRaises(MarketDataUnavailable):
+            BitpinReadOnlyMarketData(client).candidate_snapshot("DOGE_USDT")
+
+    def test_depth_levels_are_bounded(self):
+        with self.assertRaises(ValueError):
+            BitpinReadOnlyMarketData(FakePublicClient(), depth_levels=51)
+        with self.assertRaises(ValueError):
+            BitpinReadOnlyMarketData(FakePublicClient(), depth_levels=True)
+
+
+if __name__ == "__main__":
+    unittest.main()
