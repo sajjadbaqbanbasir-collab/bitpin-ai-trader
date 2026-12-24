@@ -30,8 +30,20 @@ class MemecoinResearchReport:
     eligible_for_paper_count: int = 0
     rejected_count: int = 0
     error_count: int = 0
+    news_headline_count: int = 0
+    news_source_count: int = 0
+    news_feeds_tried: int = 0
+    news_feeds_ok: int = 0
+    news_feeds_failed: int = 0
     execution_mode: str = "paper_only"
     order_authorized: bool = False
+
+
+def _safe_count(value):
+    """Normalize an optional non-negative integer metric from an external feed report."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return 0
+    return value
 
 
 class MemecoinResearchCycle:
@@ -114,6 +126,18 @@ class MemecoinResearchCycle:
             news = None
             news_risk = evaluate_rss_only_brief(None, stamp)
 
+        # Expose RSS coverage separately from the news-risk verdict. Feed counts
+        # describe transport/recency availability, not source credibility or clearance.
+        feed_stats = getattr(news, "feeds", {})
+        if not isinstance(feed_stats, dict):
+            feed_stats = {}
+        news_items = getattr(news, "items", ())
+        if not isinstance(news_items, (list, tuple)):
+            news_items = ()
+        news_sites = feed_stats.get("sites", {})
+        if not isinstance(news_sites, dict):
+            news_sites = {}
+
         results, errors = [], []
         for symbol in selected:
             try:
@@ -173,4 +197,9 @@ class MemecoinResearchCycle:
                 1 for row in results if not row["screening"].eligible_for_paper
             ),
             error_count=len(errors),
+            news_headline_count=len(news_items),
+            news_source_count=len(news_sites),
+            news_feeds_tried=_safe_count(feed_stats.get("tried")),
+            news_feeds_ok=_safe_count(feed_stats.get("ok")),
+            news_feeds_failed=_safe_count(feed_stats.get("failed_count")),
         )
