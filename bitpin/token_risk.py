@@ -5,11 +5,12 @@ flags are never sufficient. This module does not fetch chain data, authenticate
 Bitpin network support, or authorize orders.
 """
 from math import isfinite
+from decimal import Decimal
 from urllib.parse import urlparse
 
 
 def _number(value):
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
         return None
     try:
         value = float(value)
