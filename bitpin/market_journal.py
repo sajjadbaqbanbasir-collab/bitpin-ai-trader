@@ -192,6 +192,33 @@ class JsonlMarketJournal:
                 clean[key] = cls._safe_value(value)
         return clean
 
+    def _fsync_parent_directory(self):
+        """Persist directory-entry changes when durable fsync mode is enabled.
+
+        POSIX filesystems generally require syncing the containing directory
+        separately from the file to make creation/rename/unlink durable.
+        Platforms without directory fsync support retain file-only fsync.
+        """
+        if not self.fsync or os.name != "posix":
+            return
+        parent = os.path.dirname(self.path)
+        flags = os.O_RDONLY
+        if hasattr(os, "O_DIRECTORY"):
+            flags |= os.O_DIRECTORY
+        try:
+            directory_fd = os.open(parent, flags)
+            try:
+                if not stat.S_ISDIR(os.fstat(directory_fd).st_mode):
+                    raise JournalError("journal parent is not a directory")
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
+        except JournalError:
+            raise
+        except OSError as exc:
+            raise JournalError("cannot fsync journal parent directory: %s" %
+                               type(exc).__name__)
+
     def _rotate_if_needed(self, incoming_size):
         try:
             current_size = os.path.getsize(self.path)
@@ -271,6 +298,9 @@ class JsonlMarketJournal:
                     raise JournalError("short journal write; record may be incomplete")
                 if self.fsync:
                     os.fsync(fd)
+                    # Also sync the containing directory so first-time file
+                    # creation and any rotation renames are durable on POSIX.
+                    self._fsync_parent_directory()
             finally:
                 os.close(fd)
         return record["event_id"]
