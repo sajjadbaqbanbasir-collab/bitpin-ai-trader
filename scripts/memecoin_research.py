@@ -1,0 +1,63 @@
+"""Run a zero-credential, read-only Bitpin memecoin research report.
+
+Usage: python scripts/memecoin_research.py [--quote USDT] [--depth-levels 10]
+This command reads public market data and trusted RSS headlines only. It never
+loads config files or API credentials and has no order/broker/runner imports.
+"""
+import argparse
+import json
+import os
+import sys
+import time
+from dataclasses import asdict
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from bitpin.api import BitpinClient  # noqa: E402
+from bitpin.memecoin_market_data import BitpinReadOnlyMarketData  # noqa: E402
+from bitpin.memecoin_research import MemecoinResearchCycle  # noqa: E402
+from bitpin.news_rss_only import RSSOnlyResearcher  # noqa: E402
+
+
+def build_report(client, rss_researcher, quote_assets=("USDT",), depth_levels=10, now=None):
+    """Build a report using injected public-data dependencies (no credentials)."""
+    market_data = BitpinReadOnlyMarketData(client, depth_levels=depth_levels)
+    cycle = MemecoinResearchCycle(
+        market_data, rss_researcher, quote_assets=quote_assets
+    )
+    return cycle.run(now=now)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--quote", action="append", dest="quotes",
+                        help="quote asset to scan; repeat to add another (default: USDT)")
+    parser.add_argument("--depth-levels", type=int, default=10,
+                        help="public order-book levels per side (1..50)")
+    args = parser.parse_args(argv)
+    if not 1 <= args.depth_levels <= 50:
+        parser.error("--depth-levels must be between 1 and 50")
+
+    # Deliberately instantiate without api_key, secret_key, or state_dir.
+    client = BitpinClient()
+    researcher = RSSOnlyResearcher()
+    try:
+        report = build_report(
+            client, researcher, quote_assets=tuple(args.quotes or ("USDT",)),
+            depth_levels=args.depth_levels, now=time.time()
+        )
+        print(json.dumps(asdict(report), ensure_ascii=False, indent=2, default=str))
+        return 0 if not report.errors else 2
+    except Exception as exc:
+        # Keep network/provider details out of the report; no secrets are read here.
+        print(json.dumps({
+            "status": "research_unavailable",
+            "error": type(exc).__name__,
+            "execution_mode": "paper_only",
+            "order_authorized": False,
+        }, ensure_ascii=False, indent=2))
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
