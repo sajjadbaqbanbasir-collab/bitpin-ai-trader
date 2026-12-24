@@ -105,9 +105,11 @@ class PaperFirstRealIntegrationTests(RunnerBase):
         # If any code path accidentally tries to use LiveBroker order methods,
         # fail immediately. The actual PaperBroker uses only synthetic candles
         # and an in-memory order book supplied by RunnerBase.
-        with mock.patch.object(LiveBroker, "market_buy", side_effect=AssertionError("live buy attempted")), \\
-             mock.patch.object(LiveBroker, "market_sell", side_effect=AssertionError("live sell attempted")), \\
-             mock.patch.object(LiveBroker, "place_limit", side_effect=AssertionError("live limit attempted")):
+        with (
+            mock.patch.object(LiveBroker, "market_buy", side_effect=AssertionError("live buy attempted")),
+            mock.patch.object(LiveBroker, "market_sell", side_effect=AssertionError("live sell attempted")),
+            mock.patch.object(LiveBroker, "place_limit", side_effect=AssertionError("live limit attempted")),
+        ):
             report = run_paper_cycle(runner)
 
         self.assertEqual(report["status"], "ok")
