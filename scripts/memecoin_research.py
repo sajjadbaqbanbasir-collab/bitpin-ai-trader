@@ -19,6 +19,10 @@ from bitpin.memecoin_research import MemecoinResearchCycle  # noqa: E402
 from bitpin.news_rss_only import RSSOnlyResearcher  # noqa: E402
 
 
+MEMECOIN_BASES = ["DOGE","SHIB","PEPE","BONK","FLOKI","WIF","TURBO","POPCAT","BRETT","BOME","PNUT","PENGU","MEW","MOG","GOAT","FARTCOIN","BABYDOGE","DOGS","ELON","MEME","NOT","MOODENG","CHEEMS","CHILLGUY","PONKE","TOSHI","USELESS","MUBARAK","PIPPIN","NEIROCTO","BANANA","BROCCOLI","SPX","ACT","CATI","WHY"]
+
+
+
 class _PublicMarketClient:
     """Narrow facade exposing only unauthenticated public market reads."""
 
@@ -47,12 +51,12 @@ class _PublicMarketClient:
 
 
 def build_report(client, rss_researcher, quote_assets=("USDT",), depth_levels=10, now=None,
-                 max_symbols=12):
+                 max_symbols=12, candidate_bases=MEMECOIN_BASES):
     """Build a report using injected public-data dependencies (no credentials)."""
     market_data = BitpinReadOnlyMarketData(client, depth_levels=depth_levels)
     cycle = MemecoinResearchCycle(
         market_data, rss_researcher, quote_assets=quote_assets,
-        max_symbols=max_symbols
+        max_symbols=max_symbols, candidate_bases=candidate_bases
     )
     return cycle.run(now=now)
 
@@ -81,7 +85,7 @@ def main(argv=None):
             max_symbols=args.max_symbols
         )
         print(json.dumps(asdict(report), ensure_ascii=False, indent=2, default=str))
-        return 0 if not report.errors else 2
+        return 0 if report.status == "completed_with_candidates" else 2
     except Exception as exc:
         # Keep network/provider details out of the report; no secrets are read here.
         print(json.dumps({
