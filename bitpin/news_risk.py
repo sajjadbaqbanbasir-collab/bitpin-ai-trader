@@ -175,6 +175,87 @@ def evaluate_news_brief(news_brief: Any, now_ts: Any,
     return result
 
 
+
+def evaluate_rss_only_brief(rss_brief: Any, now_ts: Any,
+                            max_brief_age_seconds: int = 259200) -> NewsRiskResult:
+    """Evaluate zero-cost RSS headlines without treating headline-only coverage as clearance.
+
+    Confirmed high-impact phrase matches remain a veto. A clean/quiet RSS snapshot is
+    always 'unknown' because RSS headline coverage is incomplete and has no semantic
+    verification; it cannot automatically clear a candidate for Paper review.
+    """
+    if isinstance(now_ts, bool) or not isinstance(now_ts, (int, float)):
+        raise NewsRiskValidationError("now_ts must be a Unix timestamp")
+    if (isinstance(max_brief_age_seconds, bool)
+            or not isinstance(max_brief_age_seconds, int)
+            or max_brief_age_seconds <= 0):
+        raise NewsRiskValidationError("max_brief_age_seconds must be a positive integer")
+    if rss_brief is None or getattr(rss_brief, "ok", False) is not True:
+        return NewsRiskResult("severe", 100, ("rss_news_unavailable",), (), 0)
+    if (getattr(rss_brief, "mode", None) != "rss_only"
+            or getattr(rss_brief, "status", None) != "headlines_only"
+            or getattr(rss_brief, "degraded", False) is not True):
+        return NewsRiskResult("severe", 100, ("rss_news_contract_invalid",), (), 0)
+    fetched_at = getattr(rss_brief, "fetched_at", None)
+    if (isinstance(fetched_at, bool) or not isinstance(fetched_at, (int, float))
+            or fetched_at > now_ts or now_ts - fetched_at > max_brief_age_seconds):
+        return NewsRiskResult("severe", 100, ("rss_news_stale_or_undated",), (), 0)
+    items = getattr(rss_brief, "items", None)
+    if not isinstance(items, (list, tuple)) or not items:
+        return NewsRiskResult("severe", 100, ("rss_news_has_no_fresh_headlines",), (), 0)
+    normalized = []
+    for item in items:
+        if not isinstance(item, dict):
+            raise NewsRiskValidationError("each RSS item must be a mapping")
+        headline, published_at = item.get("headline"), item.get("published_at")
+        if not isinstance(headline, str) or not headline.strip():
+            raise NewsRiskValidationError("RSS headline must be a non-empty string")
+        if isinstance(published_at, bool) or not isinstance(published_at, (int, float)):
+            raise NewsRiskValidationError("RSS published_at must be a Unix timestamp")
+        normalized.append({"headline": headline, "published_at": published_at})
+    result = evaluate_news_risk(normalized, now_ts, max_age_seconds=max_brief_age_seconds)
+    if result.status in ("high", "severe"):
+        return result
+    return NewsRiskResult(
+        "unknown", result.risk_score,
+        tuple(sorted(set(result.matched_categories) | {"rss_headlines_only_incomplete"})),
+        result.matched_headlines, result.stale_items,
+    )
+
+
+def apply_rss_only_news_risk(screening_result: Any, news_risk: NewsRiskResult) -> Any:
+    """Apply RSS risk; only a high/severe match vetoes, but non-veto RSS never clears."""
+    if not hasattr(screening_result, "eligible_for_paper") or not hasattr(screening_result, "reasons"):
+        raise NewsRiskValidationError("screening_result is not a compatible screening result")
+    if not isinstance(news_risk, NewsRiskResult):
+        raise NewsRiskValidationError("news_risk must be NewsRiskResult")
+    if news_risk.status in ("high", "severe"):
+        return apply_news_risk(screening_result, news_risk)
+    from dataclasses import replace
+    reasons = tuple(screening_result.reasons)
+    if "rss_only_requires_manual_review" not in reasons:
+        reasons += ("rss_only_requires_manual_review",)
+    return replace(
+        screening_result,
+        status=("rejected" if not screening_result.eligible_for_paper else "requires_manual_news_review"),
+        eligible_for_paper=False,
+        reasons=reasons,
+        order_authorized=False,
+    )
+
+
+def screen_candidate_with_rss_only_news(candidate: Dict[str, Any],
+                                        active_bitpin_symbols: Iterable[str],
+                                        now_ts: Any,
+                                        rss_brief: Any,
+                                        config: Any = None) -> Any:
+    """Research-only candidate screen using zero-cost RSS; never authorizes orders."""
+    from .memecoin_policy import ScreeningConfig, screen_candidate
+    base = screen_candidate(candidate, active_bitpin_symbols, now_ts,
+                            config if config is not None else ScreeningConfig())
+    news = evaluate_rss_only_brief(rss_brief, now_ts)
+    return apply_rss_only_news_risk(base, news)
+
 def screen_candidate_with_news(candidate: Dict[str, Any],
                                active_bitpin_symbols: Iterable[str],
                                now_ts: Any,
