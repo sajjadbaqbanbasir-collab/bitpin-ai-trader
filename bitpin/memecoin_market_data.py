@@ -6,7 +6,7 @@ from decimal import Decimal, InvalidOperation
 import math
 import time
 
-from .markets import D, parse_book
+from .markets import parse_book, parse_symbol
 
 
 class MarketDataUnavailable(RuntimeError):
