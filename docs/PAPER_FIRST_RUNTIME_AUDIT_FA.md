@@ -111,3 +111,11 @@ This is a runtime guard on the `cmd_paper` Runner instance, not a global ban on 
 منابع رسمی:
 - https://github.com/bitpin-dev/bitpin-sdk/blob/main/docs/en/market-data.md
 - https://github.com/bitpin-dev/bitpin-sdk/blob/main/spec/bitpin.yaml
+
+
+### کنترل تطابق resolution واقعی کندل — 2026-12-25
+
+- تحلیل‌گر هر کندل را با فیلد بازگشتی `resolution` کنترل می‌کند؛ مقدار باید دقیقاً با بازه درخواست‌شده (`1m`، `5m` یا `1h`) برابر باشد.
+- کندل فاقد `resolution` یا دارای مقدار متفاوت کنار گذاشته می‌شود و شمارنده‌های `resolution_missing_count` و `resolution_mismatch_count` ثبت می‌شوند.
+- اگر در snapshot حتی یک مورد resolution مفقود یا ناسازگار وجود داشته باشد، وضعیت کل تایم‌فریم `resolution_unverified` است و آن تایم‌فریم برای تحلیل روند/هم‌جهتی قابل استفاده نیست؛ این قاعده fail-closed است.
+- تست‌های مستقل برای resolution مفقود و ناسازگار اضافه شده‌اند. این کنترل هیچ تغییری در Paper eligibility یا مجوز سفارش ایجاد نمی‌کند.
