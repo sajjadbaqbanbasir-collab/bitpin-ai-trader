@@ -166,8 +166,8 @@ class MarketJournalTests(unittest.TestCase):
         real_replace = os.replace
 
         def fail_current_segment(source, target):
-            if source == self.path:
-                raise OSError("simulated rename failure")
+            if ".rotation." in source and ".stage." in source:
+                raise OSError("simulated staged-segment install failure")
             return real_replace(source, target)
 
         with mock.patch("bitpin.market_journal.os.replace",
@@ -178,6 +178,58 @@ class MarketJournalTests(unittest.TestCase):
 
         self.assertEqual(self.read_records(), before)
         self.assertTrue(os.path.exists(self.path))
+
+    def test_interrupted_rotation_is_rolled_back_on_restart(self):
+        from unittest import mock
+
+        journal = self.make_journal(
+            max_bytes=1024, max_files=3, max_record_bytes=512)
+        while not os.path.exists(self.path) or os.path.getsize(self.path) < 800:
+            journal.append(self.event({
+                "symbol": "DOGE_USDT", "price": "0.123456789"}))
+        before = {
+            path: open(path, "rb").read()
+            for path in (self.path, self.path + ".1", self.path + ".2")
+            if os.path.exists(path)
+        }
+        real_replace = os.replace
+        installed = []
+
+        def interrupt_after_first_install(source, target):
+            result = real_replace(source, target)
+            if ".rotation." in source and ".stage." in source:
+                installed.append(target)
+                if len(installed) == 1:
+                    raise SystemExit("simulated process interruption")
+            return result
+
+        with mock.patch("bitpin.market_journal.os.replace",
+                        side_effect=interrupt_after_first_install):
+            with self.assertRaises(SystemExit):
+                journal.append(self.event({
+                    "symbol": "DOGE_USDT", "price": "0.987654321"}))
+
+        self.assertTrue(os.path.exists(self.path + ".rotation-manifest.json"))
+        recovered = self.make_journal(
+            max_bytes=1024, max_files=3, max_record_bytes=512)
+        self.assertFalse(os.path.exists(self.path + ".rotation-manifest.json"))
+        for path, content in before.items():
+            with open(path, "rb") as handle:
+                self.assertEqual(handle.read(), content)
+        self.assertEqual(recovered.recovery_status, "clean")
+
+    def test_single_file_rotation_discards_old_segment_only_after_commit(self):
+        journal = self.make_journal(
+            max_bytes=1024, max_files=1, max_record_bytes=512)
+        while not os.path.exists(self.path) or os.path.getsize(self.path) < 800:
+            journal.append(self.event({
+                "symbol": "DOGE_USDT", "price": "0.123456789"}))
+        journal.append(self.event({
+            "symbol": "DOGE_USDT", "price": "0.987654321"}))
+        rows = self.read_records()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["payload"]["price"], "0.987654321")
+        self.assertFalse(os.path.exists(self.path + ".1"))
 
     def test_rotation_is_bounded(self):
         journal = self.make_journal(max_bytes=1024, max_files=2, max_record_bytes=512)
