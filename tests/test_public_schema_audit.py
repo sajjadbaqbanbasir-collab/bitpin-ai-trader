@@ -32,5 +32,33 @@ class CandleResolutionAuditTests(unittest.TestCase):
         self.assertIsNone(result["median_observed_interval_seconds"])
 
 
+
+class CandidateMetadataAuditTests(unittest.TestCase):
+    def test_currency_rows_match_candidate_code_without_emitting_raw_values(self):
+        payload = [
+            {"code": "DOGE", "name": "Dogecoin", "networks": []},
+            {"code": "BTC", "name": "Bitcoin"},
+        ]
+        result = audit.endpoint_report(
+            "/api/v1/mkt/currencies/", candidate_fields=("code",), payload=payload
+        )
+        self.assertEqual(len(result["candidate_items"]), 1)
+        self.assertEqual(result["candidate_items"][0]["candidate_bases"], ["DOGE"])
+        self.assertIn("code", result["candidate_items"][0]["keys"])
+        self.assertNotIn("DOGE", str(result["candidate_items"][0]))
+
+    def test_network_rows_match_nested_currency_code(self):
+        payload = [
+            {"name": "Dogecoin network", "currency": {"code": "DOGE"}, "can_deposit": True},
+            {"name": "Bitcoin network", "currency": {"code": "BTC"}, "can_deposit": True},
+        ]
+        result = audit.endpoint_report(
+            "/api/v1/mkt/networks/", candidate_fields=("currency",), payload=payload
+        )
+        self.assertEqual(len(result["candidate_items"]), 1)
+        self.assertEqual(result["candidate_items"][0]["candidate_bases"], ["DOGE"])
+        self.assertNotIn("Dogecoin network", str(result["candidate_items"][0]))
+
+
 if __name__ == "__main__":
     unittest.main()
