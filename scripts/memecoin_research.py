@@ -329,6 +329,8 @@ def main(argv=None):
             "selected_symbols": list(ranked_bases),
             "candidate_bases_considered": len(MEMECOIN_BASES),
             "max_symbols": args.max_symbols,
+            # Ranking uses 15m only to prioritize data collection; market-integrity
+            # analysis independently applies its stricter 5m freshness threshold.
             "freshness_window_seconds": 15 * 60,
             "purpose": "data_collection_priority_only_not_a_trading_signal",
             "ranking_diagnostics": list(
