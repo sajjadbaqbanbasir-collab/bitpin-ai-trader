@@ -401,8 +401,15 @@ class JsonlMarketJournal:
             if entry["existed"]:
                 backup = entry["backup"]
                 restore = destination + ".restore." + uuid.uuid4().hex
-                self._copy_transaction_segment(backup, restore)
-                os.replace(restore, destination)
+                try:
+                    self._copy_transaction_segment(backup, restore)
+                    os.replace(restore, destination)
+                except Exception:
+                    try:
+                        os.unlink(restore)
+                    except OSError:
+                        pass
+                    raise
             else:
                 try:
                     os.unlink(destination)
