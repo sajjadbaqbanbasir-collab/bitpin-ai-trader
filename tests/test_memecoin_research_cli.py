@@ -110,6 +110,10 @@ class MemecoinResearchCLITests(unittest.TestCase):
 
     def test_trade_timestamp_accepts_epoch_milliseconds_and_iso8601(self):
         self.assertEqual(_trade_timestamp({"time": 1700000000000}), 1700000000.0)
+        self.assertEqual(_trade_timestamp({"time": Decimal("1798145942.024")}), 1798145942.024)
+        self.assertEqual(_trade_timestamp({"time": Decimal("1798145942000")}), 1798145942.0)
+        self.assertIsNone(_trade_timestamp({"time": Decimal("NaN")}))
+        self.assertIsNone(_trade_timestamp({"time": Decimal("Infinity")}))
         self.assertEqual(
             _trade_timestamp({"timestamp": "2026-12-24T20:37:39.000Z"}),
             1798144659.0,
