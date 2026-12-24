@@ -9,7 +9,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from scripts.memecoin_research import (build_report, _PublicMarketClient, MEMECOIN_BASES,
                                       rank_active_memecoin_symbols, _trade_timestamp,
-                                      _install_bitpin_sdk_iso_timestamp_compat)
+                                      _install_bitpin_sdk_iso_timestamp_compat,
+                                      collect_public_rest_poll)
 
 
 class PublicOnlyClient:
@@ -155,6 +156,31 @@ class MemecoinResearchCLITests(unittest.TestCase):
             restore()
         self.assertIs(core.seconds_to_ms, numeric_seconds)
         self.assertIs(websocket._ms, numeric_ms)
+
+    def test_public_rest_poll_is_bounded_and_deduplicates_trade_ids(self):
+        class PollClient(PublicOnlyClient):
+            def matches(self, symbol):
+                self.calls.append(("matches", symbol))
+                return [{"id": f"m{len([x for x in self.calls if isinstance(x, tuple) and x[0] == 'matches'])}",
+                         "time": 9999}]
+
+        client = PollClient()
+        sleeps = []
+        provider = collect_public_rest_poll(
+            client, ("DOGE_USDT", "PEPE_USDT"), rounds=3, interval=5,
+            sleep=lambda seconds: sleeps.append(seconds),
+        )
+        self.assertEqual(provider.selected_symbol, "DOGE_USDT")
+        self.assertEqual(provider.diagnostics["rounds_attempted"], 3)
+        self.assertEqual(provider.diagnostics["rounds_ok"], 3)
+        self.assertEqual(provider.diagnostics["unique_trade_count"], 3)
+        self.assertEqual(sleeps, [5.0, 5.0])
+        self.assertEqual(provider("DOGE_USDT"), (
+            {"id": "m1", "time": 9999},
+            {"id": "m2", "time": 9999},
+            {"id": "m3", "time": 9999},
+        ))
+        self.assertEqual(provider("PEPE_USDT"), ())
 
     def test_default_candidate_universe_is_curated_meme_assets(self):
         self.assertIn("DOGE", MEMECOIN_BASES)
