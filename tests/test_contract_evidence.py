@@ -65,6 +65,20 @@ class ContractEvidenceTests(unittest.TestCase):
         evidence = dict(self.evidence, source_type="generic_token_registry")
         self.assertFalse(is_verified_bitpin_contract_evidence(evidence, self.snapshot, 1100))
 
+    def test_coinpaprika_contract_lookup_is_not_bitpin_network_attestation(self):
+        evidence = dict(self.evidence, source_type="coinpaprika_contract_registry")
+        # Even a permissive test verifier cannot override the required source type.
+        self.assertFalse(is_verified_bitpin_contract_evidence(
+            evidence, self.snapshot, 1100,
+            trusted_verifier=lambda evidence, snapshot: True
+        ))
+
+    def test_truthy_non_boolean_verifier_result_is_not_accepted(self):
+        self.assertFalse(is_verified_bitpin_contract_evidence(
+            self.evidence, self.snapshot, 1100,
+            trusted_verifier=lambda evidence, snapshot: 1
+        ))
+
     def test_unconfirmed_network_or_unverified_explorer_fails_closed(self):
         for change in ({"bitpin_network_confirmed": False}, {"explorer_verified": False}):
             evidence = dict(self.evidence, **change)
