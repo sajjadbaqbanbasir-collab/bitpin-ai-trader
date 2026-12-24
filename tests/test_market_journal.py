@@ -143,6 +143,68 @@ class MarketJournalTests(unittest.TestCase):
         with self.assertRaises(JournalError):
             self.make_journal()
 
+    def test_bounded_async_sink_drains_accepted_events(self):
+        from bitpin.market_journal import make_async_journal_sink
+
+        journal = self.make_journal()
+        sink = make_async_journal_sink(journal, "DOGE_USDT", max_queue=4)
+        for index in range(3):
+            sink({"kind": "websocket_public_trade",
+                  "payload": {"symbol": "DOGE_USDT", "id": "async-%d" % index,
+                              "price": "1"}})
+        self.assertEqual(sink.flush(), 3)
+        self.assertEqual(sink.close(), 3)
+        self.assertEqual(len(self.read_records()), 3)
+        state = sink.snapshot()
+        self.assertEqual(state["accepted"], 3)
+        self.assertEqual(state["written"], 3)
+        self.assertFalse(state["order_authorized"])
+
+    def test_bounded_async_sink_overflow_fails_closed(self):
+        import threading
+        from bitpin.market_journal import BoundedAsyncJournalSink
+
+        started = threading.Event()
+        release = threading.Event()
+
+        class SlowJournal:
+            def __init__(self):
+                self.written = 0
+
+            def append(self, event, symbol=None):
+                started.set()
+                release.wait(2)
+                self.written += 1
+
+        sink = BoundedAsyncJournalSink(SlowJournal(), max_queue=1, symbol="DOGE_USDT")
+        event = {"kind": "websocket_public_trade",
+                 "payload": {"symbol": "DOGE_USDT", "id": "x"}}
+        sink.submit(event)
+        self.assertTrue(started.wait(1))
+        sink.submit(event)  # occupy the one waiting slot
+        with self.assertRaises(JournalError):
+            sink.submit(event)  # overflow must be visible to the collector
+        self.assertEqual(sink.snapshot()["overflows"], 1)
+        release.set()
+        with self.assertRaises(JournalError):
+            sink.close(timeout=2)
+        self.assertTrue(sink.snapshot()["failed"])
+
+    def test_bounded_async_sink_surfaces_disk_errors(self):
+        from bitpin.market_journal import BoundedAsyncJournalSink
+
+        class BrokenJournal:
+            def append(self, event, symbol=None):
+                raise OSError("disk unavailable")
+
+        sink = BoundedAsyncJournalSink(BrokenJournal(), max_queue=2, symbol="DOGE_USDT")
+        sink.submit({"kind": "websocket_public_trade", "payload": {"id": "x"}})
+        with self.assertRaises(JournalError):
+            sink.flush()
+        with self.assertRaises(JournalError):
+            sink.close(timeout=2)
+        self.assertTrue(sink.snapshot()["failed"])
+
     def test_collector_sink_adapter(self):
         journal = self.make_journal()
         sink = make_journal_sink(journal, "DOGE_USDT")
