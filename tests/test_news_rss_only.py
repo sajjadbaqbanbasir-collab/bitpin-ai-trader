@@ -1,0 +1,50 @@
+import unittest
+
+from bitpin.news_rss_only import RSSOnlyResearcher
+
+
+NOW = 1798113600.0  # 2026-12-24 UTC
+
+
+class RSSOnlyTests(unittest.TestCase):
+    def test_collects_dated_headlines_without_model_calls(self):
+        from bitpin import news_feeds
+        calls = []
+
+        def fetch(url, route, timeout):
+            calls.append((url, route, timeout))
+            body = (b'<?xml version="1.0"?><rss version="2.0"><channel>'
+                    b'<item><title>Fed emergency rate hike</title>'
+                    b'<link>https://www.reuters.com/world/example-story/</link>'
+                    b'<pubDate>Thu, 24 Dec 2026 12:00:00 +0000</pubDate></item>'
+                    b'</channel></rss>')
+            return 200, body
+
+        researcher = RSSOnlyResearcher(fetch=fetch, clock=lambda: NOW, deadline=5)
+        result = researcher.research()
+        self.assertTrue(result.ok)
+        self.assertTrue(result.degraded)
+        self.assertEqual(result.status, "headlines_only")
+        self.assertTrue(result.items)
+        self.assertTrue(calls)
+        self.assertTrue(all(url in {u for _, u, _ in news_feeds.FEED_TABLE} for url, _, _ in calls))
+        self.assertTrue(all(item["untrusted_content"] for item in result.items))
+
+    def test_no_fresh_headlines_fails_closed(self):
+        researcher = RSSOnlyResearcher(
+            fetch=lambda url, route, timeout: (503, b""),
+            clock=lambda: NOW, deadline=5,
+        )
+        result = researcher.research()
+        self.assertFalse(result.ok)
+        self.assertEqual(result.status, "unavailable")
+        self.assertEqual(result.items, ())
+
+    def test_rejects_invalid_clock(self):
+        researcher = RSSOnlyResearcher(fetch=lambda *args: (503, b""))
+        with self.assertRaises(ValueError):
+            researcher.research(True)
+
+
+if __name__ == "__main__":
+    unittest.main()
