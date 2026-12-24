@@ -99,6 +99,26 @@ class MarketJournalTests(unittest.TestCase):
         with self.assertRaises(JournalError):
             self.make_journal()
 
+
+    def test_plain_sdk_record_is_filtered_without_calling_serializer(self):
+        class PublicTrade:
+            def __init__(self):
+                self.symbol = "DOGE_USDT"
+                self.price = "0.25"
+                self.amount = "4"
+                self.api_key = "private"
+                self.extra = "discard"
+
+            def to_dict(self):
+                raise AssertionError("arbitrary serializer must not be called")
+
+        journal = self.make_journal()
+        journal.append({"kind": "websocket_public_trade", "payload": PublicTrade()})
+        raw = open(self.path, "r", encoding="utf-8").read()
+        self.assertIn('"price":"0.25"', raw)
+        self.assertNotIn("private", raw)
+        self.assertNotIn("discard", raw)
+
     def test_collector_sink_adapter(self):
         journal = self.make_journal()
         sink = make_journal_sink(journal, "DOGE_USDT")
