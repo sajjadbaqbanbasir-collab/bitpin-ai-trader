@@ -166,6 +166,38 @@ class MarketReplayTests(unittest.TestCase):
         with self.assertRaises(ReplayError):
             MultiJournalReplayReader([old_path, self.path]).read()
 
+    def test_multifile_replay_checks_event_ids_hidden_by_per_file_trade_dedup(self):
+        old_path = self.path + ".1"
+        old_journal = JsonlMarketJournal(old_path, clock=lambda: 1700000000.0)
+        old_journal.append({
+            "kind": "websocket_public_trade",
+            "payload": {"symbol": "DOGE_USDT", "id": "repeated-trade", "price": "1"},
+        })
+        old_journal.append({
+            "kind": "websocket_public_trade",
+            "payload": {"symbol": "DOGE_USDT", "id": "repeated-trade", "price": "1"},
+        })
+        with open(old_path, "r", encoding="utf-8") as handle:
+            rows = [json.loads(line) for line in handle]
+        # The second row is removed from the single-file public result because
+        # its trade ID repeats, but its event ID must still be globally checked.
+        duplicate_event_id = rows[1]["event_id"]
+        rows[1]["received_at"] = 1700000001.0
+        with open(old_path, "w", encoding="utf-8") as handle:
+            handle.write("".join(json.dumps(row) + "\\n" for row in rows))
+        self.journal.append({
+            "kind": "websocket_public_trade",
+            "payload": {"symbol": "DOGE_USDT", "id": "different-trade", "price": "1"},
+        })
+        with open(self.path, "r", encoding="utf-8") as handle:
+            later = json.loads(handle.readline())
+        later["event_id"] = duplicate_event_id
+        later["received_at"] = 1700000002.0
+        with open(self.path, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(later) + "\\n")
+        with self.assertRaises(ReplayError):
+            MultiJournalReplayReader([old_path, self.path]).read()
+
     def test_multifile_replay_rejects_duplicate_paths_and_total_limits(self):
         with self.assertRaises(ValueError):
             MultiJournalReplayReader([self.path, self.path])
