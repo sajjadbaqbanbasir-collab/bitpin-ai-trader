@@ -12,7 +12,12 @@ def trade(i, side="buy", price="10", amount="1", stamp=990, ident=None):
 
 class MarketIntegrityTests(unittest.TestCase):
     def test_balanced_recent_prints_are_observation_only(self):
-        rows = [trade(i, "buy" if i % 2 else "sell", stamp=990 + i) for i in range(6)]
+        rows = [trade(0, "buy", price="10", stamp=990),
+                trade(1, "sell", price="10", stamp=991),
+                trade(2, "buy", price="10.01", stamp=992),
+                trade(3, "sell", price="10.01", stamp=993),
+                trade(4, "buy", price="10.02", stamp=994),
+                trade(5, "sell", price="10.02", stamp=995)]
         result = analyze_market_integrity(rows, [["9.9", "10"], ["9.8", "10"]],
                                           [["10.1", "10"], ["10.2", "10"]], 1000)
         self.assertEqual(result["status"], "observation_only")
