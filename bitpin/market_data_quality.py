@@ -61,6 +61,7 @@ def assess_market_events(events, now, max_age_seconds=15.0, future_skew_seconds=
         sequence = event.get("sequence_id")
         if sequence is None:
             sequence_complete = False
+            previous_sequence = None
         else:
             if isinstance(sequence, bool) or not isinstance(sequence, int) or sequence < 0:
                 raise ValueError("sequence_id must be a non-negative integer")
@@ -104,6 +105,11 @@ class MarketDataRecoveryGate:
         return True
 
     def on_stream_event(self, quality_status, continuity):
+        if self.state == "HEALTHY":
+            if quality_status == "healthy" and continuity != "broken":
+                return self.snapshot()
+            self.state, self._warmup = "RESYNC_REQUIRED", 0
+            return self.snapshot()
         if self.state != "STREAM_WARMUP":
             self.state, self._warmup = "RESYNC_REQUIRED", 0
             return self.snapshot()
