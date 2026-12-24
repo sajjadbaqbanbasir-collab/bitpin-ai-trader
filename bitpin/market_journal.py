@@ -6,6 +6,7 @@ market fields is persisted; credentials, account data and arbitrary objects are
 never serialized.
 """
 import json
+import math
 import os
 import re
 import stat
@@ -65,8 +66,10 @@ class JsonlMarketJournal:
         parent = os.path.dirname(self.path)
         if not os.path.isdir(parent):
             raise JournalError("journal parent directory must already exist")
-        if os.path.islink(parent):
-            raise JournalError("journal parent directory must not be a symlink")
+        # Reject symlinks in any parent component, not only the final one.
+        # The directory should still be writable only by the journal owner.
+        if os.path.realpath(parent) != parent:
+            raise JournalError("journal parent path must not contain symlinks")
         if os.path.basename(self.path) in ("", ".", ".."):
             raise JournalError("invalid journal filename")
 
@@ -82,8 +85,8 @@ class JsonlMarketJournal:
             raise JournalError("cannot safely open existing journal: %s" % type(exc).__name__)
         try:
             info = os.fstat(fd)
-            if not stat.S_ISREG(info.st_mode):
-                raise JournalError("journal path is not a regular file")
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise JournalError("journal path must be a single-link regular file")
             if info.st_size > self.max_bytes:
                 raise JournalError("existing journal exceeds configured max_bytes")
             chunks = []
@@ -132,8 +135,9 @@ class JsonlMarketJournal:
             flags |= os.O_NOFOLLOW
         fd = os.open(self.path, flags)
         try:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
-                raise JournalError("journal path is not a regular file")
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise JournalError("journal path must be a single-link regular file")
             os.ftruncate(fd, size)
             if self.fsync:
                 os.fsync(fd)
@@ -227,7 +231,7 @@ class JsonlMarketJournal:
             received = float(self.clock())
         except Exception:
             raise JournalError("journal clock is unavailable")
-        if received <= 0 or received != received:
+        if not math.isfinite(received) or received <= 0:
             raise JournalError("journal clock returned an invalid timestamp")
         source_timestamp = payload.get("timestamp")
         record = {
@@ -256,8 +260,8 @@ class JsonlMarketJournal:
             fd = os.open(self.path, flags, 0o600)
             try:
                 info = os.fstat(fd)
-                if not stat.S_ISREG(info.st_mode):
-                    raise JournalError("journal path is not a regular file")
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                    raise JournalError("journal path must be a single-link regular file")
                 if hasattr(os, "fchmod"):
                     os.fchmod(fd, 0o600)
                 if info.st_size + len(encoded) > self.max_bytes:
