@@ -114,3 +114,75 @@ def apply_news_risk(screening_result: Any, news_risk: NewsRiskResult) -> Any:
                        score=min(screening_result.score, max(0, 100 - news_risk.risk_score)),
                        reasons=reasons, order_authorized=False)
     return screening_result
+
+
+def evaluate_news_brief(news_brief: Any, now_ts: Any,
+                        max_brief_age_seconds: int = 259200) -> NewsRiskResult:
+    """Adapt the existing NewsBrief contract into this overlay.
+
+    Missing, stale, failed, or undated news is treated as unavailable and receives
+    a severe fail-closed result. Existing NewsBrief items carry a date in time_hint;
+    item_age_days is reused so the adapter follows the repository's date policy.
+    """
+    if isinstance(now_ts, bool) or not isinstance(now_ts, (int, float)):
+        raise NewsRiskValidationError("now_ts must be a Unix timestamp")
+    if (isinstance(max_brief_age_seconds, bool)
+            or not isinstance(max_brief_age_seconds, int)
+            or max_brief_age_seconds <= 0):
+        raise NewsRiskValidationError("max_brief_age_seconds must be a positive integer")
+    if news_brief is None or getattr(news_brief, "ok", False) is not True:
+        return NewsRiskResult("severe", 100, ("news_unavailable",), (), 0)
+    if getattr(news_brief, "stale", False) or getattr(news_brief, "degraded", False):
+        # Degraded briefs are useful for human review, but are not enough to clear a
+        # candidate automatically because the model did not complete its source review.
+        return NewsRiskResult("severe", 100, ("news_unavailable_or_degraded",), (), 0)
+    fetched_at = getattr(news_brief, "fetched_at", None)
+    if (isinstance(fetched_at, bool) or not isinstance(fetched_at, (int, float))
+            or fetched_at > now_ts or now_ts - fetched_at > max_brief_age_seconds):
+        return NewsRiskResult("severe", 100, ("news_brief_stale_or_undated",), (), 0)
+    items = getattr(news_brief, "items", None)
+    if not isinstance(items, (list, tuple)):
+        raise NewsRiskValidationError("news_brief.items must be a list")
+    from .news import item_age_days
+    normalized = []
+    stale = 0
+    for item in items:
+        if not isinstance(item, dict):
+            raise NewsRiskValidationError("each NewsBrief item must be a mapping")
+        headline = item.get("headline")
+        time_hint = item.get("time_hint")
+        if not isinstance(headline, str) or not headline.strip():
+            raise NewsRiskValidationError("NewsBrief headline is missing")
+        age_days = item_age_days(time_hint, now_ts)
+        if age_days is None:
+            # Never silently treat an undated headline as fresh.
+            stale += 1
+            continue
+        if age_days < 0 or age_days > (max_brief_age_seconds / 86400.0):
+            stale += 1
+            continue
+        normalized.append({"headline": headline, "published_at": now_ts - age_days * 86400})
+    if items and stale == len(items):
+        return NewsRiskResult("severe", 100, ("news_items_undated_or_stale",), (), stale)
+    result = evaluate_news_risk(normalized, now_ts, max_age_seconds=max_brief_age_seconds)
+    if stale:
+        return NewsRiskResult(
+            "high" if result.risk_score < 30 else result.status,
+            max(30, result.risk_score),
+            tuple(sorted(set(result.matched_categories) | {"news_items_undated_or_stale"})),
+            result.matched_headlines, stale,
+        )
+    return result
+
+
+def screen_candidate_with_news(candidate: Dict[str, Any],
+                               active_bitpin_symbols: Iterable[str],
+                               now_ts: Any,
+                               news_brief: Any,
+                               config: Any = None) -> Any:
+    """Screen a candidate and apply NewsBrief risk; never authorizes live orders."""
+    from .memecoin_policy import ScreeningConfig, screen_candidate
+    base = screen_candidate(candidate, active_bitpin_symbols, now_ts,
+                            config if config is not None else ScreeningConfig())
+    news = evaluate_news_brief(news_brief, now_ts)
+    return apply_news_risk(base, news)
