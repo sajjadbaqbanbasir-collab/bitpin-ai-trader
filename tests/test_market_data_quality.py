@@ -35,6 +35,12 @@ class MarketDataQualityTests(unittest.TestCase):
         self.assertEqual(gap["continuity"], "broken")
         self.assertIn("sequence_gap:1", gap["issues"])
 
+    def test_missing_sequence_id_prevents_inference_across_gap(self):
+        result = assess_market_events([
+            {"sequence_id": 4}, {}, {"sequence_id": 7}], now=10)
+        self.assertEqual(result["continuity"], "unknown")
+        self.assertNotIn("sequence_gap:2", result["issues"])
+
     def test_empty_events_unavailable(self):
         self.assertEqual(assess_market_events([], now=10)["status"], "unavailable")
 
@@ -47,6 +53,8 @@ class MarketDataQualityTests(unittest.TestCase):
         state = gate.on_stream_event("healthy", "unknown")
         self.assertEqual(state["state"], "HEALTHY")
         self.assertFalse(state["order_authorized"])
+        still_healthy = gate.on_stream_event("healthy", "unknown")
+        self.assertEqual(still_healthy["state"], "HEALTHY")
 
     def test_bad_event_resets_recovery(self):
         gate = MarketDataRecoveryGate()
