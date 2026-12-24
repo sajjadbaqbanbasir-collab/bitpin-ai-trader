@@ -40,11 +40,20 @@ class RSSOnlyResearcher:
         self.deadline = max(5.0, min(float(deadline), news_feeds.FEED_DEADLINE))
         self._allowed = {url for _, url, _ in news_feeds.FEED_TABLE}
         self._transport = make_news_transport(None, max_bytes=news_feeds.FEED_MAX_BYTES)
-        self._fetch = fetch or self._default_fetch
+        self._fetch_impl = fetch or self._default_fetch
+        self._routes = {url: route for _, url, route in news_feeds.FEED_TABLE}
+
+    def _fetch_allowed(self, url, route, timeout):
+        # Validate before invoking even an injected fetcher: dependency injection
+        # must not become a path for arbitrary URLs or route confusion.
+        if (url not in self._allowed or not isinstance(url, str)
+                or not url.startswith("https://") or self._routes.get(url) != route):
+            raise ValueError("feed URL or route is not in the built-in trusted allowlist")
+        return self._fetch_impl(url, route, timeout)
 
     def _default_fetch(self, url, route, timeout):
-        if url not in self._allowed:
-            raise ValueError("feed URL is not in the built-in trusted allowlist")
+        if url not in self._allowed or self._routes.get(url) != route:
+            raise ValueError("feed URL or route is not in the built-in trusted allowlist")
         # The transport's opener rejects redirects; only HTTPS URLs from FEED_TABLE
         # can reach this point. No environment proxy or user-provided host is used.
         return self._transport(
@@ -64,7 +73,7 @@ class RSSOnlyResearcher:
             return RSSOnlyBrief(False, True, "unavailable", float(stamp), (), {},
                                  "no built-in trusted feeds are configured")
         try:
-            results = news_feeds.fetch_feeds(feeds, self._fetch, False, deadline=self.deadline)
+            results = news_feeds.fetch_feeds(feeds, self._fetch_allowed, False, deadline=self.deadline)
             headlines = news_feeds.select_headlines(results, [], float(stamp))
             stats = news_feeds.feed_stats(results, headlines)
             items = tuple({
