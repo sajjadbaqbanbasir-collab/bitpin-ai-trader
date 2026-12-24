@@ -1,0 +1,113 @@
+import json
+import os
+import tempfile
+import unittest
+
+from bitpin.market_journal import JournalError, JsonlMarketJournal, make_journal_sink
+
+
+class MarketJournalTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.temp.name, "market.jsonl")
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def make_journal(self, **kwargs):
+        return JsonlMarketJournal(self.path, clock=lambda: 1700000000.0, **kwargs)
+
+    def event(self, payload=None):
+        return {
+            "kind": "websocket_public_trade",
+            "payload": payload or {
+                "symbol": "DOGE_USDT", "id": "trade-1", "side": "buy",
+                "price": "0.12", "amount": "25", "timestamp": 1699999999,
+                "api_key": "must-not-persist", "account_id": "private",
+                "arbitrary_private_field": "discard",
+            },
+        }
+
+    def read_records(self, path=None):
+        with open(path or self.path, "r", encoding="utf-8") as handle:
+            return [json.loads(line) for line in handle if line.strip()]
+
+    def test_opt_in_and_append_only_restart(self):
+        journal = self.make_journal()
+        self.assertFalse(os.path.exists(self.path))
+        first_id = journal.append(self.event())
+        second_id = self.make_journal().append(self.event({"symbol": "BTC_USDT", "price": "1"}))
+        self.assertNotEqual(first_id, second_id)
+        rows = self.read_records()
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]["schema_version"], 1)
+        self.assertEqual(rows[1]["symbol"], "BTC_USDT")
+
+    def test_allowlist_excludes_secrets_and_unknown_fields(self):
+        self.make_journal().append(self.event())
+        raw = open(self.path, "r", encoding="utf-8").read()
+        self.assertNotIn("must-not-persist", raw)
+        self.assertNotIn("private", raw)
+        self.assertNotIn("arbitrary_private_field", raw)
+        self.assertIn("DOGE_USDT", raw)
+
+    def test_incomplete_final_line_is_truncated_and_reported(self):
+        journal = self.make_journal()
+        journal.append(self.event())
+        with open(self.path, "ab") as handle:
+            handle.write(b'{"schema_version":1,"broken":')
+        recovered = self.make_journal()
+        self.assertEqual(recovered.recovery_status, "truncated_incomplete_final_line")
+        recovered.append(self.event())
+        self.assertEqual(len(self.read_records()), 2)
+
+    def test_malformed_middle_line_fails_closed(self):
+        with open(self.path, "wb") as handle:
+            handle.write(b'{"schema_version":1}\\nnot-json\\n{"schema_version":1}\\n')
+        with self.assertRaises(JournalError):
+            self.make_journal()
+
+    def test_wrong_schema_fails_closed(self):
+        with open(self.path, "w", encoding="utf-8") as handle:
+            handle.write('{"schema_version":99}\\n')
+        with self.assertRaises(JournalError):
+            self.make_journal()
+
+    def test_rotation_is_bounded(self):
+        journal = self.make_journal(max_bytes=1024, max_files=2, max_record_bytes=512)
+        for _ in range(8):
+            journal.append(self.event({"symbol": "DOGE_USDT", "price": "0.123456789"}))
+        self.assertTrue(os.path.exists(self.path))
+        self.assertTrue(os.path.exists(self.path + ".1"))
+        self.assertLessEqual(os.path.getsize(self.path), 1024)
+        self.assertLessEqual(os.path.getsize(self.path + ".1"), 1024)
+
+    def test_rejects_oversized_record_and_invalid_symbol(self):
+        journal = self.make_journal(max_bytes=1024, max_record_bytes=256)
+        with self.assertRaises(JournalError):
+            journal.append(self.event({"symbol": "DOGE_USDT", "price": "x" * 300}))
+        with self.assertRaises(JournalError):
+            journal.append(self.event({"symbol": "../secret", "price": "1"}))
+
+    def test_rejects_symlink_target_when_supported(self):
+        if not hasattr(os, "O_NOFOLLOW"):
+            self.skipTest("O_NOFOLLOW unavailable on this platform")
+        target = os.path.join(self.temp.name, "target")
+        with open(target, "w", encoding="utf-8") as handle:
+            handle.write("")
+        os.symlink(target, self.path)
+        with self.assertRaises(JournalError):
+            self.make_journal()
+
+    def test_collector_sink_adapter(self):
+        journal = self.make_journal()
+        sink = make_journal_sink(journal, "DOGE_USDT")
+        sink({"kind": "websocket_order_book_snapshot",
+              "payload": {"bids": [["1", "2"]], "asks": [["2", "3"]]}})
+        row = self.read_records()[0]
+        self.assertEqual(row["symbol"], "DOGE_USDT")
+        self.assertEqual(row["event_type"], "websocket_order_book_snapshot")
+
+
+if __name__ == "__main__":
+    unittest.main()
