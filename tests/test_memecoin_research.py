@@ -1,8 +1,29 @@
 import unittest
 from types import SimpleNamespace
 from decimal import Decimal
+from unittest import mock
 
 from bitpin.memecoin_research import MemecoinResearchCycle
+from scripts import memecoin_research as research_cli
+
+
+class PublicResearchClientConfigurationTests(unittest.TestCase):
+    def test_cli_uses_bounded_retries_without_credentials(self):
+        class FakeClient:
+            has_credentials = False
+
+        with mock.patch.object(research_cli, "BitpinClient", return_value=FakeClient()) as factory:
+            wrapped = research_cli.create_public_market_client()
+
+        factory.assert_called_once_with(
+            timeout=research_cli.PUBLIC_API_TIMEOUT,
+            max_retries=research_cli.PUBLIC_API_RETRIES,
+            backoff_base=1.0,
+            backoff_max=1.0,
+        )
+        self.assertIsInstance(wrapped, research_cli._PublicMarketClient)
+        self.assertEqual(research_cli.PUBLIC_API_TIMEOUT, 5)
+        self.assertEqual(research_cli.PUBLIC_API_RETRIES, 1)
 
 
 class FakeMarketData:
