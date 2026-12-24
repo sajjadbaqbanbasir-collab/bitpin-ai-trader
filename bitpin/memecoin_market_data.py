@@ -46,8 +46,8 @@ class BitpinReadOnlyMarketData:
             raise ValueError("a BitpinClient-compatible public client is required")
         if isinstance(depth_levels, bool) or not isinstance(depth_levels, int) or not 1 <= depth_levels <= 50:
             raise ValueError("depth_levels must be an integer from 1 to 50")
-        if isinstance(trade_stream_timeout, bool) or not isinstance(trade_stream_timeout, (int, float)) or not 0.1 <= trade_stream_timeout <= 15:
-            raise ValueError("trade_stream_timeout must be between 0.1 and 15 seconds")
+        if isinstance(trade_stream_timeout, bool) or not isinstance(trade_stream_timeout, (int, float)) or not 0.1 <= trade_stream_timeout <= 60:
+            raise ValueError("trade_stream_timeout must be between 0.1 and 60 seconds")
         self.client, self.clock, self.depth_levels = client, clock, depth_levels
         self.trade_stream_provider = trade_stream_provider
         self.trade_stream_timeout = float(trade_stream_timeout)
