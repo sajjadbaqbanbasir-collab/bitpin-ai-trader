@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.join(ROOT, "tests"))
 
 from bitpin.broker import LiveBroker, PaperBroker
 from bitpin.runner import Runner
-from bitpin.paper_first import PaperOnlyRuntimeError, run_paper_cycle, validate_paper_runner
+from bitpin.paper_first import PaperOnlyRuntimeError, guard_paper_runner, run_paper_cycle, validate_paper_runner
 from test_runner import FixedWeights, RunnerBase
 
 
@@ -106,6 +106,18 @@ class PaperFirstRuntimeTests(unittest.TestCase):
 
     def test_validate_returns_none_for_valid_runner(self):
         self.assertIsNone(validate_paper_runner(self.real_runner(self.paper_broker())))
+
+    def test_guard_rechecks_broker_before_each_run_once_attempt(self):
+        runner = self.real_runner(self.paper_broker())
+        calls = []
+        runner.run_once = lambda: calls.append("cycle") or {"status": "ok"}
+        guard_paper_runner(runner)
+        self.assertEqual(runner.run_once(), {"status": "ok"})
+        self.assertEqual(calls, ["cycle"])
+        runner.broker = object()
+        with self.assertRaises(PaperOnlyRuntimeError):
+            runner.run_once()
+        self.assertEqual(calls, ["cycle"])
 
 
 class PaperFirstRealIntegrationTests(RunnerBase):
