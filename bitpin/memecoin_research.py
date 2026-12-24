@@ -33,7 +33,7 @@ class MemecoinResearchCycle:
 
     def __init__(self, market_data, rss_researcher, clock=time.time,
                  quote_assets=("USDT",), screening_config=None,
-                 contract_risk_provider=None):
+                 contract_risk_provider=None, max_symbols=None):
         if market_data is None or rss_researcher is None:
             raise ValueError("market_data and rss_researcher are required")
         quotes = tuple(str(q).upper() for q in quote_assets)
@@ -45,6 +45,9 @@ class MemecoinResearchCycle:
         self.quote_assets = frozenset(quotes)
         self.screening_config = screening_config or ScreeningConfig()
         self.contract_risk_provider = contract_risk_provider
+        if max_symbols is not None and (isinstance(max_symbols, bool) or not isinstance(max_symbols, int) or max_symbols < 1):
+            raise ValueError("max_symbols must be a positive integer or None")
+        self.max_symbols = max_symbols
 
     def _contract_risk(self, snapshot):
         if self.contract_risk_provider is None:
@@ -62,6 +65,9 @@ class MemecoinResearchCycle:
         active = tuple(self.market_data.active_symbols())
         selected = tuple(s for s in active
                          if isinstance(s, str) and s.rsplit("_", 1)[-1].upper() in self.quote_assets)
+        # Bound public REST calls per run; active_symbols still records the full catalogue.
+        if self.max_symbols is not None:
+            selected = selected[:self.max_symbols]
         try:
             news = self.rss_researcher.research(now=stamp)
             news_risk = evaluate_rss_only_brief(news, stamp)
