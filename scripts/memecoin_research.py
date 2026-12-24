@@ -323,7 +323,7 @@ def collect_public_trade_stream(client, quote_assets=("USDT",), max_symbols=12):
     finally:
         restore_sdk_parsers()
     cache = {
-        symbol: ("not_probed", (), "bounded WebSocket smoke probe currently covers only the top-ranked symbol")
+        symbol: ("not_probed", (), "bounded WebSocket smoke probe currently covers only the freshest selected symbol")
         for symbol in selected
     }
     cache.update({symbol: (status, rows, error) for symbol, rows, status, error in results})
