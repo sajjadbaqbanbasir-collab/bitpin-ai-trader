@@ -26,10 +26,13 @@ jobs:
 
       - name: Run zero-credential research CLI
         id: research
-        continue-on-error: true
         run: |
-          python scripts/memecoin_research.py --quote USDT --depth-levels 10 > memecoin-research-report.json
-          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+          if python scripts/memecoin_research.py --quote USDT --depth-levels 10 > memecoin-research-report.json; then
+            rc=0
+          else
+            rc=$?
+          fi
+          echo "exit_code=$rc" >> "$GITHUB_OUTPUT"
 
       - name: Upload research report
         if: always()
@@ -42,6 +45,12 @@ jobs:
 
       - name: Report research status
         if: always()
+        env:
+          RESEARCH_EXIT_CODE: ${{ steps.research.outputs.exit_code }}
         run: |
-          echo "Research CLI exit code: ${{ steps.research.outputs.exit_code }}"
+          echo "Research CLI exit code: ${RESEARCH_EXIT_CODE:-not-recorded}"
           echo "This workflow uses public market/RSS data only; it has no exchange credentials and does not place orders."
+          if [ "${RESEARCH_EXIT_CODE:-1}" -ne 0 ]; then
+            echo "Research did not complete successfully; inspect the uploaded JSON report."
+            exit 1
+          fi
