@@ -293,13 +293,14 @@ class BoundedAsyncJournalSink:
     close() drains accepted records and joins the worker; it never authorizes
     orders and does not make an unflushed process crash safe.
     """
-    def __init__(self, journal, max_queue=1000):
+    def __init__(self, journal, max_queue=1000, symbol=None):
         import queue
         if journal is None:
             raise ValueError("journal is required")
         if isinstance(max_queue, bool) or not isinstance(max_queue, int) or not 1 <= max_queue <= 100000:
             raise ValueError("max_queue must be an integer from 1 to 100000")
         self.journal = journal
+        self.symbol = symbol
         self._queue = queue.Queue(maxsize=max_queue)
         self._lock = threading.Lock()
         self._failure = None
@@ -321,7 +322,7 @@ class BoundedAsyncJournalSink:
                     failed = self._failure is not None
                 if not failed:
                     try:
-                        self.journal.append(item)
+                        self.journal.append(item, symbol=self.symbol)
                         with self._lock:
                             self._written += 1
                     except Exception as exc:
@@ -339,15 +340,14 @@ class BoundedAsyncJournalSink:
                 raise JournalError("asynchronous journal sink is closed")
             if self._failure is not None:
                 raise JournalError("asynchronous journal sink is unhealthy")
-        try:
-            self._queue.put_nowait(event)
-        except queue.Full:
-            with self._lock:
+            try:
+                # Keep the state check and non-blocking enqueue atomic with close().
+                self._queue.put_nowait(event)
+            except queue.Full:
                 self._overflows += 1
                 if self._failure is None:
                     self._failure = JournalError("asynchronous journal queue overflow")
-            raise JournalError("asynchronous journal queue overflow")
-        with self._lock:
+                raise JournalError("asynchronous journal queue overflow")
             self._accepted += 1
         return True
 
@@ -395,3 +395,10 @@ class BoundedAsyncJournalSink:
 
     def __exit__(self, exc_type, exc_value, traceback):
         self.close()
+
+
+def make_async_journal_sink(journal, symbol, max_queue=1000):
+    """Create a bounded, non-blocking callback compatible with the collector."""
+    if not isinstance(symbol, str) or not re.match(r"^[A-Za-z0-9_]{2,40}$", symbol):
+        raise ValueError("a valid public market symbol is required")
+    return BoundedAsyncJournalSink(journal, max_queue=max_queue, symbol=symbol)
