@@ -13,7 +13,7 @@ class MarketDataUnavailable(RuntimeError):
     """Public market data is missing or unusable."""
 
 
-_QUOTE_VOLUME_KEYS = ("quote_volume_24h", "quoteVolume24h", "quote_volume", "quoteVolume")
+_QUOTE_VOLUME_KEYS = ("quote_volume_24h", "quoteVolume24h", "quote_volume", "quoteVolume", "volume_24h_quote", "volumeQuote", "volume_quote")
 _TIME_KEYS = ("timestamp", "updated_at", "time")
 
 
@@ -129,9 +129,13 @@ class BitpinReadOnlyMarketData:
 
         return {
             "symbol": symbol, "base": base, "quote": quote,
-            "observed_at": source_ts if source_ts is not None else fetched_at,
+            # The order book is fetched now; ticker timestamp is separately
+            # retained because it may represent the last trade, not book freshness.
+            "observed_at": fetched_at,
             "fetched_at": fetched_at,
-            "timestamp_kind": "exchange" if source_ts is not None else "local_fetch_time",
+            "timestamp_kind": "local_fetch_time",
+            "ticker_observed_at": source_ts,
+            "ticker_age_seconds": (max(0.0, fetched_at - source_ts) if source_ts is not None else None),
             "spread_bps": ((ask - bid) / mid) * Decimal(10000),
             "quote_volume_24h": quote_volume,
             "bid_depth_quote": bid_depth, "ask_depth_quote": ask_depth,
