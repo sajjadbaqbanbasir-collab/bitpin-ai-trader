@@ -115,6 +115,8 @@ class MemecoinResearchCLITests(unittest.TestCase):
             1798144659.0,
         )
         self.assertIsNone(_trade_timestamp({"time": "not-a-time"}))
+        self.assertEqual(_trade_timestamp({"time": "1798144659000"}), 1798144659.0)
+        self.assertEqual(_trade_timestamp({"time": "1798144659"}), 1798144659.0)
         self.assertIsNone(_trade_timestamp({"time": True}))
 
     def test_default_candidate_universe_is_curated_meme_assets(self):
