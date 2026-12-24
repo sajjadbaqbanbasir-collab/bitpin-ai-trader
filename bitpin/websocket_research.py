@@ -55,14 +55,14 @@ class BitpinWebSocketResearchCollector:
         except TypeError:
             return {}
 
-    def _quality_event(self, value, received_at):
+    def _quality_event(self, value, received_at, is_trade=False):
         raw = self._plain_mapping(value)
         source_timestamp = raw.get("timestamp")
         # Do not guess milliseconds, parse arbitrary strings, or synthesize IDs.
         if isinstance(source_timestamp, bool) or not isinstance(source_timestamp, (int, float)):
             source_timestamp = None
-        event_id = raw.get("event_id", raw.get("id"))
-        trade_id = raw.get("trade_id", raw.get("id"))
+        event_id = raw.get("event_id")
+        trade_id = raw.get("trade_id", raw.get("id")) if is_trade else raw.get("trade_id")
         return {
             "source_timestamp": source_timestamp,
             "received_at": received_at,
@@ -147,7 +147,7 @@ class BitpinWebSocketResearchCollector:
         if book_status == "received":
             quality_events.append(self._quality_event(book_result, now))
         if trades_status == "received":
-            quality_events.extend(self._quality_event(trade, now) for trade in trades)
+            quality_events.extend(self._quality_event(trade, now, is_trade=True) for trade in trades)
         quality = assess_market_events(
             quality_events, now=now, max_age_seconds=self.max_event_age_seconds)
         # Without exchange timestamps, received_at alone cannot prove source freshness.
