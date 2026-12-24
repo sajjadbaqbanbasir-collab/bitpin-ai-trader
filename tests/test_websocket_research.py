@@ -79,6 +79,20 @@ class WebSocketResearchCollectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sample.events_dropped_by_local_buffer, 1)
         self.assertEqual(sample.status, "degraded")
 
+
+    async def test_recovery_warmup_continues_across_collection_cycles(self):
+        client = FakeAsyncBitpin(book_error=TimeoutError("reconnect"))
+        collector = BitpinWebSocketResearchCollector(
+            client, clock=lambda: 1700000000, warmup_events=3)
+        first = await collector.collect_once("DOGE_USDT")
+        self.assertEqual(first.recovery_state, "STREAM_WARMUP")
+        client.book_error = None
+        second = await collector.collect_once("DOGE_USDT")
+        self.assertEqual(second.recovery_state, "STREAM_WARMUP")
+        third = await collector.collect_once("DOGE_USDT")
+        self.assertEqual(third.recovery_state, "HEALTHY")
+        self.assertFalse(third.order_authorized)
+
     async def test_invalid_inputs_are_rejected(self):
         collector = BitpinWebSocketResearchCollector(FakeAsyncBitpin())
         with self.assertRaises(ValueError):
