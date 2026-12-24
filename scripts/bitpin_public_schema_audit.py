@@ -239,7 +239,9 @@ def main():
     try:
         markets_payload = get_json("/api/v1/mkt/markets/")
         endpoints["markets"] = endpoint_report(
-            "/api/v1/mkt/markets/", candidate_fields=("symbol",), payload=markets_payload
+            "/api/v1/mkt/markets/", candidate_fields=("base",),
+            safe_fields=("base", "quote", "symbol", "tradable", "suspended"),
+            payload=markets_payload
         )
         market_rows = rows(markets_payload)
     except Exception as exc:
