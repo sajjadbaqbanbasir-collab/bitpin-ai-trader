@@ -32,6 +32,31 @@ class MarketJournalTests(unittest.TestCase):
         with open(path or self.path, "r", encoding="utf-8") as handle:
             return [json.loads(line) for line in handle if line.strip()]
  
+    def test_rotation_manifest_rejects_boolean_version_and_unknown_fields(self):
+        journal = self.make_journal(max_files=2)
+        manifest_path = self.path + ".rotation-manifest.json"
+        transaction_id = "b" * 32
+        entries = [
+            {"destination": self.path, "existed": False,
+             "backup": None, "stage": None},
+            {"destination": self.path + ".1", "existed": False,
+             "backup": None, "stage": None},
+        ]
+        for manifest in (
+            {"version": True, "transaction_id": transaction_id,
+             "state": "prepared", "entries": entries},
+            {"version": 1, "transaction_id": transaction_id,
+             "state": "prepared", "entries": entries, "unexpected": "field"},
+            {"version": 1, "transaction_id": transaction_id,
+             "state": "prepared",
+             "entries": [dict(entries[0], unexpected="field"), entries[1]]},
+        ):
+            with open(manifest_path, "w", encoding="utf-8") as handle:
+                json.dump(manifest, handle)
+            with self.assertRaises(JournalError):
+                self.make_journal(max_files=2)
+            os.unlink(manifest_path)
+
     def test_rotation_manifest_rejects_unexpected_stage_artifact_name(self):
         journal = self.make_journal(max_files=2)
         transaction_id = "a" * 32
