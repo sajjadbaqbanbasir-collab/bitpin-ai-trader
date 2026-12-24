@@ -76,6 +76,7 @@ class CandleAnalysisTests(unittest.TestCase):
         result = analyze_multi_timeframe_candles({"1m": rows}, self.NOW)
         item = result["timeframes"]["1m"]
         self.assertEqual(item["status"], "gappy")
+        self.assertIn("excessive_candle_gaps", item["quality_flags"])
         self.assertGreater(item["gap_count"], 2)
         self.assertEqual(result["status"], "unavailable")
 
