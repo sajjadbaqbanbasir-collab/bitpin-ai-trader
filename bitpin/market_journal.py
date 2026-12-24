@@ -384,6 +384,7 @@ class BoundedAsyncJournalSink:
                 "queue_capacity": self._queue.maxsize,
                 "accepted": self._accepted,
                 "written": self._written,
+                "pending": self._accepted - self._written,
                 "overflows": self._overflows,
                 "failed": self._failure is not None,
                 "execution_mode": "paper_only",
