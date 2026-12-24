@@ -72,7 +72,7 @@ def rows(payload):
     return []
 
 
-def endpoint_report(path, params=None, candidate_fields=(), payload=None):
+def endpoint_report(path, params=None, candidate_fields=(), safe_fields=(), payload=None):
     try:
         if payload is None:
             payload = get_json(path, params)
@@ -101,6 +101,11 @@ def endpoint_report(path, params=None, candidate_fields=(), payload=None):
                         "candidate_bases": sorted(matched_bases),
                         "keys": sorted(str(k) for k in item)[:100],
                         "field_types": {str(k): shape(v)["type"] for k, v in item.items()},
+                        "public_metadata": {
+                            field: item[field]
+                            for field in safe_fields
+                            if field in item and isinstance(item[field], (str, bool, int, float))
+                        },
                     })
             result["candidate_items"] = matched[:12]
         return result
@@ -242,12 +247,16 @@ def main():
             "status": "error", "error_type": type(exc).__name__, "detail": str(exc)[:160]
         }
         market_rows = []
-    for key, path, candidate_fields in (
-        ("tickers", "/api/v1/mkt/tickers/", ()),
-        ("currencies", "/api/v1/mkt/currencies/", CURRENCY_ID_FIELDS),
-        ("networks", "/api/v1/mkt/networks/", CURRENCY_ID_FIELDS),
+    for key, path, candidate_fields, safe_fields in (
+        ("tickers", "/api/v1/mkt/tickers/", (), ()),
+        ("currencies", "/api/v1/mkt/currencies/", CURRENCY_ID_FIELDS,
+         ("currency", "name", "tradable")),
+        ("networks", "/api/v1/mkt/networks/", CURRENCY_ID_FIELDS,
+         ("code", "title", "title_fa", "can_deposit", "can_withdraw")),
     ):
-        endpoints[key] = endpoint_report(path, candidate_fields=candidate_fields)
+        endpoints[key] = endpoint_report(
+            path, candidate_fields=candidate_fields, safe_fields=safe_fields
+        )
     report = {
         "generated_at": int(time.time()),
         "mode": "public_read_only_schema_audit",
