@@ -2,6 +2,15 @@ name: Bitpin memecoin research (manual, read-only)
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - feature/memecoin-intelligence-paper-first
+    paths:
+      - ".github/workflows/memecoin-research-manual.yml"
+      - "scripts/memecoin_research.py"
+      - "bitpin/api.py"
+      - "bitpin/memecoin_*.py"
+      - "bitpin/news_*.py"
 
 permissions:
   contents: read
