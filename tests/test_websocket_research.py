@@ -93,6 +93,22 @@ class WebSocketResearchCollectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(third.recovery_state, "HEALTHY")
         self.assertFalse(third.order_authorized)
 
+    async def test_async_journal_pending_write_marks_sample_degraded(self):
+        class PendingSink:
+            def __call__(self, event):
+                return True
+
+            def snapshot(self):
+                return {"healthy": True, "failed": False, "pending": 1}
+
+        sample = await BitpinWebSocketResearchCollector(
+            FakeAsyncBitpin(), event_sink=PendingSink(),
+            clock=lambda: 1700000000,
+        ).collect_once("DOGE_USDT")
+        self.assertEqual(sample.status, "degraded")
+        self.assertIn("event_sink_failed_or_pending", sample.data_quality["issues"])
+        self.assertFalse(sample.order_authorized)
+
     async def test_invalid_inputs_are_rejected(self):
         collector = BitpinWebSocketResearchCollector(FakeAsyncBitpin())
         with self.assertRaises(ValueError):
