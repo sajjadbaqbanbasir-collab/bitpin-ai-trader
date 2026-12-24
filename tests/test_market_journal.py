@@ -300,5 +300,66 @@ class MarketJournalTests(unittest.TestCase):
         self.assertEqual(row["event_type"], "websocket_order_book_snapshot")
 
 
+    @unittest.skipUnless(hasattr(os, "kill") and os.name == "posix",
+                         "requires POSIX process signals")
+    def test_abrupt_process_termination_keeps_completed_record_and_drops_queued_work(self):
+        import signal
+        import subprocess
+        import sys
+        import time
+        from bitpin.market_replay import JournalReplayReader
+
+        marker = os.path.join(self.temp.name, "first-write-complete")
+        script = r"""
+import os
+import sys
+import threading
+import time
+from bitpin.market_journal import BoundedAsyncJournalSink, JsonlMarketJournal
+
+path, marker = sys.argv[1], sys.argv[2]
+journal = JsonlMarketJournal(path, clock=lambda: 1700000000.0)
+
+class PauseAfterFirstWrite:
+    def append(self, event, symbol=None):
+        journal.append(event, symbol=symbol)
+        if not os.path.exists(marker):
+            with open(marker, "w") as handle:
+                handle.write("written")
+            threading.Event().wait(60)
+
+sink = BoundedAsyncJournalSink(PauseAfterFirstWrite(), max_queue=4,
+                               symbol="DOGE_USDT")
+for index in range(3):
+    sink.submit({"kind": "websocket_public_trade",
+                 "payload": {"symbol": "DOGE_USDT",
+                             "id": "crash-%d" % index, "price": "1"}})
+time.sleep(60)
+"""
+        process = subprocess.Popen(
+            [sys.executable, "-c", script, self.path, marker],
+            cwd=os.getcwd(),
+        )
+        try:
+            deadline = time.monotonic() + 8
+            while not os.path.exists(marker) and time.monotonic() < deadline:
+                if process.poll() is not None:
+                    self.fail("child exited before completing its first journal write")
+                time.sleep(0.02)
+            self.assertTrue(os.path.exists(marker), "child did not reach the crash point")
+        finally:
+            if process.poll() is None:
+                os.kill(process.pid, signal.SIGKILL)
+            process.wait(timeout=5)
+
+        recovered = JsonlMarketJournal(self.path, clock=lambda: 1700000001.0)
+        replay = JournalReplayReader(self.path).read()
+        self.assertEqual(recovered.recovery_status, "clean")
+        self.assertEqual(len(replay.events), 1)
+        self.assertEqual(replay.events[0]["payload"]["id"], "crash-0")
+        self.assertEqual(replay.continuity, "unknown")
+        self.assertFalse(replay.order_authorized)
+
+
 if __name__ == "__main__":
     unittest.main()
