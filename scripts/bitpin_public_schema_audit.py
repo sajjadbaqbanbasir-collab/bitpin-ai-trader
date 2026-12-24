@@ -14,6 +14,8 @@ TIMEOUT = 20
 RETRIES = 2
 MAX_BYTES = 2_000_000
 CANDIDATES = ("DOGE_USDT", "SHIB_USDT", "PEPE_USDT")
+CANDIDATE_BASES = {symbol.split("_", 1)[0] for symbol in CANDIDATES}
+CURRENCY_ID_FIELDS = ("code", "symbol", "currency", "currency_code", "asset", "asset_code")
 
 
 def shape(value):
@@ -70,7 +72,7 @@ def rows(payload):
     return []
 
 
-def endpoint_report(path, params=None, symbol_fields=(), payload=None):
+def endpoint_report(path, params=None, candidate_fields=(), payload=None):
     try:
         if payload is None:
             payload = get_json(path, params)
@@ -78,13 +80,29 @@ def endpoint_report(path, params=None, symbol_fields=(), payload=None):
         items = rows(payload)
         if items and isinstance(items[0], dict):
             result["first_item_keys"] = sorted(str(k) for k in items[0])[:100]
-        if symbol_fields:
+        if candidate_fields:
             matched = []
             for item in items:
-                if isinstance(item, dict) and str(item.get("symbol", "")).upper() in CANDIDATES:
-                    matched.append({"symbol": item.get("symbol"), "keys": sorted(str(k) for k in item)[:100],
-                                    "field_types": {str(k): shape(v)["type"] for k, v in item.items()}})
-            result["candidate_items"] = matched[:3]
+                if not isinstance(item, dict):
+                    continue
+                matched_bases = set()
+                for field in candidate_fields:
+                    value = item.get(field)
+                    values = [value]
+                    if isinstance(value, dict):
+                        values.extend(value.get(key) for key in ("code", "symbol", "currency_code", "asset_code"))
+                    for candidate_value in values:
+                        if isinstance(candidate_value, str):
+                            normalized = candidate_value.upper().strip()
+                            if normalized in CANDIDATE_BASES:
+                                matched_bases.add(normalized)
+                if matched_bases:
+                    matched.append({
+                        "candidate_bases": sorted(matched_bases),
+                        "keys": sorted(str(k) for k in item)[:100],
+                        "field_types": {str(k): shape(v)["type"] for k, v in item.items()},
+                    })
+            result["candidate_items"] = matched[:12]
         return result
     except Exception as exc:
         return {"status": "error", "error_type": type(exc).__name__, "detail": str(exc)[:160]}
@@ -216,7 +234,7 @@ def main():
     try:
         markets_payload = get_json("/api/v1/mkt/markets/")
         endpoints["markets"] = endpoint_report(
-            "/api/v1/mkt/markets/", symbol_fields=("symbol",), payload=markets_payload
+            "/api/v1/mkt/markets/", candidate_fields=("symbol",), payload=markets_payload
         )
         market_rows = rows(markets_payload)
     except Exception as exc:
@@ -224,12 +242,12 @@ def main():
             "status": "error", "error_type": type(exc).__name__, "detail": str(exc)[:160]
         }
         market_rows = []
-    for key, path in (
-        ("tickers", "/api/v1/mkt/tickers/"),
-        ("currencies", "/api/v1/mkt/currencies/"),
-        ("networks", "/api/v1/mkt/networks/"),
+    for key, path, candidate_fields in (
+        ("tickers", "/api/v1/mkt/tickers/", ()),
+        ("currencies", "/api/v1/mkt/currencies/", CURRENCY_ID_FIELDS),
+        ("networks", "/api/v1/mkt/networks/", CURRENCY_ID_FIELDS),
     ):
-        endpoints[key] = endpoint_report(path)
+        endpoints[key] = endpoint_report(path, candidate_fields=candidate_fields)
     report = {
         "generated_at": int(time.time()),
         "mode": "public_read_only_schema_audit",
