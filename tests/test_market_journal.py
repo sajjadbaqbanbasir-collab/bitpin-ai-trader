@@ -73,6 +73,27 @@ class MarketJournalTests(unittest.TestCase):
         with self.assertRaises(JournalError):
             self.make_journal()
 
+    @unittest.skipUnless(os.name == "posix", "directory fsync requires POSIX")
+    def test_fsync_mode_syncs_parent_directory(self):
+        import stat
+        from unittest import mock
+
+        real_fsync = os.fsync
+        synced_directories = []
+
+        def recording_fsync(fd):
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                synced_directories.append(True)
+            return real_fsync(fd)
+
+        journal = self.make_journal(fsync=True)
+        with mock.patch("bitpin.market_journal.os.fsync",
+                        side_effect=recording_fsync):
+            journal.append(self.event())
+
+        self.assertTrue(synced_directories,
+                        "durable mode should fsync the parent directory")
+
     def test_rotation_is_bounded(self):
         journal = self.make_journal(max_bytes=1024, max_files=2, max_record_bytes=512)
         for _ in range(8):
