@@ -303,8 +303,10 @@ class BoundedAsyncJournalSink:
         self.symbol = symbol
         self._queue = queue.Queue(maxsize=max_queue)
         self._lock = threading.Lock()
+        self._close_lock = threading.Lock()
         self._failure = None
         self._closed = False
+        self._sentinel_sent = False
         self._overflows = 0
         self._accepted = 0
         self._written = 0
@@ -359,17 +361,30 @@ class BoundedAsyncJournalSink:
             return self._written
 
     def close(self, timeout=None):
-        with self._lock:
-            if self._closed:
-                already_closed = True
-            else:
+        import time
+        if timeout is not None:
+            if (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
+                    or not math.isfinite(timeout) or timeout < 0):
+                raise ValueError("timeout must be a finite non-negative number")
+            deadline = time.monotonic() + timeout
+        else:
+            deadline = None
+        with self._close_lock:
+            with self._lock:
                 self._closed = True
-                already_closed = False
-        if not already_closed:
-            self._queue.put(None)
-        self._thread.join(timeout)
-        if self._thread.is_alive():
-            raise JournalError("timed out waiting for journal writer shutdown")
+                sentinel_sent = self._sentinel_sent
+            if not sentinel_sent:
+                remaining = None if deadline is None else max(0.0, deadline - time.monotonic())
+                try:
+                    self._queue.put(None, timeout=remaining)
+                except __import__("queue").Full:
+                    raise JournalError("timed out waiting to signal journal writer shutdown")
+                with self._lock:
+                    self._sentinel_sent = True
+            remaining = None if deadline is None else max(0.0, deadline - time.monotonic())
+            self._thread.join(remaining)
+            if self._thread.is_alive():
+                raise JournalError("timed out waiting for journal writer shutdown")
         with self._lock:
             if self._failure is not None:
                 raise JournalError("asynchronous journal sink failed")
