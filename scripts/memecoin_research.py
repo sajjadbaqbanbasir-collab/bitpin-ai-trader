@@ -46,11 +46,13 @@ class _PublicMarketClient:
         return self.__client.matches(symbol)
 
 
-def build_report(client, rss_researcher, quote_assets=("USDT",), depth_levels=10, now=None):
+def build_report(client, rss_researcher, quote_assets=("USDT",), depth_levels=10, now=None,
+                 max_symbols=12):
     """Build a report using injected public-data dependencies (no credentials)."""
     market_data = BitpinReadOnlyMarketData(client, depth_levels=depth_levels)
     cycle = MemecoinResearchCycle(
-        market_data, rss_researcher, quote_assets=quote_assets
+        market_data, rss_researcher, quote_assets=quote_assets,
+        max_symbols=max_symbols
     )
     return cycle.run(now=now)
 
@@ -59,19 +61,24 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--quote", action="append", dest="quotes",
                         help="quote asset to scan; repeat to add another (default: USDT)")
+    parser.add_argument("--max-symbols", type=int, default=12,
+                        help="maximum active markets to snapshot per run (default: 12)")
     parser.add_argument("--depth-levels", type=int, default=10,
                         help="public order-book levels per side (1..50)")
     args = parser.parse_args(argv)
+    if args.max_symbols < 1 or args.max_symbols > 100:
+        parser.error("--max-symbols must be between 1 and 100")
     if not 1 <= args.depth_levels <= 50:
         parser.error("--depth-levels must be between 1 and 50")
 
     # Deliberately instantiate without api_key, secret_key, or state_dir.
-    client = _PublicMarketClient(BitpinClient(timeout=5, max_retries=0))
+    client = _PublicMarketClient(BitpinClient(timeout=3, max_retries=0))
     researcher = RSSOnlyResearcher()
     try:
         report = build_report(
             client, researcher, quote_assets=tuple(args.quotes or ("USDT",)),
-            depth_levels=args.depth_levels, now=time.time()
+            depth_levels=args.depth_levels, now=time.time(),
+            max_symbols=args.max_symbols
         )
         print(json.dumps(asdict(report), ensure_ascii=False, indent=2, default=str))
         return 0 if not report.errors else 2
