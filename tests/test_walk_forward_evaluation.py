@@ -22,7 +22,7 @@ class FutureLeakingStrategy:
 
 
 def make_panel(size=30):
-    ts = list(range(1000, 1000 + size))
+    ts = [1000 + i * 86400 for i in range(size)]
     close = [100.0 + i for i in range(size)]
     return Panel(ts, {
         "BTC_USDT": {
@@ -32,7 +32,7 @@ def make_panel(size=30):
             "close": close,
             "volume": [1000.0] * size,
         }
-    }, "60")
+    }, "1D")
 
 
 class WalkForwardEvaluationTests(unittest.TestCase):
