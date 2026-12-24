@@ -1,5 +1,6 @@
 import unittest
 
+from bitpin import news_feeds
 from bitpin.news_rss_only import RSSOnlyResearcher
 
 
