@@ -283,3 +283,115 @@ def make_journal_sink(journal, symbol):
     def sink(event):
         journal.append(event, symbol=symbol)
     return sink
+
+
+class BoundedAsyncJournalSink:
+    """Bounded single-writer queue for fast collector callbacks.
+
+    Queue overflow or a disk error permanently marks this sink failed. Callers
+    must treat submit() exceptions / healthy=False as a degraded data pipeline.
+    close() drains accepted records and joins the worker; it never authorizes
+    orders and does not make an unflushed process crash safe.
+    """
+    def __init__(self, journal, max_queue=1000):
+        import queue
+        if journal is None:
+            raise ValueError("journal is required")
+        if isinstance(max_queue, bool) or not isinstance(max_queue, int) or not 1 <= max_queue <= 100000:
+            raise ValueError("max_queue must be an integer from 1 to 100000")
+        self.journal = journal
+        self._queue = queue.Queue(maxsize=max_queue)
+        self._lock = threading.Lock()
+        self._failure = None
+        self._closed = False
+        self._overflows = 0
+        self._accepted = 0
+        self._written = 0
+        self._thread = threading.Thread(
+            target=self._run, name="bitpin-market-journal-writer", daemon=True)
+        self._thread.start()
+
+    def _run(self):
+        while True:
+            item = self._queue.get()
+            try:
+                if item is None:
+                    return
+                with self._lock:
+                    failed = self._failure is not None
+                if not failed:
+                    try:
+                        self.journal.append(item)
+                        with self._lock:
+                            self._written += 1
+                    except Exception as exc:
+                        with self._lock:
+                            if self._failure is None:
+                                self._failure = JournalError(
+                                    "asynchronous journal write failed: %s" % type(exc).__name__)
+            finally:
+                self._queue.task_done()
+
+    def submit(self, event):
+        import queue
+        with self._lock:
+            if self._closed:
+                raise JournalError("asynchronous journal sink is closed")
+            if self._failure is not None:
+                raise JournalError("asynchronous journal sink is unhealthy")
+        try:
+            self._queue.put_nowait(event)
+        except queue.Full:
+            with self._lock:
+                self._overflows += 1
+                if self._failure is None:
+                    self._failure = JournalError("asynchronous journal queue overflow")
+            raise JournalError("asynchronous journal queue overflow")
+        with self._lock:
+            self._accepted += 1
+        return True
+
+    def flush(self):
+        self._queue.join()
+        with self._lock:
+            if self._failure is not None:
+                raise JournalError("asynchronous journal sink failed")
+            return self._written
+
+    def close(self, timeout=None):
+        with self._lock:
+            if self._closed:
+                already_closed = True
+            else:
+                self._closed = True
+                already_closed = False
+        if not already_closed:
+            self._queue.put(None)
+        self._thread.join(timeout)
+        if self._thread.is_alive():
+            raise JournalError("timed out waiting for journal writer shutdown")
+        with self._lock:
+            if self._failure is not None:
+                raise JournalError("asynchronous journal sink failed")
+            return self._written
+
+    def snapshot(self):
+        with self._lock:
+            return {
+                "healthy": self._failure is None and not self._closed,
+                "closed": self._closed,
+                "queue_depth": self._queue.qsize(),
+                "queue_capacity": self._queue.maxsize,
+                "accepted": self._accepted,
+                "written": self._written,
+                "overflows": self._overflows,
+                "failed": self._failure is not None,
+                "execution_mode": "paper_only",
+                "order_authorized": False,
+            }
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        self.close()
