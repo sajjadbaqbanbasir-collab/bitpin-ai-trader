@@ -76,16 +76,25 @@ def simulate_execution_model(panel, weights, start=0, init_equity=1.0,
                 total_target = sum(targets.values())
                 if total_target > 1.0:
                     targets = dict((s, w / total_target) for s, w in targets.items())
+                # Determine sell-before-buy order from the opening portfolio, then
+                # recompute equity and each symbol's weight after every fill. Fees,
+                # slippage and earlier fills otherwise make later target notionals stale.
                 current = dict((s, units[s] * opens[s] / eq_open if opens[s] is not None else 0.0)
                                for s in symbols)
-                # Reduce exposure before adding exposure.
                 ordered = sorted(symbols, key=lambda s: targets[s] - current[s])
                 for s in ordered:
                     px_open = opens[s]
                     volume = panel[s]["volume"][i]
                     if px_open is None or volume is None or volume <= 0:
                         continue
-                    delta = targets[s] - current[s]
+                    eq_open = cash + sum(
+                        units[other] * opens[other] for other in symbols
+                        if opens[other] is not None
+                    )
+                    if not math.isfinite(eq_open) or eq_open <= 0:
+                        continue
+                    current_weight = units[s] * px_open / eq_open
+                    delta = targets[s] - current_weight
                     full_exit = targets[s] == 0 and units[s] > 0
                     if abs(delta) < threshold and not full_exit:
                         continue
