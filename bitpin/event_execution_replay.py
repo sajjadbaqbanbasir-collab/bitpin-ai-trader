@@ -181,3 +181,31 @@ def simulate_snapshot_execution(events, symbol, side, quantity,
         "queue_position": "not_modelled", "book_continuity": "unknown",
         "execution_mode": "paper_only", "order_authorized": False,
     }
+
+
+
+def simulate_journal_replay(replay_result, symbol, side, quantity,
+                            decision_received_at, latency_seconds=0,
+                            max_book_age_seconds=5, fee=0.0035):
+    """Execute a conservative estimate from a validated JournalReplayReader result.
+
+    The adapter accepts only the reader's read-only ReplayResult contract. It
+    does not open files, call brokers, or place orders.
+    """
+    required = ("events", "symbol", "continuity", "execution_mode",
+                "order_authorized")
+    if any(not hasattr(replay_result, name) for name in required):
+        raise SnapshotExecutionError("invalid journal replay result")
+    if replay_result.symbol not in (None, symbol):
+        raise SnapshotExecutionError("replay result symbol mismatch")
+    if replay_result.continuity != "unknown":
+        raise SnapshotExecutionError("replay continuity must remain unknown")
+    if replay_result.execution_mode != "paper_only" or replay_result.order_authorized is not False:
+        raise SnapshotExecutionError("journal replay is not paper-only")
+    if not isinstance(replay_result.events, (tuple, list)):
+        raise SnapshotExecutionError("journal replay events must be a sequence")
+    return simulate_snapshot_execution(
+        replay_result.events, symbol, side, quantity, decision_received_at,
+        latency_seconds=latency_seconds,
+        max_book_age_seconds=max_book_age_seconds, fee=fee,
+    )
