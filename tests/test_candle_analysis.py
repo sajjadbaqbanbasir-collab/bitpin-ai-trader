@@ -27,6 +27,11 @@ class CandleAnalysisTests(unittest.TestCase):
             item = result["timeframes"][timeframe]
             self.assertEqual(item["status"], "available")
             self.assertEqual(item["trend"], "bullish")
+            self.assertEqual(item["expected_interval_seconds"], {"1m": 60, "5m": 300, "1h": 3600}[timeframe])
+            self.assertIsNotNone(item["first_candle_timestamp"])
+            self.assertIsNotNone(item["latest_candle_timestamp"])
+            self.assertEqual(item["median_observed_interval_seconds"], item["expected_interval_seconds"])
+            self.assertEqual(item["max_observed_interval_seconds"], item["expected_interval_seconds"])
             self.assertIsNotNone(item["ema20"])
             self.assertIsNotNone(item["ema50"])
             self.assertIsNotNone(item["rsi14"])
