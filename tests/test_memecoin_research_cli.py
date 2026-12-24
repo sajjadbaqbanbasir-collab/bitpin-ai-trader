@@ -3,11 +3,13 @@ import sys
 import unittest
 from decimal import Decimal
 from unittest import mock
+from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from scripts.memecoin_research import (build_report, _PublicMarketClient, MEMECOIN_BASES,
-                                      rank_active_memecoin_symbols, _trade_timestamp)
+                                      rank_active_memecoin_symbols, _trade_timestamp,
+                                      _install_bitpin_sdk_iso_timestamp_compat)
 
 
 class PublicOnlyClient:
@@ -125,6 +127,34 @@ class MemecoinResearchCLITests(unittest.TestCase):
         self.assertEqual(_trade_timestamp({"ts": "1798144659"}), 1798144659.0)
         self.assertEqual(_trade_timestamp({"created_at": "2026-12-24T20:37:39.000Z"}), 1798144659.0)
         self.assertIsNone(_trade_timestamp({"time": True}))
+
+    def test_sdk_websocket_timestamp_compat_accepts_iso_and_restores_parsers(self):
+        def numeric_seconds(value):
+            if isinstance(value, str) and "T" in value:
+                raise ValueError("not a number")
+            return int(float(value) * 1000)
+
+        def numeric_ms(value):
+            if isinstance(value, str) and "T" in value:
+                raise ValueError("not a number")
+            return int(float(value))
+
+        core = SimpleNamespace(
+            seconds_to_ms=numeric_seconds,
+            iso_to_ms=lambda value: 1798144659000,
+        )
+        websocket = SimpleNamespace(_ms=numeric_ms)
+        restore = _install_bitpin_sdk_iso_timestamp_compat(core, websocket)
+        try:
+            iso = "2026-12-24T20:37:39.000Z"
+            self.assertEqual(core.seconds_to_ms(iso), 1798144659000)
+            self.assertEqual(websocket._ms(iso), 1798144659000)
+            self.assertEqual(core.seconds_to_ms("1798144659"), 1798144659000)
+            self.assertEqual(websocket._ms("1798144659000"), 1798144659000)
+        finally:
+            restore()
+        self.assertIs(core.seconds_to_ms, numeric_seconds)
+        self.assertIs(websocket._ms, numeric_ms)
 
     def test_default_candidate_universe_is_curated_meme_assets(self):
         self.assertIn("DOGE", MEMECOIN_BASES)
