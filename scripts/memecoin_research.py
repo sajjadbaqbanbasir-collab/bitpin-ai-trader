@@ -91,7 +91,8 @@ def _trade_timestamp(row):
 
 
 def rank_active_memecoin_symbols(client, quote_assets=("USDT",), now=None,
-                                  max_symbols=12, candidate_bases=MEMECOIN_BASES):
+                                  max_symbols=12, candidate_bases=MEMECOIN_BASES,
+                                  diagnostics_out=None):
     """Rank Bitpin-listed meme markets by recent public-trade activity.
 
     One bounded public matches request is made per candidate market. The ranking
@@ -102,25 +103,45 @@ def rank_active_memecoin_symbols(client, quote_assets=("USDT",), now=None,
     quotes = tuple(sorted({str(q).upper() for q in quote_assets}))
     stamp = float(time.time() if now is None else now)
     ranked = []
+    diagnostics = []
     for order, base in enumerate(candidate_bases):
         for quote in quotes:
             symbol = f"{base}_{quote}"
             if symbol not in active_set:
+                diagnostics.append({
+                    "symbol": symbol, "active_on_bitpin": False,
+                    "request_status": "not_listed", "rows_returned": 0,
+                    "valid_timestamps": 0, "fresh_trades_15m": 0,
+                    "latest_trade_age_seconds": None, "error": "",
+                })
                 continue
+            error = ""
             try:
-                rows = client.matches(symbol)
-                if isinstance(rows, dict):
-                    rows = rows.get("results", rows.get("matches", ()))
-                rows = tuple(rows or ()) if isinstance(rows, (list, tuple)) else ()
-            except Exception:
+                raw_rows = client.matches(symbol)
+                if isinstance(raw_rows, dict):
+                    raw_rows = raw_rows.get("results", raw_rows.get("matches", ()))
+                rows = tuple(raw_rows or ()) if isinstance(raw_rows, (list, tuple)) else ()
+                request_status = "ok"
+            except Exception as exc:
                 rows = ()
+                request_status = "error"
+                error = f"{type(exc).__name__}: {str(exc)[:140]}"
             times = [value for row in rows
                      if (value := _trade_timestamp(row)) is not None
                      and value <= stamp]
             fresh_count = sum(stamp - value <= 15 * 60 for value in times)
             latest = max(times, default=0.0)
+            diagnostics.append({
+                "symbol": symbol, "active_on_bitpin": True,
+                "request_status": request_status, "rows_returned": len(rows),
+                "valid_timestamps": len(times), "fresh_trades_15m": fresh_count,
+                "latest_trade_age_seconds": round(stamp - latest, 3) if latest else None,
+                "error": error,
+            })
             ranked.append((symbol, fresh_count, len(times), latest, -order))
     ranked.sort(key=lambda item: (item[1], item[2], item[3], item[4]), reverse=True)
+    if diagnostics_out is not None:
+        diagnostics_out.extend(diagnostics)
     return tuple(item[0] for item in ranked[:max_symbols])
 
 
@@ -137,9 +158,11 @@ def collect_public_trade_stream(client, quote_assets=("USDT",), max_symbols=12):
     except ImportError:
         return None
 
+    selection_diagnostics = []
     try:
         selected = rank_active_memecoin_symbols(
-            client, quote_assets=quote_assets, max_symbols=max_symbols
+            client, quote_assets=quote_assets, max_symbols=max_symbols,
+            diagnostics_out=selection_diagnostics,
         )
     except Exception:
         return None
@@ -217,6 +240,7 @@ def collect_public_trade_stream(client, quote_assets=("USDT",), max_symbols=12):
     provider.diagnostics = {symbol: {"status": status, "error": error}
                             for symbol, (status, _rows, error) in cache.items()}
     provider.selected_symbols = selected
+    provider.selection_diagnostics = tuple(selection_diagnostics)
     return provider
 
 def build_report(client, rss_researcher, quote_assets=("USDT",), depth_levels=10, now=None,
@@ -275,6 +299,9 @@ def main(argv=None):
             "max_symbols": args.max_symbols,
             "freshness_window_seconds": 15 * 60,
             "purpose": "data_collection_priority_only_not_a_trading_signal",
+            "ranking_diagnostics": list(
+                getattr(stream_provider, "selection_diagnostics", ())
+            ),
         }
         print(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
         return 0 if report.status == "completed_with_candidates" else 2
