@@ -23,7 +23,7 @@ def _decimal(value):
 
 
 def _timestamp(row):
-    value = row.get("ts", row.get("time")) if isinstance(row, dict) else None
+    value = (row.get("ts") if row.get("ts") not in (None, "") else row.get("time")) if isinstance(row, dict) else None
     if isinstance(value, bool) or value is None:
         return None
     try:
