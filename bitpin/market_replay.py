@@ -37,6 +37,8 @@ class ReplayResult:
     continuity: str = "unknown"
     execution_mode: str = "paper_only"
     order_authorized: bool = False
+    all_event_ids: Tuple[str, ...] = ()
+    all_received_at: Tuple[float, ...] = ()
 
 
 class JournalReplayReader:
@@ -77,6 +79,8 @@ class JournalReplayReader:
             duplicate_trades = 0
             previous_received = None
             first_received = last_received = None
+            all_event_ids = []
+            all_received_at = []
             total_bytes = 0
             line_number = 0
             while True:
@@ -101,7 +105,9 @@ class JournalReplayReader:
                 if record["event_id"] in seen_event_ids:
                     raise ReplayError("duplicate event_id at line %d" % line_number)
                 seen_event_ids.add(record["event_id"])
+                all_event_ids.append(record["event_id"])
                 received = float(record["received_at"])
+                all_received_at.append(received)
                 if previous_received is not None and received < previous_received:
                     raise ReplayError("received_at moved backwards at line %d" % line_number)
                 previous_received = received
@@ -132,6 +138,8 @@ class JournalReplayReader:
             duplicate_trade_records=duplicate_trades,
             first_received_at=first_received,
             last_received_at=last_received,
+            all_event_ids=tuple(all_event_ids),
+            all_received_at=tuple(all_received_at),
         )
 
 
@@ -262,15 +270,13 @@ class MultiJournalReplayReader:
             if total_records > self.max_records:
                 raise ReplayError("combined record count exceeds configured replay limit")
 
-            # Use raw validated events before per-file trade de-duplication so
-            # event IDs and trade IDs are checked across segment boundaries.
-            for record in result.events:
-                event_id = record["event_id"]
+            # Check every validated row, including trade rows removed by the
+            # per-file deduplicator, for cross-segment ID and chronology integrity.
+            for event_id in result.all_event_ids:
                 if event_id in seen_event_ids:
                     raise ReplayError("duplicate event_id across journal segments")
                 seen_event_ids.add(event_id)
-
-                received = float(record["received_at"])
+            for received in result.all_received_at:
                 if previous_received is not None and received < previous_received:
                     raise ReplayError("received_at moved backwards across journal segments")
                 previous_received = received
@@ -278,6 +284,7 @@ class MultiJournalReplayReader:
                     first_received = received
                 last_received = received
 
+            for record in result.events:
                 if self.symbol is not None and record["symbol"] != self.symbol:
                     continue
                 if record["event_type"] == "websocket_public_trade":
