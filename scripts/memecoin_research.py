@@ -244,6 +244,16 @@ def collect_public_trade_stream(client, quote_assets=("USDT",), max_symbols=12):
     if not selected:
         return None
 
+    # Use a liquid BTC market as the connection-level ticker control where
+    # Bitpin lists it. This avoids mistaking a quiet meme market for a broken
+    # WebSocket connection.
+    active_markets = set(BitpinReadOnlyMarketData(client).active_symbols())
+    control_symbol = next(
+        (symbol for symbol in ("BTC_USDT", "BTC_IRT", "ETH_USDT", "ETH_IRT")
+         if symbol in active_markets),
+        selected[0],
+    )
+
     async def collect_all():
         async with AsyncBitpin(Config()) as stream:
             async def collect_one(symbol):
@@ -299,7 +309,7 @@ def collect_public_trade_stream(client, quote_assets=("USDT",), max_symbols=12):
             probe_symbols = (probe_symbol,)
             trade_results, control = await asyncio.gather(
                 asyncio.gather(*(collect_one(symbol) for symbol in probe_symbols)),
-                ticker_control(probe_symbol),
+                ticker_control(control_symbol),
             )
             return trade_results, control
 
@@ -330,7 +340,7 @@ def collect_public_trade_stream(client, quote_assets=("USDT",), max_symbols=12):
     probe_symbol = results[0][0] if results else selected[0]
     control_status, control_error = ticker_control_result
     status, rows, error = cache[probe_symbol]
-    control_detail = f"ticker_control={control_status}"
+    control_detail = f"ticker_control[{control_symbol}]={control_status}"
     if control_error:
         control_detail += f" ({control_error[:120]})"
     cache[probe_symbol] = (status, rows, f"{error}; {control_detail}".strip("; "))
