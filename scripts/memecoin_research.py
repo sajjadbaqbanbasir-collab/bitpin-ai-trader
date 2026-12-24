@@ -66,11 +66,70 @@ def create_public_market_client():
     return _PublicMarketClient(client)
 
 
-def collect_public_trade_stream(client, quote_assets=("USDT",), max_symbols=12):
-    """Subscribe to selected public matches channels concurrently on one connection.
+def _trade_timestamp(row):
+    """Parse a public trade timestamp without assuming one Bitpin wire format."""
+    if not isinstance(row, dict):
+        return None
+    value = row.get("time", row.get("timestamp"))
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        if isinstance(value, (int, float)):
+            stamp = float(value)
+            if stamp > 100000000000:
+                stamp /= 1000.0
+            return stamp if stamp > 0 and stamp < float("inf") else None
+        if isinstance(value, str):
+            from datetime import datetime
+            parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                return None
+            return parsed.timestamp()
+    except (ValueError, TypeError, OverflowError):
+        return None
+    return None
 
-    The official SDK's public matches channels need no API credentials. An outer
-    asyncio timeout also bounds connect/subscribe, not just waiting for a trade.
+
+def rank_active_memecoin_symbols(client, quote_assets=("USDT",), now=None,
+                                  max_symbols=12, candidate_bases=MEMECOIN_BASES):
+    """Rank Bitpin-listed meme markets by recent public-trade activity.
+
+    One bounded public matches request is made per candidate market. The ranking
+    is a data-collection priority only; it is not a trade signal or eligibility
+    decision. Missing/stale trade data receives no freshness credit.
+    """
+    active_set = set(BitpinReadOnlyMarketData(client).active_symbols())
+    quotes = tuple(sorted({str(q).upper() for q in quote_assets}))
+    stamp = float(time.time() if now is None else now)
+    ranked = []
+    for order, base in enumerate(candidate_bases):
+        for quote in quotes:
+            symbol = f"{base}_{quote}"
+            if symbol not in active_set:
+                continue
+            try:
+                rows = client.matches(symbol)
+                if isinstance(rows, dict):
+                    rows = rows.get("results", rows.get("matches", ()))
+                rows = tuple(rows or ()) if isinstance(rows, (list, tuple)) else ()
+            except Exception:
+                rows = ()
+            times = [value for row in rows
+                     if (value := _trade_timestamp(row)) is not None
+                     and value <= stamp]
+            fresh_count = sum(stamp - value <= 15 * 60 for value in times)
+            latest = max(times, default=0.0)
+            ranked.append((symbol, fresh_count, len(times), latest, -order))
+    ranked.sort(key=lambda item: (item[1], item[2], item[3], item[4]), reverse=True)
+    return tuple(item[0] for item in ranked[:max_symbols])
+
+
+def collect_public_trade_stream(client, quote_assets=("USDT",), max_symbols=12):
+    """Subscribe to the most active Bitpin-listed meme markets concurrently.
+
+    Ranking uses bounded public REST matches data; it only prioritizes data
+    collection. The official SDK's public matches channels need no credentials.
+    An outer timeout also bounds connect/subscribe, not just waiting for a trade.
     """
     try:
         import asyncio
@@ -79,15 +138,9 @@ def collect_public_trade_stream(client, quote_assets=("USDT",), max_symbols=12):
         return None
 
     try:
-        active = BitpinReadOnlyMarketData(client).active_symbols()
-        active_set = set(active)
-        quotes = tuple(sorted({str(q).upper() for q in quote_assets}))
-        selected = tuple(
-            f"{base}_{quote}"
-            for base in MEMECOIN_BASES
-            for quote in quotes
-            if f"{base}_{quote}" in active_set
-        )[:max_symbols]
+        selected = rank_active_memecoin_symbols(
+            client, quote_assets=quote_assets, max_symbols=max_symbols
+        )
     except Exception:
         return None
     if not selected:
@@ -163,6 +216,7 @@ def collect_public_trade_stream(client, quote_assets=("USDT",), max_symbols=12):
 
     provider.diagnostics = {symbol: {"status": status, "error": error}
                             for symbol, (status, _rows, error) in cache.items()}
+    provider.selected_symbols = selected
     return provider
 
 def build_report(client, rss_researcher, quote_assets=("USDT",), depth_levels=10, now=None,
@@ -203,10 +257,14 @@ def main(argv=None):
         stream_provider = collect_public_trade_stream(
             client, quote_assets=quotes, max_symbols=args.max_symbols
         )
+        ranked_bases = tuple(
+            symbol.rsplit("_", 1)[0]
+            for symbol in getattr(stream_provider, "selected_symbols", ())
+        ) or MEMECOIN_BASES
         report = build_report(
             client, researcher, quote_assets=quotes,
             depth_levels=args.depth_levels, now=time.time(),
-            max_symbols=args.max_symbols,
+            max_symbols=args.max_symbols, candidate_bases=ranked_bases,
             trade_stream_provider=stream_provider,
         )
         print(json.dumps(asdict(report), ensure_ascii=False, indent=2, default=str))
