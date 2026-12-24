@@ -241,5 +241,22 @@ class MarketReplayTests(unittest.TestCase):
         self.assertEqual(result.execution_mode, "paper_only")
 
 
+    def test_multifile_replay_rejects_incomplete_rotated_segment_without_repair(self):
+        old_path = self.path + ".1"
+        JsonlMarketJournal(old_path, clock=lambda: 1699999999.0).append({
+            "kind": "websocket_public_trade",
+            "payload": {"symbol": "DOGE_USDT", "id": "older", "price": "1"},
+        })
+        self.append_trade("newer")
+        with open(old_path, "ab") as handle:
+            handle.write(b'{"schema_version":1')
+
+        with self.assertRaises(ReplayError):
+            MultiJournalReplayReader([old_path, self.path]).read()
+
+        with open(old_path, "rb") as handle:
+            self.assertTrue(handle.read().endswith(b'{"schema_version":1'))
+
+
 if __name__ == "__main__":
     unittest.main()
