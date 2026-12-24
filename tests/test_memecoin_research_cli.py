@@ -174,6 +174,7 @@ class MemecoinResearchCLITests(unittest.TestCase):
         self.assertEqual(provider.diagnostics["rounds_attempted"], 3)
         self.assertEqual(provider.diagnostics["rounds_ok"], 3)
         self.assertEqual(provider.diagnostics["unique_trade_count"], 3)
+        self.assertFalse(provider.diagnostics["historical_backfill_supported"])
         self.assertEqual(provider.diagnostics["unique_trade_counts_by_round"], [1, 2, 3])
         self.assertEqual(provider.diagnostics["new_unique_trades_by_round"], [1, 1, 1])
         self.assertEqual(sleeps, [5.0, 5.0])
