@@ -5,11 +5,13 @@ import sys
 import time
 from decimal import Decimal, InvalidOperation
 from datetime import datetime
+import urllib.error
 import urllib.parse
 import urllib.request
 
 BASE = "https://api.bitpin.org"
-TIMEOUT = 8
+TIMEOUT = 20
+RETRIES = 2
 MAX_BYTES = 2_000_000
 CANDIDATES = ("DOGE_USDT", "SHIB_USDT", "PEPE_USDT")
 
@@ -38,10 +40,23 @@ def get_json(path, params=None):
         "Accept": "application/json",
         "User-Agent": "bitpin-public-schema-audit/1.0",
     })
-    with urllib.request.urlopen(req, timeout=TIMEOUT) as response:
-        if response.status != 200:
-            raise RuntimeError("HTTP_%s" % response.status)
-        raw = response.read(MAX_BYTES + 1)
+    raw = None
+    for attempt in range(RETRIES + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as response:
+                if response.status != 200:
+                    raise RuntimeError("HTTP_%s" % response.status)
+                raw = response.read(MAX_BYTES + 1)
+            break
+        except urllib.error.HTTPError as exc:
+            if exc.code != 429 and exc.code < 500 or attempt >= RETRIES:
+                raise
+        except (TimeoutError, urllib.error.URLError, ConnectionError):
+            if attempt >= RETRIES:
+                raise
+        time.sleep(1 + attempt)
+    if raw is None:
+        raise RuntimeError("request_failed_without_response")
     if len(raw) > MAX_BYTES:
         raise RuntimeError("response_too_large")
     return json.loads(raw.decode("utf-8"))
@@ -55,9 +70,10 @@ def rows(payload):
     return []
 
 
-def endpoint_report(path, params=None, symbol_fields=()):
+def endpoint_report(path, params=None, symbol_fields=(), payload=None):
     try:
-        payload = get_json(path, params)
+        if payload is None:
+            payload = get_json(path, params)
         result = {"status": "ok", "shape": shape(payload)}
         items = rows(payload)
         if items and isinstance(items[0], dict):
@@ -154,25 +170,31 @@ def candle_trade_crosscheck(symbol, now):
 
 
 def main():
+    endpoints = {}
+    try:
+        markets_payload = get_json("/api/v1/mkt/markets/")
+        endpoints["markets"] = endpoint_report(
+            "/api/v1/mkt/markets/", symbol_fields=("symbol",), payload=markets_payload
+        )
+        market_rows = rows(markets_payload)
+    except Exception as exc:
+        endpoints["markets"] = {
+            "status": "error", "error_type": type(exc).__name__, "detail": str(exc)[:160]
+        }
+        market_rows = []
+    for key, path in (
+        ("tickers", "/api/v1/mkt/tickers/"),
+        ("currencies", "/api/v1/mkt/currencies/"),
+        ("networks", "/api/v1/mkt/networks/"),
+    ):
+        endpoints[key] = endpoint_report(path)
     report = {
         "generated_at": int(time.time()),
         "mode": "public_read_only_schema_audit",
         "credentials_used": False,
         "orders_submitted": False,
-        "endpoints": {
-            "markets": endpoint_report("/api/v1/mkt/markets/", symbol_fields=("symbol",)),
-            "tickers": endpoint_report("/api/v1/mkt/tickers/", symbol_fields=("symbol",)),
-            "currencies": endpoint_report("/api/v1/mkt/currencies/"),
-            "networks": endpoint_report("/api/v1/mkt/networks/"),
-        },
+        "endpoints": endpoints,
     }
-    markets = report["endpoints"]["markets"]
-    market_rows = []
-    try:
-        payload = get_json("/api/v1/mkt/markets/")
-        market_rows = rows(payload)
-    except Exception:
-        pass
     active = {str(r.get("symbol", "")).upper() for r in market_rows if isinstance(r, dict)}
     chosen = next((s for s in CANDIDATES if s in active), None)
     if chosen:
