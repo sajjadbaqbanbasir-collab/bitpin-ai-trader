@@ -40,6 +40,23 @@ class FakeRSS:
 
 
 class MemecoinResearchCycleTests(unittest.TestCase):
+    def test_run_rejects_non_positive_non_finite_and_non_numeric_timestamps(self):
+        cycle = MemecoinResearchCycle(FakeMarketData(), FakeRSS(), clock=lambda: 1000)
+        for invalid in (True, False, 0, -1, float("nan"), float("inf"),
+                        float("-inf"), "1000", 10 ** 10000):
+            with self.subTest(invalid=repr(invalid)):
+                with self.assertRaises(ValueError):
+                    cycle.run(now=invalid)
+
+    def test_run_rejects_invalid_clock_timestamp(self):
+        for invalid in (0, -1, float("nan"), float("inf")):
+            with self.subTest(invalid=repr(invalid)):
+                cycle = MemecoinResearchCycle(
+                    FakeMarketData(), FakeRSS(), clock=lambda value=invalid: value
+                )
+                with self.assertRaises(ValueError):
+                    cycle.run()
+
     def test_max_symbols_caps_snapshots_but_keeps_full_active_catalogue(self):
         market = FakeMarketData()
         report = MemecoinResearchCycle(
