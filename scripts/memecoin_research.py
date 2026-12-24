@@ -103,10 +103,11 @@ def collect_public_trade_stream(client, quote_assets=("USDT",), max_symbols=12):
                     )
                     rows = tuple(rows or ())
                     return symbol, rows, ("available" if rows else "empty")
-                except asyncio.TimeoutError:
-                    return symbol, (), "timeout"
-                except Exception:
-                    return symbol, (), "unavailable"
+                except asyncio.TimeoutError as exc:
+                    return symbol, (), "timeout", f"{type(exc).__name__}: {str(exc)[:160]}"
+                except Exception as exc:
+                    status = "timeout" if type(exc).__name__ in ("RequestTimeout", "TimeoutError") else "unavailable"
+                    return symbol, (), status, f"{type(exc).__name__}: {str(exc)[:160]}"
 
             return await asyncio.gather(*(collect_one(symbol) for symbol in selected))
 
@@ -114,18 +115,21 @@ def collect_public_trade_stream(client, quote_assets=("USDT",), max_symbols=12):
         results = asyncio.run(asyncio.wait_for(
             collect_all(), timeout=PUBLIC_TRADE_STREAM_TIMEOUT + 10.0
         ))
-    except Exception:
-        results = [(symbol, (), "unavailable") for symbol in selected]
-    cache = {symbol: (status, rows) for symbol, rows, status in results}
+    except Exception as exc:
+        detail = f"{type(exc).__name__}: {str(exc)[:160]}"
+        results = [(symbol, (), "unavailable", detail) for symbol in selected]
+    cache = {symbol: (status, rows, error) for symbol, rows, status, error in results}
 
     def provider(symbol, timeout=None):
-        status, rows = cache.get(symbol, ("unavailable", ()))
+        status, rows, error = cache.get(symbol, ("unavailable", (), "no diagnostic available"))
         if status == "timeout":
-            raise TimeoutError("no public trade update received within the stream window")
+            raise TimeoutError(error or "no public trade update received within the stream window")
         if status == "unavailable":
-            raise RuntimeError("public trade stream unavailable")
+            raise RuntimeError(error or "public trade stream unavailable")
         return rows
 
+    provider.diagnostics = {symbol: {"status": status, "error": error}
+                            for symbol, (status, _rows, error) in cache.items()}
     return provider
 
 def build_report(client, rss_researcher, quote_assets=("USDT",), depth_levels=10, now=None,
