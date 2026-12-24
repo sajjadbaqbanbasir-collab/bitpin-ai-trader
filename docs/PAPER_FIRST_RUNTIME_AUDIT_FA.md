@@ -155,3 +155,12 @@ endpoint قرارداد CoinPaprika می‌تواند از ترکیب platform I
 منابع:
 - https://coinpaprika.com/api
 - https://github.com/coinpaprika/skills/blob/main/coinpaprika-api/references/openapi.yml
+
+
+### سخت‌گیری اعتبارسنجی URL و ترتیب verifier — 2026-12-25
+
+- URLهای شواهد باید HTTPS و دارای hostname معتبر باشند؛ URLهای دارای username/password و port نامعتبر رد می‌شوند.
+- اعتبارسنجی ساختاری URLها، تطبیق currency، نوع منبع، وضعیت شبکه/اکسپلورر و timestamp پیش از فراخوانی verifier انجام می‌شود.
+- verifier مستقل فقط پس از عبور همه کنترل‌های ارزان و ساختاری اجرا می‌شود؛ در نتیجه ورودی نامعتبر نباید باعث درخواست خارجی غیرضروری شود.
+- خروجی verifier باید دقیقاً مقدار boolean برابر `True` باشد؛ مقادیر truthy مانند عدد `1`، exception یا نبود verifier به معنی عدم تأیید هستند.
+- این کنترل‌ها اعتبارسنجی ورودی و ترتیب اجرا را سخت‌گیرانه‌تر می‌کنند؛ به‌خودی‌خود هیچ منبع واقعی Bitpin یا verifier امنیت قرارداد را پیکربندی نمی‌کنند. وضعیت ریسک قرارداد تا زمان اتصال verifier مستقل و ممیزی‌شده همچنان `unknown` است.
