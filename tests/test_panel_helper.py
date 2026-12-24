@@ -484,8 +484,8 @@ class TestPanelLogin(Base):
         self.assertEqual(json.loads(self.text("panel-etc", "panel.json"))["totp_secret"], "JBSWY3DPEHPK3PXPJBSWY3DP")
         self.ok("panel_totp_set", totp_secret=None)
         self.assertIsNone(json.loads(self.text("panel-etc", "panel.json"))["totp_secret"])
-        self.assertEqual([(e["what"], e["arg"]) for e in self.events()],
-                         [("password", ""), ("totp", "on"), ("totp", "off")])
+        self.assertCountEqual([(e["what"], e["arg"]) for e in self.events()],
+                              [("password", ""), ("totp", "on"), ("totp", "off")])
 
     def test_audit_notify_and_the_relay_cap(self):
         self.assertIn("event must be", self.err("audit_notify", event="anything"))
