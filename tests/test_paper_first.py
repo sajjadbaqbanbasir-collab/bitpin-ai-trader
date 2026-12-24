@@ -84,6 +84,20 @@ class PaperFirstRuntimeTests(unittest.TestCase):
             run_paper_cycle(runner)
         self.assertEqual(runner.calls, 0)
 
+    def test_rejects_runner_without_broker(self):
+        runner = self.real_runner(self.paper_broker())
+        del runner.broker
+        with self.assertRaises(PaperOnlyRuntimeError):
+            run_paper_cycle(runner)
+        self.assertEqual(runner.calls, 0)
+
+    def test_rejects_runner_without_explicit_paper_mode(self):
+        runner = self.real_runner(self.paper_broker())
+        del runner.mode
+        with self.assertRaises(PaperOnlyRuntimeError):
+            run_paper_cycle(runner)
+        self.assertEqual(runner.calls, 0)
+
     def test_rejects_missing_cycle_method(self):
         runner = self.real_runner(self.paper_broker())
         runner.run_once = None
@@ -101,6 +115,10 @@ class PaperFirstRealIntegrationTests(RunnerBase):
         self.assertIs(type(runner.broker), PaperBroker)
         self.assertEqual(runner.mode, "paper")
         self.assertEqual(runner.broker.mode, "paper")
+        # This integration fixture uses only injected synthetic market data.
+        # PaperBroker has no authenticated client and no live-order transport.
+        self.assertNotIn("client", runner.broker.__dict__)
+        self.assertIsNone(runner.broker._range_source)
 
         # If any code path accidentally tries to use LiveBroker order methods,
         # fail immediately. The actual PaperBroker uses only synthetic candles
