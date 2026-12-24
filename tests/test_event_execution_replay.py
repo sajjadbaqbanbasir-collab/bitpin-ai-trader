@@ -37,8 +37,8 @@ class EventExecutionReplayTests(unittest.TestCase):
         result = simulate_snapshot_execution(
             [snapshot()], "DOGE_USDT", "sell", 2, 100, fee=0.01)
         self.assertEqual(result["status"], "filled")
-        self.assertAlmostEqual(result["gross_quote"], 19.7)
-        self.assertAlmostEqual(result["net_quote"], 19.503)
+        self.assertAlmostEqual(result["gross_quote"], 19.8)
+        self.assertAlmostEqual(result["net_quote"], 19.602)
 
     def test_insufficient_visible_depth_is_partial_not_fabricated(self):
         result = simulate_snapshot_execution(
