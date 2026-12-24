@@ -212,6 +212,10 @@ class MemecoinResearchCycle:
                     if key not in ("recent_trades", "bid_levels", "ask_levels",
                                    "candles_by_timeframe")
                 }
+                # Enforce the research report's safety contract at the output
+                # boundary, even if an injected market-data adapter is malformed.
+                public_snapshot["execution_mode"] = "paper_only"
+                public_snapshot["order_authorized"] = False
                 integrity["source_status"] = snapshot.get("matches_status", "unavailable")
                 results.append({
                     "symbol": symbol,
