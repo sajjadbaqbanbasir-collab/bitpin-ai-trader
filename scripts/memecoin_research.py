@@ -26,12 +26,18 @@ class _PublicMarketClient:
         if getattr(client, "has_credentials", None) is not False:
             raise ValueError("research client must be explicitly unauthenticated")
         self.__client = client
+        self.__markets_cache = None
+        self.__tickers_cache = None
 
     def markets(self):
-        return self.__client.markets()
+        if self.__markets_cache is None:
+            self.__markets_cache = self.__client.markets()
+        return self.__markets_cache
 
     def tickers(self):
-        return self.__client.tickers()
+        if self.__tickers_cache is None:
+            self.__tickers_cache = self.__client.tickers()
+        return self.__tickers_cache
 
     def orderbook(self, symbol):
         return self.__client.orderbook(symbol)
@@ -60,7 +66,7 @@ def main(argv=None):
         parser.error("--depth-levels must be between 1 and 50")
 
     # Deliberately instantiate without api_key, secret_key, or state_dir.
-    client = _PublicMarketClient(BitpinClient())
+    client = _PublicMarketClient(BitpinClient(timeout=5, max_retries=0))
     researcher = RSSOnlyResearcher()
     try:
         report = build_report(
