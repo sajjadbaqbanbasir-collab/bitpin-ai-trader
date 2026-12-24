@@ -99,3 +99,5 @@ def main(argv=None):
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+# Public schema audit is a separate read-only workflow step; this CLI remains research-only.
