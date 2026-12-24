@@ -19,6 +19,27 @@ from bitpin.memecoin_research import MemecoinResearchCycle  # noqa: E402
 from bitpin.news_rss_only import RSSOnlyResearcher  # noqa: E402
 
 
+class _PublicMarketClient:
+    """Narrow facade exposing only unauthenticated public market reads."""
+
+    def __init__(self, client):
+        if getattr(client, "has_credentials", None) is not False:
+            raise ValueError("research client must be explicitly unauthenticated")
+        self.__client = client
+
+    def markets(self):
+        return self.__client.markets()
+
+    def tickers(self):
+        return self.__client.tickers()
+
+    def orderbook(self, symbol):
+        return self.__client.orderbook(symbol)
+
+    def matches(self, symbol):
+        return self.__client.matches(symbol)
+
+
 def build_report(client, rss_researcher, quote_assets=("USDT",), depth_levels=10, now=None):
     """Build a report using injected public-data dependencies (no credentials)."""
     market_data = BitpinReadOnlyMarketData(client, depth_levels=depth_levels)
@@ -39,7 +60,7 @@ def main(argv=None):
         parser.error("--depth-levels must be between 1 and 50")
 
     # Deliberately instantiate without api_key, secret_key, or state_dir.
-    client = BitpinClient()
+    client = _PublicMarketClient(BitpinClient())
     researcher = RSSOnlyResearcher()
     try:
         report = build_report(
