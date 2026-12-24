@@ -74,6 +74,7 @@ class WebSocketResearchCollectorTests(unittest.IsolatedAsyncioTestCase):
             client, max_buffer=2
         ).collect_once("DOGE_USDT")
         self.assertEqual(sample.events_dropped_by_local_buffer, 1)
+        self.assertEqual(sample.status, "degraded")
 
     async def test_invalid_inputs_are_rejected(self):
         collector = BitpinWebSocketResearchCollector(FakeAsyncBitpin())
