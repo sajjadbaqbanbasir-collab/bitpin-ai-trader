@@ -45,7 +45,7 @@ class CandidateMetadataAuditTests(unittest.TestCase):
         self.assertEqual(len(result["candidate_items"]), 1)
         self.assertEqual(result["candidate_items"][0]["candidate_bases"], ["DOGE"])
         self.assertIn("code", result["candidate_items"][0]["keys"])
-        self.assertNotIn("DOGE", str(result["candidate_items"][0]))
+        self.assertNotIn("Dogecoin", str(result["candidate_items"][0]))
 
     def test_network_rows_match_nested_currency_code(self):
         payload = [
