@@ -15,10 +15,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: bitpin-memecoin-research
-  cancel-in-progress: false
-
 jobs:
   public-research:
     name: Public market and RSS research
