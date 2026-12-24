@@ -33,6 +33,22 @@ class NewsRiskTests(unittest.TestCase):
         self.assertEqual(risk.status, "low")
         self.assertEqual(risk.stale_items, 2)
 
+    def test_unrelated_government_cyberattack_does_not_flag_crypto_protocol_risk(self):
+        risk = evaluate_news_risk([
+            {"headline": "حمله سایبری احتمالی به وزارت کشور فرانسه",
+             "published_at": 999}
+        ], 1000)
+        self.assertEqual(risk.status, "low")
+        self.assertEqual(risk.matched_categories, ())
+
+    def test_crypto_context_cyberattack_still_flags_protocol_risk(self):
+        risk = evaluate_news_risk([
+            {"headline": "حمله سایبری به صرافی رمزارز و سرقت دارایی کاربران",
+             "published_at": 999}
+        ], 1000)
+        self.assertEqual(risk.status, "high")
+        self.assertIn("protocol_or_security_incident", risk.matched_categories)
+
     def test_unrelated_headline_does_not_block_paper(self):
         risk = evaluate_news_risk([
             {"headline": "New developer conference announced", "published_at": 999}
