@@ -369,7 +369,12 @@ def collect_public_trade_stream(client, quote_assets=("USDT",), max_symbols=12):
 
 def collect_public_rest_poll(client, selected_symbols, rounds=PUBLIC_REST_POLL_ROUNDS,
                              interval=PUBLIC_REST_POLL_INTERVAL, sleep=time.sleep):
-    """Poll one top-ranked market a few times via public REST, within rate limits."""
+    """Poll one top-ranked market a few times via public REST, within rate limits.
+
+    Bitpin's documented matches endpoint exposes a recent snapshot only. The
+    SDK's since/limit filters are client-side, so this is novelty detection,
+    not historical backfill; identical snapshots must not be called new data.
+    """
     selected = tuple(selected_symbols or ())
     if not selected:
         return None
@@ -407,6 +412,7 @@ def collect_public_rest_poll(client, selected_symbols, rounds=PUBLIC_REST_POLL_R
         "unique_trade_counts_by_round": unique_counts,
         "new_unique_trades_by_round": new_unique_counts,
         "error": "; ".join(errors)[:240],
+        "historical_backfill_supported": False,
         "purpose": "read_only_freshness_observation_not_a_trading_signal",
     }
     return provider
