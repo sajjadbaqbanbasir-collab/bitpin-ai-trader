@@ -1,8 +1,14 @@
+import os
+import tempfile
 import unittest
+from types import SimpleNamespace
 
 from bitpin.event_execution_replay import (
     SnapshotExecutionError, simulate_snapshot_execution,
+    simulate_journal_replay,
 )
+from bitpin.market_journal import JsonlMarketJournal
+from bitpin.market_replay import JournalReplayReader
 
 
 def snapshot(received=100, source=99, bids=None, asks=None, symbol="DOGE_USDT"):
@@ -113,6 +119,34 @@ class EventExecutionReplayTests(unittest.TestCase):
             [event], "DOGE_USDT", "buy", 1, 100)
         self.assertEqual(result["status"], "rejected")
         self.assertEqual(result["reason"], "untrusted journal provenance")
+
+    def test_journal_reader_result_replays_snapshot_without_live_access(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "market.jsonl")
+            journal = JsonlMarketJournal(path, clock=lambda: 100)
+            journal.append({
+                "kind": "websocket_order_book_snapshot",
+                "payload": {
+                    "symbol": "DOGE_USDT",
+                    "timestamp": 99,
+                    "bids": [{"price": 9.9, "amount": 2}],
+                    "asks": [{"price": 10.1, "amount": 2}],
+                },
+            }, symbol="DOGE_USDT")
+            replay = JournalReplayReader(path, symbol="DOGE_USDT").read()
+            result = simulate_journal_replay(
+                replay, "DOGE_USDT", "buy", 1, 100, fee=0)
+            self.assertEqual(result["status"], "filled")
+            self.assertEqual(result["execution_mode"], "paper_only")
+            self.assertFalse(result["order_authorized"])
+
+    def test_journal_adapter_rejects_live_or_claimed_continuity_result(self):
+        replay = SimpleNamespace(
+            events=(), symbol="DOGE_USDT", continuity="continuous",
+            execution_mode="paper_only", order_authorized=False,
+        )
+        with self.assertRaises(SnapshotExecutionError):
+            simulate_journal_replay(replay, "DOGE_USDT", "buy", 1, 100)
 
     def test_invalid_inputs_raise(self):
         with self.assertRaises(SnapshotExecutionError):
