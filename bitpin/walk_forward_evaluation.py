@@ -126,8 +126,12 @@ def evaluate_walk_forward(panel, strategy_fitter, train_size, test_size,
     _validate_panel(panel)
     if not callable(strategy_fitter):
         raise WalkForwardEvaluationError("strategy_fitter must be callable")
-    if test_size < 2:
-        raise WalkForwardEvaluationError("test_size must be >= 2 for next-open execution")
+    if isinstance(test_size, bool) or not isinstance(test_size, int) or test_size < 2:
+        raise WalkForwardEvaluationError("test_size must be an integer >= 2 for next-open execution")
+    if isinstance(init_equity, bool) or not isinstance(init_equity, (int, float)):
+        raise WalkForwardEvaluationError("init_equity must be a positive finite number")
+    if not math.isfinite(float(init_equity)) or float(init_equity) <= 0:
+        raise WalkForwardEvaluationError("init_equity must be a positive finite number")
     if isinstance(causality_tolerance, bool) or not isinstance(causality_tolerance, (int, float)):
         raise WalkForwardEvaluationError("causality_tolerance must be numeric")
     tolerance = float(causality_tolerance)
@@ -173,6 +177,11 @@ def evaluate_walk_forward(panel, strategy_fitter, train_size, test_size,
         # not claim the strategy simulator's latency/volume-cap execution model.
         _, benchmark_result = buy_and_hold(
             test_panel, panel.symbols, fee=fee, slippage=slippage)
+        # Normalize benchmark capital to the same nominal starting equity.
+        benchmark_result["equity"] = [value * float(init_equity)
+                                      for value in benchmark_result["equity"]]
+        benchmark_result["fees"] *= float(init_equity)
+        benchmark_result["init"] = float(init_equity)
 
         reports.append({
             "fold": fold["fold"],
