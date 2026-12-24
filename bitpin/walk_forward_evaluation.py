@@ -8,7 +8,7 @@ assumptions. This is research-only and never routes orders.
 """
 import math
 
-from .backtest import Panel
+from .backtest import Panel, buy_and_hold
 from .execution_backtest import simulate_execution_model
 from .walk_forward import WalkForwardError, build_walk_forward_splits
 
@@ -146,7 +146,15 @@ def evaluate_walk_forward(panel, strategy_fitter, train_size, test_size,
 
     for fold in folds:
         train_panel = _slice_selected(panel, fold["train_indices"])
-        strategy = strategy_fitter(train_panel, dict(fold))
+        # Do not expose test indices/timestamps to the fitting callback.
+        fit_metadata = {
+            "fold": fold["fold"],
+            "train_indices": list(fold["train_indices"]),
+            "train_start_ts": fold["train_start_ts"],
+            "train_end_ts": fold["train_end_ts"],
+            "train_observations": len(fold["train_indices"]),
+        }
+        strategy = strategy_fitter(train_panel, fit_metadata)
         if strategy is None or not callable(getattr(strategy, "weights", None)):
             raise WalkForwardEvaluationError("strategy_fitter must return an object with weights(panel)")
         weights, checks = _check_test_weight_causality(
@@ -160,13 +168,11 @@ def evaluate_walk_forward(panel, strategy_fitter, train_size, test_size,
         strategy_result = simulate_execution_model(
             test_panel, test_weights, start=0, **simulation_options)
 
-        # Equal-weight buy-and-hold, with the same fee/slippage/latency/fill model.
-        benchmark_weights = {
-            symbol: [1.0 / len(panel.symbols)] * len(test_panel)
-            for symbol in panel.symbols
-        }
-        benchmark_result = simulate_execution_model(
-            test_panel, benchmark_weights, start=0, **simulation_options)
+        # True equal-weight buy-and-hold: enter once, then retain units.
+        # This benchmark shares fee/slippage assumptions, but intentionally does
+        # not claim the strategy simulator's latency/volume-cap execution model.
+        _, benchmark_result = buy_and_hold(
+            test_panel, panel.symbols, fee=fee, slippage=slippage)
 
         reports.append({
             "fold": fold["fold"],
@@ -182,7 +188,13 @@ def evaluate_walk_forward(panel, strategy_fitter, train_size, test_size,
             "strategy": _summarize(strategy_result),
             "buy_and_hold": _summarize(benchmark_result),
             "strategy_execution_model": strategy_result["execution_model"],
-            "benchmark_execution_model": benchmark_result["execution_model"],
+            "benchmark_execution_model": {
+                "type": "equal_weight_buy_and_hold",
+                "fee": float(fee),
+                "slippage": float(slippage),
+                "volume_caps": "not_modelled",
+                "latency": "not_modelled",
+            },
         })
 
     return {
@@ -197,6 +209,6 @@ def evaluate_walk_forward(panel, strategy_fitter, train_size, test_size,
             "Causality checks detect non-prefix-invariant weights but cannot prove all feature engineering is valid.",
             "Each fold starts with fresh cash; capital is not carried between folds.",
             "OHLCV fills approximate execution; queue position and intrabar path are unknown.",
-            "The equal-weight benchmark is rebalanced to equal target weights by the same simulator.",
+            "The buy-and-hold benchmark enters once at the next open and then retains units; unlike the strategy simulator, its volume caps and latency are not modelled.",
         ],
     }
