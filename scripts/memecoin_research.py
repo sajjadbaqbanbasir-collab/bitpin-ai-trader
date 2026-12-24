@@ -25,7 +25,7 @@ MEMECOIN_BASES = ["DOGE","SHIB","PEPE","BONK","FLOKI","WIF","TURBO","POPCAT","BR
 # below exposes no order methods and the client is constructed without credentials.
 PUBLIC_API_TIMEOUT = 5
 PUBLIC_API_RETRIES = 1
-PUBLIC_TRADE_STREAM_TIMEOUT = 15.0
+PUBLIC_TRADE_STREAM_TIMEOUT = 45.0
 
 
 class _PublicMarketClient:
@@ -120,8 +120,15 @@ def collect_public_trade_stream(client, quote_assets=("USDT",), max_symbols=12):
                     )
                     return "available", ""
                 except Exception as exc:
-                    status = "timeout" if type(exc).__name__ in ("RequestTimeout", "TimeoutError", "TimeoutError") else "unavailable"
-                    return status, f"{type(exc).__name__}: {str(exc)[:120]}"
+                    detail = f"{type(exc).__name__}: {str(exc)[:120]}"
+                    # The SDK receives the raw ticker event before parse_ticker runs.
+                    # Bitpin currently sends an ISO timestamp that this SDK parser
+                    # attempts to coerce to a number; preserve that as evidence that
+                    # the public market channel delivered an event.
+                    if isinstance(exc, ValueError) and "not a number" in str(exc).lower():
+                        return "received_unparsed", detail
+                    status = "timeout" if type(exc).__name__ in ("RequestTimeout", "TimeoutError") else "unavailable"
+                    return status, detail
 
             trade_results, control = await asyncio.gather(
                 asyncio.gather(*(collect_one(symbol) for symbol in selected)),
