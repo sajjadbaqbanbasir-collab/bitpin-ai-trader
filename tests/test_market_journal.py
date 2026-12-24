@@ -31,6 +31,28 @@ class MarketJournalTests(unittest.TestCase):
     def read_records(self, path=None):
         with open(path or self.path, "r", encoding="utf-8") as handle:
             return [json.loads(line) for line in handle if line.strip()]
+ 
+    def test_rotation_manifest_rejects_unexpected_stage_artifact_name(self):
+        journal = self.make_journal(max_files=2)
+        transaction_id = "a" * 32
+        prefix = self.path + ".rotation." + transaction_id + "."
+        manifest = {
+            "version": 1,
+            "transaction_id": transaction_id,
+            "state": "prepared",
+            "entries": [
+                {"destination": self.path, "existed": False,
+                 "backup": None, "stage": None},
+                {"destination": self.path + ".1", "existed": False,
+                 "backup": None, "stage": prefix + "stage.99"},
+            ],
+        }
+        with open(self.path + ".rotation-manifest.json", "w",
+                  encoding="utf-8") as handle:
+            json.dump(manifest, handle)
+        with self.assertRaises(JournalError):
+            self.make_journal(max_files=2)
+
 
     def test_opt_in_and_append_only_restart(self):
         journal = self.make_journal()
