@@ -444,15 +444,29 @@ def feed_health(prev, results, now, stale_hours=FEED_STALE_HOURS):
 
 
 def feed_stats(results, headlines):
-    """The feed part of a research's stats (the log, kimi-check, the panel): counts per site and the failures."""
+    """Per-feed diagnostics plus aggregate coverage; availability is not source credibility."""
     sites = {}
     for h in headlines:
         sites[h.site] = sites.get(h.site, 0) + 1
     failed = [{"site": r.feed.site, "url": r.feed.url[:200], "error": str(r.error)[:120]}
               for r in results if not r.ok]
+    details = []
+    for r in results:
+        dates = [entry[2] for entry in (r.entries or ()) if len(entry) > 2 and entry[2] is not None]
+        details.append({
+            "site": str(r.feed.site)[:120],
+            "url": str(r.feed.url)[:200],
+            "ok": bool(r.ok),
+            "status": r.status if isinstance(r.status, int) and not isinstance(r.status, bool) else None,
+            "error": str(r.error)[:120] if not r.ok else "",
+            "route": str(r.route or r.feed.route)[:16],
+            "entry_count": len(r.entries or ()),
+            "latest_entry_at": max(dates) if dates else None,
+            "seconds": round(float(r.seconds), 3) if isinstance(r.seconds, (int, float)) else None,
+        })
     return {"tried": len(results), "ok": sum(1 for r in results if r.ok), "headlines": len(headlines),
             "sites": dict(sorted(sites.items())), "failed": failed[:FAILED_KEEP],
-            "failed_count": len(failed)}
+            "failed_count": len(failed), "results": details}
 
 
 # --------------------------------------------------------------------------- the request
