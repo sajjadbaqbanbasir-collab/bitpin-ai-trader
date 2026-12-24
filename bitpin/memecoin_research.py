@@ -16,6 +16,7 @@ from .news_risk import evaluate_rss_only_brief, apply_rss_only_news_risk
 from .market_integrity import analyze_market_integrity
 from .candle_analysis import analyze_multi_timeframe_candles
 from .contract_evidence import is_verified_bitpin_contract_evidence
+from .token_risk import assess_token_risk
 
 
 @dataclass(frozen=True)
@@ -54,7 +55,8 @@ class MemecoinResearchCycle:
     def __init__(self, market_data, rss_researcher, clock=time.time,
                  quote_assets=("USDT",), screening_config=None,
                  contract_risk_provider=None, max_symbols=None, candidate_bases=None,
-                 contract_evidence_verifier=None):
+                 contract_evidence_verifier=None, token_risk_provider=None,
+                 token_risk_verifier=None):
         if market_data is None or rss_researcher is None:
             raise ValueError("market_data and rss_researcher are required")
         quotes = tuple(str(q).upper() for q in quote_assets)
@@ -67,6 +69,8 @@ class MemecoinResearchCycle:
         self.screening_config = screening_config or ScreeningConfig()
         self.contract_risk_provider = contract_risk_provider
         self.contract_evidence_verifier = contract_evidence_verifier
+        self.token_risk_provider = token_risk_provider
+        self.token_risk_verifier = token_risk_verifier
         if max_symbols is not None and (isinstance(max_symbols, bool) or not isinstance(max_symbols, int) or max_symbols < 1):
             raise ValueError("max_symbols must be a positive integer or None")
         self.max_symbols = max_symbols
@@ -95,6 +99,35 @@ class MemecoinResearchCycle:
             evidence, snapshot, now_ts,
             trusted_verifier=self.contract_evidence_verifier
         ) else "unknown")
+
+    def _token_risk(self, snapshot, now_ts):
+        """Return a research-only token-risk annotation, never a screening input."""
+        if self.token_risk_provider is None:
+            return {
+                "status": "not_assessed",
+                "findings": [],
+                "unknown_fields": ["provider_not_configured"],
+                "evidence_valid": False,
+                "order_authorized": False,
+                "scope": "token_capabilities_and_holder_concentration_only",
+            }
+        try:
+            evidence = self.token_risk_provider(snapshot)
+        except Exception:
+            return {
+                "status": "unavailable",
+                "findings": [],
+                "unknown_fields": ["provider_error"],
+                "evidence_valid": False,
+                "order_authorized": False,
+                "scope": "token_capabilities_and_holder_concentration_only",
+            }
+        symbol = snapshot.get("symbol")
+        token_code = symbol.rsplit("_", 1)[0] if isinstance(symbol, str) and "_" in symbol else ""
+        return assess_token_risk(
+            evidence, token_code, now_ts,
+            trusted_verifier=self.token_risk_verifier,
+        )
 
     def run(self, now=None):
         stamp = self.clock() if now is None else now
@@ -146,6 +179,7 @@ class MemecoinResearchCycle:
                 snapshot = self.market_data.candidate_snapshot(symbol)
                 screen_now = max(float(stamp), float(snapshot.get("fetched_at") or stamp))
                 risk_status = self._contract_risk(snapshot, screen_now)
+                token_risk = self._token_risk(snapshot, screen_now)
                 volume_known = snapshot.get("quote_volume_24h") is not None
                 candidate = dict(snapshot)
                 # The policy requires a numeric field. Zero is used only as a
@@ -178,6 +212,7 @@ class MemecoinResearchCycle:
                     "symbol": symbol,
                     "snapshot": public_snapshot,
                     "contract_risk_status": risk_status,
+                    "token_risk": token_risk,
                     "quote_volume_status": "available" if volume_known else "unknown",
                     "screening": screened,
                     "news_risk": news_risk,
