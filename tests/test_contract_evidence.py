@@ -129,5 +129,46 @@ class ContractEvidenceTests(unittest.TestCase):
         self.assertEqual(cycle._contract_risk(self.snapshot, 1100), "unknown")
 
 
+    def test_research_cycle_keeps_clear_evidence_unknown_without_verifier(self):
+        cycle = MemecoinResearchCycle(
+            market_data=object(), rss_researcher=object(),
+            contract_risk_provider=lambda snapshot: dict(self.evidence),
+        )
+        self.assertEqual(cycle._contract_risk(self.snapshot, 1100), "unknown")
+
+    def test_research_cycle_rejects_truthy_non_boolean_verifier(self):
+        cycle = MemecoinResearchCycle(
+            market_data=object(), rss_researcher=object(),
+            contract_risk_provider=lambda snapshot: dict(self.evidence),
+            contract_evidence_verifier=lambda evidence, snapshot: 1,
+        )
+        self.assertEqual(cycle._contract_risk(self.snapshot, 1100), "unknown")
+
+    def test_research_cycle_rejects_malformed_url_even_if_verifier_accepts(self):
+        evidence = dict(self.evidence, official_source_url="https://user:pass@attacker.example/")
+        cycle = MemecoinResearchCycle(
+            market_data=object(), rss_researcher=object(),
+            contract_risk_provider=lambda snapshot: evidence,
+            contract_evidence_verifier=lambda evidence, snapshot: True,
+        )
+        self.assertEqual(cycle._contract_risk(self.snapshot, 1100), "unknown")
+
+    def test_research_cycle_reports_provider_exception_as_unavailable(self):
+        def broken_provider(snapshot):
+            raise TimeoutError("provider unavailable")
+        cycle = MemecoinResearchCycle(
+            market_data=object(), rss_researcher=object(),
+            contract_risk_provider=broken_provider,
+        )
+        self.assertEqual(cycle._contract_risk(self.snapshot, 1100), "unavailable")
+
+    def test_research_cycle_preserves_flagged_as_a_block(self):
+        cycle = MemecoinResearchCycle(
+            market_data=object(), rss_researcher=object(),
+            contract_risk_provider=lambda snapshot: {"risk_status": "flagged"},
+        )
+        self.assertEqual(cycle._contract_risk(self.snapshot, 1100), "flagged")
+
+
 if __name__ == "__main__":
     unittest.main()
