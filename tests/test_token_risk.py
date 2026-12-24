@@ -20,17 +20,44 @@ class TokenRiskTests(unittest.TestCase):
             "top10_holder_pct": 30.0,
         }
 
-    def assess(self, evidence=None, **kwargs):
+    def assess(self, evidence=None, verifier=lambda evidence: True, **kwargs):
         return assess_token_risk(
             self.evidence if evidence is None else evidence,
-            "DOGE", 1100, **kwargs
+            "DOGE", 1100, trusted_verifier=verifier, **kwargs
         )
 
-    def test_complete_evidence_reports_no_flags_not_clearance(self):
+    def test_complete_independently_verified_evidence_reports_no_flags(self):
         result = self.assess()
         self.assertEqual(result["status"], "no_flags_detected")
         self.assertTrue(result["evidence_valid"])
         self.assertFalse(result["order_authorized"])
+
+    def test_self_asserted_source_verified_without_verifier_is_not_proof(self):
+        result = self.assess(verifier=None)
+        self.assertEqual(result["status"], "review_required")
+        self.assertIn("trusted_verifier", result["unknown_fields"])
+
+    def test_verifier_must_return_exact_true(self):
+        for verifier in (lambda evidence: 1, lambda evidence: "yes",
+                         lambda evidence: False):
+            with self.subTest(verifier=verifier):
+                result = self.assess(verifier=verifier)
+                self.assertIn("trusted_verifier", result["unknown_fields"])
+
+    def test_verifier_exception_fails_closed(self):
+        def broken(evidence):
+            raise RuntimeError("verification unavailable")
+        result = self.assess(verifier=broken)
+        self.assertIn("trusted_verifier", result["unknown_fields"])
+
+    def test_structural_rejection_happens_before_verifier(self):
+        called = []
+        result = self.assess(
+            dict(self.evidence, source_url="http://bad.example"),
+            verifier=lambda evidence: called.append(True) or True,
+        )
+        self.assertIn("source_url", result["unknown_fields"])
+        self.assertEqual(called, [])
 
     def test_missing_fields_remain_unknown_not_false(self):
         evidence = dict(self.evidence)
