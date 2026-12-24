@@ -219,9 +219,17 @@ def main():
         report["volume_semantics_crosscheck"] = candle_trade_crosscheck(chosen, now)
     else:
         report["sample_symbol"] = None
-    print(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True))
     required = ("markets", "tickers", "currencies", "networks")
-    return 0 if all(report["endpoints"][k]["status"] == "ok" for k in required) else 2
+    report["coverage_status"] = (
+        "complete"
+        if all(report["endpoints"][k]["status"] == "ok" for k in required)
+        else "partial"
+    )
+    # This audit is diagnostic, not a gate for the independent read-only research
+    # CLI. Preserve endpoint errors in the artifact but do not prevent research
+    # from running when one public endpoint is temporarily unavailable.
+    print(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True))
+    return 0
 
 
 if __name__ == "__main__":
