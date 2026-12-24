@@ -115,7 +115,7 @@ class MemecoinResearchCycleTests(unittest.TestCase):
                 rows = {}
                 for timeframe, seconds in (("1m", 60), ("5m", 300), ("1h", 3600)):
                     rows[timeframe] = [
-                        {"ts": 1000 - (60 - index) * seconds, "open": 100 + index,
+                        {"ts": 1000000 - (60 - index) * seconds, "open": 100 + index,
                          "high": 102 + index, "low": 99 + index,
                          "close": 101 + index, "volume": 10}
                         for index in range(60)
@@ -124,10 +124,10 @@ class MemecoinResearchCycleTests(unittest.TestCase):
                 return row
 
         baseline = MemecoinResearchCycle(
-            FakeMarketData(), FakeRSS(), clock=lambda: 1000
+            FakeMarketData(), FakeRSS(), clock=lambda: 1000000
         ).run()
         with_candles = MemecoinResearchCycle(
-            CandleMarketData(), FakeRSS(), clock=lambda: 1000
+            CandleMarketData(), FakeRSS(), clock=lambda: 1000000
         ).run()
         self.assertEqual(
             [row["screening"].reasons for row in baseline.candidates],
