@@ -9,7 +9,7 @@ class FakeMarketData:
     def __init__(self):
         self.snapshots = []
     def active_symbols(self):
-        return ("DOGE_USDT", "PEPE_USDT", "BTC_IRT", "SUSPENDED_USDT")
+        return ("DOGE_USDT", "PEPE_USDT", "BTC_IRT")
     def candidate_snapshot(self, symbol):
         self.snapshots.append(symbol)
         if symbol == "PEPE_USDT":
