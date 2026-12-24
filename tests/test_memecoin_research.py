@@ -49,6 +49,16 @@ class MemecoinResearchCycleTests(unittest.TestCase):
         self.assertEqual(report.scanned_symbols, ("DOGE_USDT",))
         self.assertEqual(tuple(market.snapshots), ("DOGE_USDT",))
 
+    def test_candidate_base_allowlist_prioritises_meme_assets_before_scan_cap(self):
+        market = FakeMarketData()
+        report = MemecoinResearchCycle(
+            market, FakeRSS(), clock=lambda: 1000,
+            candidate_bases=("PEPE", "DOGE"), max_symbols=1
+        ).run()
+        self.assertEqual(report.active_symbols, ("DOGE_USDT", "PEPE_USDT", "BTC_IRT"))
+        self.assertEqual(report.scanned_symbols, ("PEPE_USDT",))
+        self.assertEqual(tuple(market.snapshots), ("PEPE_USDT",))
+
     def test_scans_only_active_markets_in_configured_quote_assets(self):
         market = FakeMarketData()
         report = MemecoinResearchCycle(market, FakeRSS(), clock=lambda: 1000).run()
