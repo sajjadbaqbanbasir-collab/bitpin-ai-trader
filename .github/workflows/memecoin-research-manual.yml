@@ -8,6 +8,7 @@ on:
     paths:
       - ".github/workflows/memecoin-research-manual.yml"
       - "scripts/memecoin_research.py"
+      - "scripts/bitpin_public_schema_audit.py"
       - "bitpin/api.py"
       - "bitpin/memecoin_*.py"
       - "bitpin/news_*.py"
@@ -29,7 +30,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Run zero-credential research CLI
+      - name: Audit live public API schema (keys and types only)\n        run: python scripts/bitpin_public_schema_audit.py > bitpin-public-schema-audit.json\n\n      - name: Upload public schema audit\n        if: always()\n        uses: actions/upload-artifact@v4\n        with:\n          name: bitpin-public-schema-audit\n          path: bitpin-public-schema-audit.json\n          if-no-files-found: warn\n          retention-days: 7\n\n      - name: Run zero-credential research CLI
         id: research
         run: |
           if python scripts/memecoin_research.py --quote USDT --depth-levels 10 --max-symbols 12 > memecoin-research-report.json; then
