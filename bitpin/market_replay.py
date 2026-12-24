@@ -258,6 +258,7 @@ class MultiJournalReplayReader:
                 path, max_bytes=self.max_bytes, max_records=self.max_records
             ).read()
             total_records += result.records_read
+            duplicate_trades += result.duplicate_trade_records
             if total_records > self.max_records:
                 raise ReplayError("combined record count exceeds configured replay limit")
 
