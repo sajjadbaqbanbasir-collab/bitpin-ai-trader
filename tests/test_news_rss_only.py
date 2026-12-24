@@ -40,6 +40,15 @@ class RSSOnlyTests(unittest.TestCase):
         self.assertEqual(result.status, "unavailable")
         self.assertEqual(result.items, ())
 
+    def test_injected_fetcher_cannot_bypass_builtin_url_allowlist(self):
+        calls = []
+        researcher = RSSOnlyResearcher(fetch=lambda *args: calls.append(args) or (200, b""))
+        with self.assertRaises(ValueError):
+            researcher._fetch_allowed("https://attacker.example/feed.xml", "proxy", 1)
+        with self.assertRaises(ValueError):
+            researcher._fetch_allowed(news_feeds.FEED_TABLE[0][1], "direct", 1)
+        self.assertEqual(calls, [])
+
     def test_rejects_invalid_clock(self):
         researcher = RSSOnlyResearcher(fetch=lambda *args: (503, b""))
         with self.assertRaises(ValueError):
