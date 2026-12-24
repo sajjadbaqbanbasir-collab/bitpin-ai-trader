@@ -267,7 +267,16 @@ def main(argv=None):
             max_symbols=args.max_symbols, candidate_bases=ranked_bases,
             trade_stream_provider=stream_provider,
         )
-        print(json.dumps(asdict(report), ensure_ascii=False, indent=2, default=str))
+        payload = asdict(report)
+        payload["collection_selection"] = {
+            "method": "recent_public_trade_activity",
+            "selected_symbols": list(ranked_bases),
+            "candidate_bases_considered": len(MEMECOIN_BASES),
+            "max_symbols": args.max_symbols,
+            "freshness_window_seconds": 15 * 60,
+            "purpose": "data_collection_priority_only_not_a_trading_signal",
+        }
+        print(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
         return 0 if report.status == "completed_with_candidates" else 2
     except Exception as exc:
         # Keep network/provider details out of the report; no secrets are read here.
