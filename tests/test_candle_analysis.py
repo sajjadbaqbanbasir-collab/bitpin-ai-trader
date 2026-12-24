@@ -13,6 +13,7 @@ class CandleAnalysisTests(unittest.TestCase):
             close = 100.0 + index * trend
             rows.append({
                 "ts": self.NOW - (count - index) * seconds,
+                "resolution": timeframe,
                 "open": close - 0.25, "high": close + 1,
                 "low": close - 1, "close": close, "volume": 10 + index,
             })
@@ -49,7 +50,7 @@ class CandleAnalysisTests(unittest.TestCase):
     def test_partial_candle_is_not_used_and_old_data_is_stale(self):
         rows = self.candles("1m")
         rows.append({
-            "ts": self.NOW, "open": 200, "high": 201,
+            "ts": self.NOW, "resolution": "1m", "open": 200, "high": 201,
             "low": 199, "close": 200, "volume": 1,
         })
         result = analyze_multi_timeframe_candles(
@@ -67,7 +68,7 @@ class CandleAnalysisTests(unittest.TestCase):
     def test_invalid_ohlc_and_duplicate_timestamps_are_reported(self):
         rows = self.candles("1m")
         rows.append(dict(rows[-1]))
-        rows.append({"ts": self.NOW - 60, "open": 10, "high": 5,
+        rows.append({"ts": self.NOW - 60, "resolution": "1m", "open": 10, "high": 5,
                      "low": 7, "close": 8, "volume": 1})
         result = analyze_multi_timeframe_candles({"1m": rows}, self.NOW)
         item = result["timeframes"]["1m"]
@@ -85,6 +86,28 @@ class CandleAnalysisTests(unittest.TestCase):
         self.assertGreater(item["gap_count"], 2)
         self.assertEqual(result["status"], "unavailable")
 
+    def test_missing_resolution_fails_closed(self):
+        rows = self.candles("1m")
+        for row in rows:
+            row.pop("resolution")
+        result = analyze_multi_timeframe_candles({"1m": rows}, self.NOW)
+        item = result["timeframes"]["1m"]
+        self.assertEqual(item["status"], "resolution_unverified")
+        self.assertIn("candle_resolution_unverified", item["quality_flags"])
+        self.assertEqual(item["resolution_missing_count"], 60)
+        self.assertEqual(item["closed_candle_count"], 0)
+        self.assertEqual(result["status"], "unavailable")
+
+    def test_mismatched_resolution_fails_closed(self):
+        rows = self.candles("1m")
+        for row in rows:
+            row["resolution"] = "5m"
+        result = analyze_multi_timeframe_candles({"1m": rows}, self.NOW)
+        item = result["timeframes"]["1m"]
+        self.assertEqual(item["status"], "resolution_unverified")
+        self.assertEqual(item["resolution_mismatch_count"], 60)
+        self.assertEqual(item["closed_candle_count"], 0)
+        self.assertEqual(result["status"], "unavailable")
     def test_invalid_clock_is_rejected(self):
         for value in (True, 0, -1, float("nan"), float("inf")):
             with self.subTest(value=value):
