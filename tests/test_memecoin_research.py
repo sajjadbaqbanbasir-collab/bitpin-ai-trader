@@ -108,6 +108,38 @@ class MemecoinResearchCycleTests(unittest.TestCase):
         self.assertEqual(report.candidates[0]["market_integrity"]["source_status"], "unavailable")
         self.assertNotIn("recent_trades", report.candidates[0]["snapshot"])
 
+    def test_candle_features_never_change_paper_eligibility(self):
+        class CandleMarketData(FakeMarketData):
+            def candidate_snapshot(self, symbol):
+                row = super().candidate_snapshot(symbol)
+                rows = {}
+                for timeframe, seconds in (("1m", 60), ("5m", 300), ("1h", 3600)):
+                    rows[timeframe] = [
+                        {"ts": 900 + index * seconds, "open": 100 + index,
+                         "high": 102 + index, "low": 99 + index,
+                         "close": 101 + index, "volume": 10}
+                        for index in range(60)
+                    ]
+                row["candles_by_timeframe"] = rows
+                return row
+
+        baseline = MemecoinResearchCycle(
+            FakeMarketData(), FakeRSS(), clock=lambda: 1000
+        ).run()
+        with_candles = MemecoinResearchCycle(
+            CandleMarketData(), FakeRSS(), clock=lambda: 1000
+        ).run()
+        self.assertEqual(
+            [row["screening"].reasons for row in baseline.candidates],
+            [row["screening"].reasons for row in with_candles.candidates],
+        )
+        self.assertEqual(with_candles.eligible_for_paper_count,
+                         baseline.eligible_for_paper_count)
+        self.assertEqual(with_candles.eligible_for_paper_count, 0)
+        self.assertFalse(any(row["screening"].order_authorized
+                             for row in with_candles.candidates))
+        self.assertIn("technical_analysis", with_candles.candidates[0])
+
     def test_report_counts_distinguish_scanned_results_from_paper_eligible(self):
         report = MemecoinResearchCycle(
             FakeMarketData(), FakeRSS(), clock=lambda: 1000
