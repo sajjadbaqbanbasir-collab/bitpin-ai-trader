@@ -300,8 +300,17 @@ class JsonlMarketJournal:
                     raise JournalError("short rotation backup write")
                 offset += written
             os.fsync(destination_fd)
-        finally:
+        except Exception:
             os.close(destination_fd)
+            destination_fd = None
+            try:
+                os.unlink(destination)
+            except OSError:
+                pass
+            raise
+        finally:
+            if destination_fd is not None:
+                os.close(destination_fd)
 
     def _load_rotation_manifest(self):
         path = self._transaction_manifest_path()
@@ -341,17 +350,26 @@ class JsonlMarketJournal:
         for index, entry in enumerate(entries):
             if not isinstance(entry, dict) or entry.get("destination") != expected[index]:
                 raise JournalError("rotation manifest destination mismatch")
-            for key in ("backup", "stage"):
-                value = entry.get(key)
-                if value is not None:
-                    prefix = self.path + ".rotation." + transaction_id + "."
-                    if (not isinstance(value, str) or not value.startswith(prefix) or
-                            os.path.dirname(value) != os.path.dirname(self.path)):
-                        raise JournalError("rotation manifest artifact path mismatch")
-            if not isinstance(entry.get("existed"), bool):
+            prefix = self.path + ".rotation." + transaction_id + "."
+            expected_backup = prefix + "backup." + str(index)
+            backup = entry.get("backup")
+            if entry.get("existed") is not True and entry.get("existed") is not False:
                 raise JournalError("invalid rotation manifest entry")
-            if entry["existed"] != (entry.get("backup") is not None):
+            if entry["existed"] != (backup is not None):
                 raise JournalError("rotation manifest backup mismatch")
+            if backup is not None and backup != expected_backup:
+                raise JournalError("rotation manifest backup path mismatch")
+            stage = entry.get("stage")
+            expected_stage = prefix + "stage." + str(index)
+            if index == 0:
+                if stage is not None:
+                    raise JournalError("current segment cannot have a rotation stage")
+            else:
+                should_have_stage = entries[index - 1].get("existed") is True
+                if should_have_stage != (stage is not None):
+                    raise JournalError("rotation manifest stage presence mismatch")
+                if stage is not None and stage != expected_stage:
+                    raise JournalError("rotation manifest stage path mismatch")
         return manifest
 
     def _remove_transaction_artifacts(self, manifest):
