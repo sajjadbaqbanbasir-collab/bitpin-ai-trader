@@ -51,7 +51,9 @@ class ReadOnlyMarketDataTests(unittest.TestCase):
         self.assertEqual(row["bid_depth_quote"], Decimal("298.000"))
         self.assertEqual(row["ask_depth_quote"], Decimal("406.500"))
         self.assertEqual(row["observed_at"], 1790000000.0)
-        self.assertEqual(row["timestamp_kind"], "exchange")
+        self.assertEqual(row["timestamp_kind"], "local_fetch_time")
+        self.assertEqual(row["ticker_observed_at"], 1790000000.0)
+        self.assertEqual(row["ticker_age_seconds"], 0.0)
         self.assertEqual(row["source"], "bitpin_public_rest")
         self.assertFalse(row["order_authorized"])
         self.assertEqual(client.calls, ["markets", "tickers", ("orderbook", "DOGE_USDT")])
@@ -61,6 +63,7 @@ class ReadOnlyMarketDataTests(unittest.TestCase):
         self.assertIsNone(row["quote_volume_24h"])
         self.assertEqual(row["volume_status"], "unknown")
         self.assertEqual(row["timestamp_kind"], "local_fetch_time")
+        self.assertIsNone(row["ticker_observed_at"])
 
     def test_inactive_or_unknown_markets_are_rejected_before_ticker_or_book(self):
         client = FakePublicClient()
