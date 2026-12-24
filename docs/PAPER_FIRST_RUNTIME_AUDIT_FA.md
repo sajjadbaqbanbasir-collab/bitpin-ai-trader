@@ -59,3 +59,12 @@ https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/516538
 
 ## محدودیت ارزیابی
 این بررسی ایستا بوده است؛ نه اتصال به حساب Bitpin انجام شد، نه شبکه/API واقعی فراخوانی شد، نه سفارش ثبت شد. نتایج CI قبلی فقط صحت تست‌های موجود در Python 3.11 و 3.12 را نشان می‌دهد، نه سودآوری یا آمادگی عملیاتی.
+
+
+## CLI Paper guard — 2026-12-24 (cycle-boundary enforcement)
+
+`guard_paper_runner(runner)` is now installed by `cmd_paper` immediately after constructing the Runner and before calling the shared CLI `run()` function. It replaces only that Runner instance's `run_once` with a thin closure that re-runs `validate_paper_runner` immediately before invoking the original bound `run_once`.
+
+Because `run_once_with_retry()` dispatches through `self.run_once()`, this check runs on every retry attempt and every iteration of `Runner.loop()` without copying or changing retry/loop scheduling semantics. The guard checks exact `Runner` and `PaperBroker` types and both `mode == "paper"` values. If the broker or mode is changed after startup, the next cycle attempt fails closed before the original cycle runs.
+
+This is a runtime guard on the `cmd_paper` Runner instance, not a global ban on `LiveBroker`; the separate `live` CLI command remains present. The guard does not prove that every third-party entrypoint or external process is paper-only. Tests use synthetic data/mocks and do not authenticate or place exchange orders.
