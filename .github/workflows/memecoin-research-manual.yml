@@ -36,7 +36,7 @@ jobs:
       - name: Run zero-credential research CLI
         id: research
         run: |
-          if python scripts/memecoin_research.py --quote USDT --depth-levels 10 > memecoin-research-report.json; then
+          if python scripts/memecoin_research.py --quote USDT --depth-levels 10 --max-symbols 12 > memecoin-research-report.json; then
             rc=0
           else
             rc=$?
