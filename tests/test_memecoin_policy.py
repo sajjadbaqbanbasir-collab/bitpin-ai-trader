@@ -81,8 +81,8 @@ class MemecoinScreeningTests(unittest.TestCase):
         self.assertFalse(result.order_authorized)
 
     def test_invalid_candidate_shape_fails_closed_or_raises(self):
-        result = screen_candidate({"symbol": "../DOGE"}, {"DOGE_USDT"}, 1000)
-        self.assertFalse(result.eligible_for_paper)
+        with self.assertRaises(CandidateValidationError):
+            screen_candidate({"symbol": "../DOGE"}, {"DOGE_USDT"}, 1000)
         with self.assertRaises(CandidateValidationError):
             screen_candidate([], {"DOGE_USDT"}, 1000)
 
