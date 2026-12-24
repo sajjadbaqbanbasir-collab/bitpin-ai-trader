@@ -379,16 +379,22 @@ def collect_public_rest_poll(client, selected_symbols, rounds=PUBLIC_REST_POLL_R
         raise ValueError("REST poll interval must be between 1 and 30 seconds")
     symbol = selected[0]
     rows, statuses, errors = (), [], []
+    unique_counts, new_unique_counts = [], []
     for index in range(rounds):
         try:
             raw = client.matches(symbol)
             if isinstance(raw, dict):
                 raw = raw.get("results", raw.get("matches", ()))
             batch = tuple(raw or ()) if isinstance(raw, (list, tuple)) else ()
+            previous_count = len(rows)
             rows = BitpinReadOnlyMarketData._merge_trade_rows(rows, batch)
+            unique_counts.append(len(rows))
+            new_unique_counts.append(max(0, len(rows) - previous_count))
             statuses.append("ok" if batch else "empty")
         except Exception as exc:
             statuses.append("error")
+            unique_counts.append(len(rows))
+            new_unique_counts.append(0)
             errors.append(f"{type(exc).__name__}: {str(exc)[:120]}")
         if index + 1 < rounds:
             sleep(float(interval))
@@ -398,6 +404,8 @@ def collect_public_rest_poll(client, selected_symbols, rounds=PUBLIC_REST_POLL_R
         "symbol": symbol, "rounds_attempted": rounds,
         "rounds_ok": sum(status == "ok" for status in statuses),
         "round_statuses": statuses, "unique_trade_count": len(rows),
+        "unique_trade_counts_by_round": unique_counts,
+        "new_unique_trades_by_round": new_unique_counts,
         "error": "; ".join(errors)[:240],
         "purpose": "read_only_freshness_observation_not_a_trading_signal",
     }
