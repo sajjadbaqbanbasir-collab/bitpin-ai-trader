@@ -190,6 +190,32 @@ class MarketJournalTests(unittest.TestCase):
             sink.close(timeout=2)
         self.assertTrue(sink.snapshot()["failed"])
 
+    def test_bounded_async_sink_shutdown_timeout_includes_full_queue(self):
+        import threading
+        from bitpin.market_journal import BoundedAsyncJournalSink
+
+        started = threading.Event()
+        release = threading.Event()
+
+        class SlowJournal:
+            def __init__(self):
+                self.written = 0
+
+            def append(self, event, symbol=None):
+                started.set()
+                release.wait(2)
+                self.written += 1
+
+        sink = BoundedAsyncJournalSink(SlowJournal(), max_queue=1, symbol="DOGE_USDT")
+        event = {"kind": "websocket_public_trade", "payload": {"id": "x"}}
+        sink.submit(event)
+        self.assertTrue(started.wait(1))
+        sink.submit(event)
+        with self.assertRaises(JournalError):
+            sink.close(timeout=0.01)
+        release.set()
+        self.assertEqual(sink.close(timeout=2), 2)
+
     def test_bounded_async_sink_surfaces_disk_errors(self):
         from bitpin.market_journal import BoundedAsyncJournalSink
 
