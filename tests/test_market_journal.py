@@ -119,6 +119,30 @@ class MarketJournalTests(unittest.TestCase):
         self.assertNotIn("private", raw)
         self.assertNotIn("discard", raw)
 
+    def test_rejects_non_finite_clock(self):
+        for value in (float("inf"), float("-inf"), float("nan")):
+            journal = JsonlMarketJournal(self.path, clock=lambda value=value: value)
+            with self.assertRaises(JournalError):
+                journal.append(self.event())
+            self.assertFalse(os.path.exists(self.path))
+
+    def test_rejects_symlinked_parent_directory(self):
+        real_dir = os.path.join(self.temp.name, "real")
+        os.mkdir(real_dir)
+        link_dir = os.path.join(self.temp.name, "linked")
+        os.symlink(real_dir, link_dir)
+        path = os.path.join(link_dir, "market.jsonl")
+        with self.assertRaises(JournalError):
+            JsonlMarketJournal(path, clock=lambda: 1700000000.0)
+
+    def test_rejects_hard_link_target(self):
+        target = os.path.join(self.temp.name, "target.jsonl")
+        with open(target, "w", encoding="utf-8") as handle:
+            handle.write("")
+        os.link(target, self.path)
+        with self.assertRaises(JournalError):
+            self.make_journal()
+
     def test_collector_sink_adapter(self):
         journal = self.make_journal()
         sink = make_journal_sink(journal, "DOGE_USDT")
