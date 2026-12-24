@@ -10,6 +10,7 @@ on:
       - "scripts/memecoin_research.py"
       - "scripts/bitpin_public_schema_audit.py"
       - "bitpin/api.py"
+      - "bitpin/candle_analysis.py"
       - "bitpin/memecoin_*.py"
       - "bitpin/news_*.py"
 
