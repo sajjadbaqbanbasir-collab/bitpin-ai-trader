@@ -2,7 +2,22 @@
 
 تاریخ بررسی: 2026-12-24  
 شاخهٔ هدف: `feature/memecoin-intelligence-paper-first`  
-وضعیت: پژوهش مستنداتی؛ هنوز پاسخ خام زندهٔ endpointها از داخل CI ثبت نشده است.
+وضعیت: پاسخ زندهٔ public API در GitHub Actions دریافت شده؛ ممیزی تکمیلی تطبیق حجم کندل با معاملات در حال اجرا است.
+
+## یافته‌های اجرای زندهٔ API (2026-12-24)
+
+اجرای read-only در GitHub Actions روی `DOGE_USDT` و فهرست بازارهای عمومی نشان داد:
+
+- markets: تعداد ۱٬۳۹۷ رکورد؛ فیلدهای نماد/پایه/مظنه/وضعیت/precision، بدون آدرس قرارداد.
+- tickers: تعداد ۱٬۳۹۷ رکورد؛ برای DOGE/SHIB/PEPE فقط `symbol`, `price`, `daily_change_price`, `high`, `low`, `timestamp`؛ نه `base_volume` و نه `quote_volume`.
+- currencies: تعداد ۷۷۰ رکورد؛ فقط `currency`, `name`, `precision`, `tradable`.
+- networks: تعداد ۶۳ رکورد؛ `address_pattern` قالب آدرس شبکه است و رابطهٔ دارایی-شبکه یا قرارداد را مشخص نمی‌کند.
+- recent matches برای DOGE: دقیقاً ۱۰۰ رکورد نمونه با `base_amount`, `quote_amount`, `price`, `side`, `time`; این پاسخ به تنهایی ۲۴ ساعت را پوشش نمی‌دهد.
+- candles: درخواست `1m` برای پنجرهٔ ۸۶٬۴۰۰ ثانیه‌ای، ۱٬۴۴۱ ردیف برگرداند. هر ردیف کلیدهای `open`, `high`, `low`, `close`, `volume`, `ts`, `resolution`, `time` دارد. شمارش ردیف‌ها به‌تنهایی اثبات نبود شکاف یا معنای واحد `volume` نیست.
+
+نکتهٔ تکمیلی از parser رسمی SDK: `parse_ticker` مقادیر `base_volume` و `quote_volume` را از همین کلیدهای خام می‌خواند، اما پاسخ زندهٔ ticker این دو کلید را نداشت؛ بنابراین در SDK هم این دو مقدار در دادهٔ زندهٔ مشاهده‌شده تهی خواهند بود. `parse_ohlcv` مقدار خام `volume` را صرفاً به ستون آخر OHLCV منتقل می‌کند و واحد آن را تعیین نمی‌کند.
+
+Artifact ممیزی زنده: [GitHub Actions run 51650670584](https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/51650670584).
 
 ## نتیجهٔ اجرایی
 
@@ -48,7 +63,8 @@
 
 ## کار بعدی
 
-- در یک اجرای read-only از CI، پاسخ زندهٔ ticker/markets/currencies/networks و نمونهٔ محدود candles/matches برای چند نماد ثبت شود؛ فقط کلیدهای JSON و metadata غیرحساس در گزارش debug ذخیره شوند.
+- اجرای read-only زندهٔ ticker/markets/currencies/networks و نمونهٔ محدود candles/matches ثبت شده است؛ فقط کلیدها و metadata ساختاری در Artifact ذخیره می‌شوند.
+- اجرای بعدی یک cross-check تشخیصی انجام می‌دهد: مقدار حجم آخرین کندل بسته را با مجموع `base_amount` و `quote_amount` معاملات نمونه در همان دقیقه مقایسه می‌کند. این مقایسه به دلیل محدودیت ۱۰۰ معامله، فقط diagnostic است و حتی تطبیق عددی، پوشش کامل معاملات یا واحد حجم را به‌تنهایی اثبات نمی‌کند.
 - schema زنده با fixtureهای SDK مقایسه شود.
 - در صورت نبود quote turnover رسمی، برای screening سخت‌گیرانه حجم مظنه همچنان unknown باقی بماند؛ تخمین کندلی فقط یک معیار تحلیلی مجزا باشد.
 - پیش از افزودن provider قرارداد، طرح نگاشت verified و تست‌های fail-closed تهیه شود.
