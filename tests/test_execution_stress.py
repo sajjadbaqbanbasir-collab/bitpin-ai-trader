@@ -31,7 +31,7 @@ class ExecutionStressTests(unittest.TestCase):
             [
                 {"name": "baseline"},
                 {"name": "high_cost", "fee": 0.02, "slippage": 0.02},
-                {"name": "low_liquidity", "max_volume_participation": 0.001},
+                {"name": "low_liquidity", "max_volume_participation": 0.0000001},
                 {"name": "delayed", "latency_bars": 2},
             ],
             train_size=8, test_size=4, fee=0, slippage=0,
@@ -47,6 +47,10 @@ class ExecutionStressTests(unittest.TestCase):
             by_name["baseline"]["mean_strategy_fold_return"],
         )
         self.assertGreaterEqual(by_name["low_liquidity"]["fold_count"], 1)
+        self.assertLess(
+            by_name["low_liquidity"]["mean_strategy_fold_return"],
+            by_name["baseline"]["mean_strategy_fold_return"],
+        )
         self.assertEqual(by_name["delayed"]["overrides"]["latency_bars"], 2)
 
     def test_rejects_empty_or_invalid_scenarios(self):
