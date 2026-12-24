@@ -60,6 +60,20 @@ class ExecutionBacktestTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             simulate_execution_model(panel, weights, max_volume_participation=1.1)
 
+    def test_multi_symbol_targets_recompute_after_fees_and_slippage(self):
+        bars_a = [Bar(i * 60, 10, 10, 10, 10, 1000) for i in range(3)]
+        bars_b = [Bar(i * 60, 10, 10, 10, 10, 1000) for i in range(3)]
+        panel = Panel.from_bars({"AAA_USDT": bars_a, "BBB_USDT": bars_b}, "1")
+        result = simulate_execution_model(
+            panel, {"AAA_USDT": [0.5] * 3, "BBB_USDT": [0.5] * 3},
+            fee=0.01, slippage=0.01, impact_coefficient=0,
+            max_volume_participation=1, rebalance_threshold=0)
+        buys = [trade for trade in result["trades"] if trade["side"] == "buy"]
+        self.assertEqual(len(buys), 2)
+        # The second target is sized against equity after the first costly fill,
+        # not against the stale pre-trade equity snapshot.
+        self.assertLess(buys[1]["requested_base"], buys[0]["requested_base"])
+
     def test_zero_volume_never_fills(self):
         panel = make_panel([10, 10, 10], [10, 10, 10], [0, 0, 0])
         result = simulate_execution_model(
