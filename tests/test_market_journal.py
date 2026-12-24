@@ -154,6 +154,31 @@ class MarketJournalTests(unittest.TestCase):
                         side_effect=AssertionError("fsync must be disabled")):
             journal.append(self.event())
 
+    def test_rotation_os_error_fails_closed_without_appending_new_record(self):
+        from unittest import mock
+
+        journal = self.make_journal(
+            max_bytes=1024, max_files=2, max_record_bytes=512)
+        while not os.path.exists(self.path) or os.path.getsize(self.path) < 800:
+            journal.append(self.event({
+                "symbol": "DOGE_USDT", "price": "0.123456789"}))
+        before = self.read_records()
+        real_replace = os.replace
+
+        def fail_current_segment(source, target):
+            if source == self.path:
+                raise OSError("simulated rename failure")
+            return real_replace(source, target)
+
+        with mock.patch("bitpin.market_journal.os.replace",
+                        side_effect=fail_current_segment):
+            with self.assertRaises(JournalError):
+                journal.append(self.event({
+                    "symbol": "DOGE_USDT", "price": "0.987654321"}))
+
+        self.assertEqual(self.read_records(), before)
+        self.assertTrue(os.path.exists(self.path))
+
     def test_rotation_is_bounded(self):
         journal = self.make_journal(max_bytes=1024, max_files=2, max_record_bytes=512)
         for _ in range(8):
