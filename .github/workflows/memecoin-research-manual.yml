@@ -30,6 +30,9 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Install official Bitpin public WebSocket support
+        run: python -m pip install "bitpin-sdk[ws]"
+
       - name: Audit live public API schema (keys and types only)
         run: python scripts/bitpin_public_schema_audit.py > bitpin-public-schema-audit.json
 
