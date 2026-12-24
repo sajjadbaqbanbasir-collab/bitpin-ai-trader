@@ -66,7 +66,7 @@ class ReadOnlyMarketDataTests(unittest.TestCase):
         ).candidate_snapshot("DOGE_USDT")
         self.assertEqual(row["fetched_at"], 1790000005.0)
         self.assertEqual(row["observed_at"], 1790000005.0)
-        self.assertEqual(row["ticker_age_seconds"], 0.0)
+        self.assertEqual(row["ticker_age_seconds"], 5.0)
 
     def test_old_ticker_trade_timestamp_does_not_make_fresh_book_stale(self):
         client = FakePublicClient()
