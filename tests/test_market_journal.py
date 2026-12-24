@@ -32,6 +32,34 @@ class MarketJournalTests(unittest.TestCase):
         with open(path or self.path, "r", encoding="utf-8") as handle:
             return [json.loads(line) for line in handle if line.strip()]
  
+    def test_rotation_manifest_reader_handles_short_reads(self):
+        self.make_journal(max_files=2)
+        manifest_path = self.path + ".rotation-manifest.json"
+        transaction_id = "c" * 32
+        manifest = {
+            "version": 1,
+            "transaction_id": transaction_id,
+            "state": "rolled_back",
+            "entries": [
+                {"destination": self.path, "existed": False,
+                 "backup": None, "stage": None},
+                {"destination": self.path + ".1", "existed": False,
+                 "backup": None, "stage": None},
+            ],
+        }
+        with open(manifest_path, "w", encoding="utf-8") as handle:
+            json.dump(manifest, handle)
+
+        real_read = os.read
+
+        def short_read(fd, size):
+            return real_read(fd, min(size, 3))
+
+        with mock.patch("bitpin.market_journal.os.read", side_effect=short_read):
+            self.make_journal(max_files=2)
+
+        self.assertFalse(os.path.exists(manifest_path))
+
     def test_rotation_manifest_rejects_boolean_version_and_unknown_fields(self):
         journal = self.make_journal(max_files=2)
         manifest_path = self.path + ".rotation-manifest.json"
