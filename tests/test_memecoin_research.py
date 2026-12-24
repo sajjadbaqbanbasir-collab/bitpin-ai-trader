@@ -227,6 +227,13 @@ class MemecoinResearchCycleTests(unittest.TestCase):
                 "source_url": "https://example.org/token-evidence",
                 "evidence_timestamp": 995,
                 "mint_authority": True,
+                "freeze_authority": False,
+                "blacklist_control": False,
+                "pause_control": False,
+                "upgradeable": False,
+                "owner_control": False,
+                "top_holder_pct": 1,
+                "top10_holder_pct": 10,
             }
 
         annotated = MemecoinResearchCycle(
