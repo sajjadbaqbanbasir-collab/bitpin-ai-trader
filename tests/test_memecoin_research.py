@@ -318,6 +318,46 @@ class MemecoinResearchCycleTests(unittest.TestCase):
         self.assertTrue(all(not row["screening"].order_authorized
                             for row in flagged.candidates))
 
+    def test_token_risk_aggregate_counts_cover_mixed_candidate_statuses(self):
+        def provider(snapshot):
+            if snapshot["symbol"] == "PEPE_USDT":
+                return None
+            return {
+                "token_code": "DOGE",
+                "source_verified": True,
+                "source_url": "https://example.org/evidence",
+                "evidence_timestamp": 995,
+                "mint_authority": True,
+                "freeze_authority": False,
+                "blacklist_control": False,
+                "pause_control": False,
+                "upgradeable": False,
+                "owner_control": False,
+                "top_holder_pct": 1,
+                "top10_holder_pct": 10,
+            }
+
+        report = MemecoinResearchCycle(
+            FakeMarketData(), FakeRSS(), clock=lambda: 1000,
+            token_risk_provider=provider,
+        ).run()
+        self.assertEqual(report.token_risk_flagged_count, 1)
+        self.assertEqual(report.token_risk_review_required_count, 1)
+        self.assertEqual(report.token_risk_unavailable_count, 0)
+        self.assertEqual(report.token_risk_not_assessed_count, 0)
+        self.assertEqual(report.token_risk_no_flags_detected_count, 0)
+        status_total = (
+            report.token_risk_flagged_count
+            + report.token_risk_review_required_count
+            + report.token_risk_unavailable_count
+            + report.token_risk_not_assessed_count
+            + report.token_risk_no_flags_detected_count
+        )
+        self.assertEqual(status_total, report.screened_count)
+        self.assertEqual(report.eligible_for_paper_count, 0)
+        self.assertTrue(all(not row["screening"].order_authorized
+                            for row in report.candidates))
+
     def test_malformed_token_risk_evidence_is_reported_without_aborting_research(self):
         report = MemecoinResearchCycle(
             FakeMarketData(), FakeRSS(), clock=lambda: 1000,
