@@ -40,12 +40,55 @@ def _epoch(value):
 class BitpinReadOnlyMarketData:
     """Read active IRT/USDT markets and bounded public order-book snapshots."""
 
-    def __init__(self, client, clock=time.time, depth_levels=10):
+    def __init__(self, client, clock=time.time, depth_levels=10,
+                 trade_stream_provider=None, trade_stream_timeout=3.0):
         if client is None:
             raise ValueError("a BitpinClient-compatible public client is required")
         if isinstance(depth_levels, bool) or not isinstance(depth_levels, int) or not 1 <= depth_levels <= 50:
             raise ValueError("depth_levels must be an integer from 1 to 50")
+        if isinstance(trade_stream_timeout, bool) or not isinstance(trade_stream_timeout, (int, float)) or not 0.1 <= trade_stream_timeout <= 15:
+            raise ValueError("trade_stream_timeout must be between 0.1 and 15 seconds")
         self.client, self.clock, self.depth_levels = client, clock, depth_levels
+        self.trade_stream_provider = trade_stream_provider
+        self.trade_stream_timeout = float(trade_stream_timeout)
+
+    @staticmethod
+    def _normalize_stream_trades(rows):
+        """Convert official Bitpin SDK Trade rows back to the public matches shape."""
+        out = []
+        for row in rows if isinstance(rows, (list, tuple)) else ():
+            if not isinstance(row, dict):
+                continue
+            info = row.get("info")
+            if isinstance(info, dict) and all(k in info for k in ("price", "base_amount", "side", "time")):
+                out.append(dict(info))
+                continue
+            stamp = row.get("timestamp")
+            if stamp is None:
+                continue
+            out.append({
+                "id": row.get("id"), "price": row.get("price"),
+                "base_amount": row.get("amount"), "quote_amount": row.get("cost"),
+                "side": row.get("side"), "time": stamp,
+            })
+        return tuple(out)
+
+    @staticmethod
+    def _merge_trade_rows(rest_rows, stream_rows, limit=500):
+        """Merge REST and stream prints without duplicating identified trades."""
+        merged, seen = [], set()
+        for row in tuple(rest_rows or ()) + tuple(stream_rows or ()):
+            if not isinstance(row, dict):
+                continue
+            ident = row.get("id")
+            key = ("id", str(ident)) if ident not in (None, "") else (
+                "row", str(row.get("time", row.get("timestamp"))), str(row.get("price")),
+                str(row.get("base_amount")), str(row.get("side")))
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(row)
+        return tuple(merged[-limit:])
 
     def active_symbols(self):
         rows = self.client.markets()
@@ -126,6 +169,18 @@ class BitpinReadOnlyMarketData:
                     matches_status = "available" if matches else "empty"
             except Exception:
                 matches, matches_status = (), "unavailable"
+        rest_match_count = len(matches)
+        websocket_status, websocket_trades = "not_configured", ()
+        if callable(self.trade_stream_provider):
+            try:
+                streamed = self.trade_stream_provider(symbol, timeout=self.trade_stream_timeout)
+                websocket_trades = self._normalize_stream_trades(streamed)
+                websocket_status = "available" if websocket_trades else "empty"
+                matches = self._merge_trade_rows(matches, websocket_trades)
+                matches_status = "available" if matches else "empty"
+            except Exception as exc:
+                websocket_status = ("timeout" if "timeout" in type(exc).__name__.lower()
+                                    else "unavailable")
 
         fetched_at = float(self.clock())
         if not math.isfinite(fetched_at) or fetched_at < fetch_started_at:
@@ -147,8 +202,12 @@ class BitpinReadOnlyMarketData:
             "bid_levels": tuple((str(p), str(q)) for p, q in book["bids"][:self.depth_levels]),
             "ask_levels": tuple((str(p), str(q)) for p, q in book["asks"][:self.depth_levels]),
             "recent_trades": matches, "matches_status": matches_status,
+            "matches_rest_count": rest_match_count,
+            "matches_websocket_count": len(websocket_trades),
+            "matches_websocket_status": websocket_status,
             "depth_levels": self.depth_levels,
             "volume_status": "available" if quote_volume is not None else "unknown",
-            "source": "bitpin_public_rest",
+            "source": ("bitpin_public_rest+websocket" if websocket_trades
+                       else "bitpin_public_rest"),
             "execution_mode": "paper_only", "order_authorized": False,
         }
