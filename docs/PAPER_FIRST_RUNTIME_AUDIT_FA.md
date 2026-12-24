@@ -10,8 +10,8 @@
 1. **Runner خبر را دریافت می‌کند، اما policy تازه را اجرا نمی‌کند.**
    در مسیر brain، Runner متد `_research_news` را فراخوانی می‌کند و brief را به `brain.decide(news=brief)` می‌دهد. در کد بررسی‌شده هیچ فراخوانی از `screen_candidate_with_news` در Runner وجود ندارد. بنابراین موتور ریسک تازه فعلاً یک API مستقل آزمایشگاهی است، نه veto عملیاتی سفارش.
 
-2. **RSS-only رایگان هنوز پیاده‌سازی نشده است.**
-   `news.mode` فقط `feeds` و `search` را می‌پذیرد. حالت `feeds` فیدها را می‌خواند، اما سپس برای انتخاب/خلاصه‌سازی یک درخواست مدل می‌زند. در نبود کلید یا بودجه مدل، مسیر fallback تیترها را degraded برمی‌گرداند؛ این با حالت مستقل RSS-only و تضمین‌شده یکسان نیست.
+2. **RSS-only رایگان در ماژول پژوهش جدید پیاده‌سازی شده، اما با خبررسانی اصلی Runner یکی نیست.**
+   `bitpin.memecoin_research.MemecoinResearchCycle` متد RSS researcher را مستقل فراخوانی می‌کند و `bitpin.news_risk.evaluate_rss_only_brief` تیترهای RSS را بدون مدل پولی ارزیابی می‌کند. قواعد phrase-based فقط high/severe را veto می‌کنند؛ خروجی کم‌ریسک/ساکت عمداً `unknown` می‌ماند و `apply_rss_only_news_risk` آن را برای Paper خودکار واجد شرایط نمی‌کند. بنابراین ادعای «RSS-only پیاده‌سازی نشده» در نسخه قبلی این سند منسوخ است. این قابلیت هنوز به مسیر Runner متصل نیست.
 
 3. **مرز Paper و Live در معماری upstream واقعی است.**
    `PaperBroker` و `LiveBroker` دو پیاده‌سازی مجزا هستند. `Runner` broker تزریق‌شده را استفاده می‌کند و به‌تنهایی تضمین نمی‌کند که اجرای سفارش حتماً Paper باشد. پس اضافه‌کردن یک policy به Runner بدون قفل‌کردن انتخاب broker و mode کافی نیست.
@@ -22,8 +22,8 @@
 5. **PaperBroker از order book عمومی برای شبیه‌سازی استفاده می‌کند.**
    مستندات کد، کارمزد taker/maker، پرشدن جزئی و سفارش limit ماندگار را ذکر می‌کند. بااین‌حال کیفیت واقع‌گرایی صف سفارش، تأخیر شبکه و رفتار fill باید جداگانه با تست و مقایسه داده ارزیابی شود؛ وجود PaperBroker به معنی شبیه‌سازی کامل بازار نیست.
 
-6. **NewsBrief عادی در حالت مدل‌محور ممکن است degraded باشد.**
-   RSS fallback فقط تیترها را به‌عنوان degraded/headlines-only می‌دهد. آداپتور تازه این brief را برای تأیید خودکار رد می‌کند؛ بنابراین سیاست fail-closed فعلی با این fallback سازگار است، اما در عمل ممکن است بسیاری از چرخه‌ها را متوقف کند تا RSS-only با قرارداد صریح طراحی شود.
+6. **پوشش خبر و تشخیص ریسک محدودیت ذاتی دارد.**
+   RSS-only فعلی از تیترها و قواعد کلیدواژه‌ای/عبارتی استفاده می‌کند؛ صحت رویداد، ارتباط دقیق هر خبر با نماد، شایعه/تأیید رسمی، duplicate clustering و پوشش کامل منابع را اثبات نمی‌کند. نبود تطبیق پرریسک معادل نبود ریسک نیست؛ وضعیت quiet/clean همچنان `unknown` است و نیاز به بازبینی انسانی دارد. مسیر NewsBrief مدل‌محور Runner نیز جداگانه می‌تواند degraded باشد.
 
 ## تصمیم‌های ایمنی
 
@@ -36,10 +36,10 @@
 
 ## مراحل بعدی لازم پیش از integration
 
-1. طراحی و تست حالت مستقل `rss_only` که هیچ فراخوانی مدل/API پولی انجام ندهد؛ خروجی آن صریحاً `degraded/headlines_only` باشد.
-2. افزودن fetch policy سخت‌گیرانه برای feedهای اضافی: HTTPS، host allowlist، منع IP literal و localhost/private/link-local، منع redirect، محدودیت پاسخ و timeout. فیدهای داخلی پیش‌فرض نیز با تست regression پوشش داده شوند.
+1. **اتصال کنترل‌شده RSS-only به جریان پژوهش/غربالگری:** اکنون RSS-only در `MemecoinResearchCycle` فراخوانی می‌شود، اما هنوز Runner آن را اجرا نمی‌کند. قبل از هر اتصال، قرارداد ورودی/خروجی و وضعیت unknown/manual-review حفظ شود.
+2. **بازبینی امنیت fetch فیدها:** کد فعلی محدودیت اندازه پاسخ، timeout، parsing بدون entity/DTD و اعتبارسنجی دامنه منبع برای headline را دارد؛ بااین‌حال باید مسیر URLهای اضافی و سیاست redirect، IP literal، localhost/private/link-local و allowlist با تست‌های منفی مستقل بررسی شوند. از وجود برخی محافظت‌ها، امنیت کامل شبکه نتیجه نمی‌شود.
 3. توسعه schema خروجی خبر برای ثبت source، published_at، fetched_at، freshness، duplicate cluster، rumor/unverified و token/symbol relevance.
-4. افزودن annotation خبرهای moderate به نتیجه غربالگری؛ high/severe و unavailable باید fail-closed بمانند.
+4. تعریف رفتار مشخص برای ریسک moderate و relevance نماد؛ high/severe و unavailable باید fail-closed بمانند و هیچ نتیجه RSS کم‌ریسکی به‌تنهایی clearance ندهد.
 5. طراحی integration جداگانه در مسیر Paper که فقط پس از تأیید mode و نوع broker اجرا شود؛ در صورت broker غیر-Paper باید قبل از هر تغییر state/order fail closed شود.
 6. تست‌های integration اثبات کنند که هیچ مسیر جدیدی به `LiveBroker` یا endpoint سفارش دسترسی ندارد و هیچ test جدیدی سفارش واقعی ارسال نمی‌کند.
 
