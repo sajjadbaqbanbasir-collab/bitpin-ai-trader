@@ -25,6 +25,20 @@
 6. **پوشش خبر و تشخیص ریسک محدودیت ذاتی دارد.**
    RSS-only فعلی از تیترها و قواعد کلیدواژه‌ای/عبارتی استفاده می‌کند؛ صحت رویداد، ارتباط دقیق هر خبر با نماد، شایعه/تأیید رسمی، duplicate clustering و پوشش کامل منابع را اثبات نمی‌کند. نبود تطبیق پرریسک معادل نبود ریسک نیست؛ وضعیت quiet/clean همچنان `unknown` است و نیاز به بازبینی انسانی دارد. مسیر NewsBrief مدل‌محور Runner نیز جداگانه می‌تواند degraded باشد.
 
+## ممیزی تکمیلی ورودی‌های CLI و تست مرز Paper — 2026-12-24
+
+بازبینی تکمیلی `scripts/run_bot.py` و تست‌های `tests/test_paper_first.py` انجام شد:
+
+1. فرمان `paper` در CLI یک `BitpinClient` بدون کلید می‌سازد و آن را برای داده عمومی به `PaperBroker` می‌دهد؛ سپس `Runner(..., mode="paper")` ساخته می‌شود. در این مسیر از factory مربوط به `make_live` استفاده نمی‌شود.
+2. فرمان `live` مسیر جداگانه‌ای دارد: `make_live`، احراز هویت و ساخت `LiveBroker`. توضیحات CLI نیز `--i-accept-the-risk` و فایل `LIVE_CONFIRMED` را به‌عنوان gates اجرای زنده نشان می‌دهند. این‌ها حفاظت مسیر live هستند، نه قفل سراسری که LiveBroker را از کل برنامه حذف کند.
+3. CLI paper در حال حاضر `runner.run_once_with_retry()` یا `runner.loop()` را مستقیماً فراخوانی می‌کند؛ wrapper مستقل `run_paper_cycle()` در این فرمان فراخوانی نمی‌شود. پس تست wrapper به‌تنهایی اثبات نمی‌کند تمام ورودی‌های برنامه paper-only هستند.
+4. `run_paper_cycle()` فقط Runner واقعی با `PaperBroker` دقیق و هر دو mode برابر `paper` را می‌پذیرد و پیش از فراخوانی `run_once()` اعتبارسنجی را دوباره انجام می‌دهد. تست integration با Runner و PaperBroker واقعی، داده‌های ساختگی و mock کردن متدهای سفارش LiveBroker اجرا می‌شود.
+5. این تست integration، وجود transport سفارش زنده در همان fixture را رد می‌کند؛ اما اثباتی دربارهٔ تمام فرآیندهای CLI، deployment یا هر entrypoint ثالث نیست.
+
+**نتیجهٔ دقیق:** مسیر paper CLI بر اساس کد فعلی با PaperBroker ساخته می‌شود و تست‌های مرز Paper موفق‌اند؛ اما هیچ ادعای global kill switch یا حذف امکان اجرای live از کل پروژه مطرح نمی‌شود. مسیر live هنوز در محصول upstream وجود دارد و فقط با کنترل‌های صریح خودش محدود شده است.
+
+CI commit `0a57aa6e274f6b383f5cc7c62758a5cd2fd68f3b` با موفقیت در Python 3.11 و 3.12 اجرا شد:
+https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/51653812256
 ## تصمیم‌های ایمنی
 
 - PR شماره 1 نباید merge شود.
