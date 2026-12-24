@@ -157,8 +157,17 @@ class BitpinWebSocketResearchCollector:
         if self._dropped:
             quality["issues"].append("local_buffer_dropped_events")
             quality["status"] = "degraded"
+        if self.event_sink is not None and hasattr(self.event_sink, "snapshot"):
+            try:
+                sink_state = self.event_sink.snapshot()
+                if (not sink_state.get("healthy", False)
+                        or sink_state.get("failed", False)
+                        or sink_state.get("pending", 0) > 0):
+                    self._sink_failed = True
+            except Exception:
+                self._sink_failed = True
         if self._sink_failed:
-            quality["issues"].append("event_sink_failed")
+            quality["issues"].append("event_sink_failed_or_pending")
             quality["status"] = "degraded"
 
         if self.recovery.snapshot()["state"] == "STREAM_WARMUP" and book_status == "received":
