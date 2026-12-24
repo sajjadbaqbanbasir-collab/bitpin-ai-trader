@@ -184,9 +184,28 @@ class ReadOnlyMarketDataTests(unittest.TestCase):
         ).candidate_snapshot("DOGE_USDT")
         self.assertEqual(row["matches_rest_count"], 1)
         self.assertEqual(row["matches_rest_poll_count"], 2)
-        self.assertEqual(row["matches_rest_poll_status"], "available")
+        self.assertEqual(row["matches_rest_poll_new_count"], 1)
+        self.assertEqual(row["matches_rest_poll_status"], "new_trades")
         self.assertEqual(row["source"], "bitpin_public_rest+rest_poll")
         self.assertEqual({x["id"] for x in row["recent_trades"]}, {"m1", "m2"})
+
+    def test_rest_poll_repeated_snapshot_is_not_reported_as_new_data(self):
+        class MatchesClient(FakePublicClient):
+            def matches(self, symbol):
+                return [{"id": "same", "price": "1", "base_amount": "1",
+                         "quote_amount": "1", "side": "buy", "time": 1789999990}]
+
+        row = BitpinReadOnlyMarketData(
+            MatchesClient(), clock=lambda: 1790000000,
+            trade_rest_poll_provider=lambda symbol: [
+                {"id": "same", "price": "1", "base_amount": "1",
+                 "quote_amount": "1", "side": "buy", "time": 1789999990},
+            ],
+        ).candidate_snapshot("DOGE_USDT")
+        self.assertEqual(row["matches_rest_poll_count"], 1)
+        self.assertEqual(row["matches_rest_poll_new_count"], 0)
+        self.assertEqual(row["matches_rest_poll_status"], "no_new_trades")
+        self.assertEqual(row["source"], "bitpin_public_rest")
 
     def test_depth_levels_are_bounded(self):
         with self.assertRaises(ValueError):
