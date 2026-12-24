@@ -117,6 +117,7 @@ from bitpin.markets import DEFAULT_MIN_ORDER_USDT, ZERO, D, MarketCache, fmt_amo
 from bitpin.risk import DEFAULT_RISK, KILL_SWITCH_FILE, RiskManager  # noqa: E402
 from bitpin.runner import (LADDER_TAG, TARGET_TAG, BrainStrategy, Runner, RunnerError,  # noqa: E402
                            StateLock, account_lock, format_report, ladder_plan, load_config, lvl_key)
+from bitpin.paper_first import guard_paper_runner, PaperOnlyRuntimeError  # noqa: E402
 
 log = logging.getLogger("bitpin.cli")
 
@@ -898,6 +899,10 @@ def cmd_paper(args):
                                                    test_reply=args.test_kimi_reply, test_news=args.test_kimi_news)
         runner = Runner(strategy, broker, risk, cfg, sd, "paper", dry_run=args.dry_run, brain=brain,
                         context_builder=builder, news=news)
+        try:
+            guard_paper_runner(runner)
+        except PaperOnlyRuntimeError as e:
+            die("paper runtime safety check refused to start: %s" % e)
         if brain is not None:
             for line in brain_banner_lines(llm, brain, test_hook=args.test_kimi_reply is not None, news=news,
                                            runner=runner):
