@@ -280,7 +280,11 @@ class JsonlMarketJournal:
         if len(encoded) > self.max_record_bytes or len(encoded) > self.max_bytes:
             raise JournalError("event exceeds configured record size")
         with self._lock:
-            self._rotate_if_needed(len(encoded))
+            try:
+                self._rotate_if_needed(len(encoded))
+            except OSError as exc:
+                raise JournalError("journal rotation failed: %s" %
+                                   type(exc).__name__)
             flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
             if hasattr(os, "O_NOFOLLOW"):
                 flags |= os.O_NOFOLLOW
