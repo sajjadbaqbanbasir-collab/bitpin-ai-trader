@@ -93,5 +93,31 @@ class MarketReplayTests(unittest.TestCase):
             JournalReplayReader(self.path, max_records=1, symbol="DOGE_USDT").read()
 
 
+    def test_restart_then_replay_is_repeatable_and_never_authorizes_orders(self):
+        first_id = self.append_trade("restart-trade")
+        # A new writer instance validates the existing journal before appending.
+        restarted = JsonlMarketJournal(
+            self.path, clock=lambda: 1700000001.0)
+        restarted.append({
+            "kind": "websocket_public_trade",
+            "payload": {
+                "symbol": "DOGE_USDT", "id": "second-trade",
+                "side": "sell", "price": "0.11", "amount": "3",
+                "timestamp": 1700000000,
+            },
+        })
+        first = JournalReplayReader(self.path).read()
+        second = JournalReplayReader(self.path).read()
+        self.assertEqual(first.records_read, 2)
+        self.assertEqual(
+            [event["event_id"] for event in first.events],
+            [event["event_id"] for event in second.events],
+        )
+        self.assertEqual(first.events[0]["event_id"], first_id)
+        self.assertEqual(first.continuity, "unknown")
+        self.assertEqual(first.execution_mode, "paper_only")
+        self.assertFalse(first.order_authorized)
+
+
 if __name__ == "__main__":
     unittest.main()
