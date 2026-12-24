@@ -73,5 +73,25 @@ class CandidateMetadataAuditTests(unittest.TestCase):
         self.assertNotIn("address_pattern", result["candidate_items"][0]["public_metadata"])
 
 
+    def test_market_rows_match_base_asset_and_emit_market_status(self):
+        payload = [
+            {"base": "DOGE", "quote": "USDT", "symbol": "DOGE_USDT",
+             "tradable": True, "suspended": False, "fee": "unneeded"},
+            {"base": "BTC", "quote": "USDT", "symbol": "BTC_USDT",
+             "tradable": True, "suspended": False},
+        ]
+        result = audit.endpoint_report(
+            "/api/v1/mkt/markets/", candidate_fields=("base",),
+            safe_fields=("base", "quote", "symbol", "tradable", "suspended"),
+            payload=payload
+        )
+        self.assertEqual(len(result["candidate_items"]), 1)
+        self.assertEqual(
+            result["candidate_items"][0]["public_metadata"],
+            {"base": "DOGE", "quote": "USDT", "symbol": "DOGE_USDT",
+             "tradable": True, "suspended": False},
+        )
+        self.assertNotIn("fee", result["candidate_items"][0]["public_metadata"])
+
 if __name__ == "__main__":
     unittest.main()
