@@ -23,8 +23,15 @@ def _https_url(value):
     return parsed.scheme == "https" and bool(parsed.netloc)
 
 def is_verified_bitpin_contract_evidence(evidence, snapshot, now_ts,
-                                         max_age_seconds=30 * 24 * 60 * 60):
-    """Return True only for fresh, exact, provenance-backed Bitpin evidence."""
+                                         max_age_seconds=30 * 24 * 60 * 60,
+                                         trusted_verifier=None):
+    """Return True only when a separately trusted verifier authenticates evidence.
+
+    Structural fields and self-asserted booleans are not proof. The verifier
+    must independently authenticate the source/attestation (for example via
+    pinned keys or a controlled allowlisted fetch). No verifier is configured
+    in the default research runtime, so contract risk stays unknown.
+    """
     if not isinstance(evidence, dict) or not isinstance(snapshot, dict):
         return False
     if (isinstance(now_ts, bool) or not isinstance(now_ts, (int, float))
@@ -47,6 +54,13 @@ def is_verified_bitpin_contract_evidence(evidence, snapshot, now_ts,
     if evidence.get("explorer_verified") is not True:
         return False
     if evidence.get("risk_status") != "clear":
+        return False
+    if not callable(trusted_verifier):
+        return False
+    try:
+        if trusted_verifier(evidence, snapshot) is not True:
+            return False
+    except Exception:
         return False
     if not all(_https_url(evidence.get(key)) for key in (
         "official_source_url", "explorer_verification_url",
