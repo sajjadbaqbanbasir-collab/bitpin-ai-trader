@@ -14,17 +14,17 @@ class FakeAsyncBitpin:
         self.fetches += 1
         if self.fetches > 1 and self.resync_error:
             raise self.resync_error
-        return {"symbol": symbol, "bids": [["10", "2"]], "asks": [["11", "3"]]}
+        return {"symbol": symbol, "bids": [["10", "2"]], "asks": [["11", "3"]], "timestamp": 1700000000}
 
     async def watch_order_book(self, symbol, timeout=None):
         if self.book_error:
             raise self.book_error
-        return {"symbol": symbol, "bids": [["10.5", "2"]], "asks": [["11", "3"]]}
+        return {"symbol": symbol, "bids": [["10.5", "2"]], "asks": [["11", "3"]], "timestamp": 1700000000}
 
     async def watch_trades(self, symbol, timeout=None):
         if self.trade_error:
             raise self.trade_error
-        return [{"id": "t1", "side": "buy", "price": "10.5"}]
+        return [{"id": "t1", "side": "buy", "price": "10.5", "timestamp": 1700000000}]
 
 
 class WebSocketResearchCollectorTests(unittest.IsolatedAsyncioTestCase):
@@ -32,7 +32,7 @@ class WebSocketResearchCollectorTests(unittest.IsolatedAsyncioTestCase):
         client = FakeAsyncBitpin()
         events = []
         sample = await BitpinWebSocketResearchCollector(
-            client, event_sink=events.append
+            client, event_sink=events.append, clock=lambda: 1700000000
         ).collect_once("DOGE_USDT")
         self.assertEqual(sample.status, "observed")
         self.assertEqual(sample.book_stream_status, "received")
@@ -42,10 +42,13 @@ class WebSocketResearchCollectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(events), 3)
         self.assertEqual(sample.execution_mode, "paper_only")
         self.assertFalse(sample.order_authorized)
+        self.assertEqual(sample.data_quality["status"], "healthy")
+        self.assertEqual(sample.data_quality["continuity"], "unknown")
+        self.assertEqual(sample.recovery_state, "STREAM_OBSERVED_CONTINUITY_UNKNOWN")
 
     async def test_book_stream_error_forces_rest_resync_and_degraded_status(self):
         client = FakeAsyncBitpin(book_error=TimeoutError("stream gap"))
-        sample = await BitpinWebSocketResearchCollector(client).collect_once("DOGE_USDT")
+        sample = await BitpinWebSocketResearchCollector(client, clock=lambda: 1700000000).collect_once("DOGE_USDT")
         self.assertEqual(sample.status, "degraded")
         self.assertEqual(sample.resync_status, "success")
         self.assertEqual(client.fetches, 2)
@@ -71,7 +74,7 @@ class WebSocketResearchCollectorTests(unittest.IsolatedAsyncioTestCase):
     async def test_local_event_buffer_is_bounded_and_reports_drops(self):
         client = FakeAsyncBitpin()
         sample = await BitpinWebSocketResearchCollector(
-            client, max_buffer=2
+            client, max_buffer=2, clock=lambda: 1700000000
         ).collect_once("DOGE_USDT")
         self.assertEqual(sample.events_dropped_by_local_buffer, 1)
         self.assertEqual(sample.status, "degraded")
