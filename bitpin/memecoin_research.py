@@ -13,6 +13,7 @@ import time
 from .memecoin_policy import ScreeningConfig, screen_candidate
 from .news_risk import evaluate_rss_only_brief, apply_rss_only_news_risk
 from .market_integrity import analyze_market_integrity
+from .contract_evidence import is_verified_bitpin_contract_evidence
 
 
 @dataclass(frozen=True)
@@ -53,14 +54,25 @@ class MemecoinResearchCycle:
         if self.candidate_bases is not None and not self.candidate_bases:
             raise ValueError("candidate_bases must not be empty when provided")
 
-    def _contract_risk(self, snapshot):
+    def _contract_risk(self, snapshot, now_ts):
         if self.contract_risk_provider is None:
             return "unknown"
         try:
-            value = self.contract_risk_provider(snapshot)
+            evidence = self.contract_risk_provider(snapshot)
         except Exception:
             return "unavailable"
-        return value if value in ("clear", "flagged", "unknown", "unavailable") else "unknown"
+        if not isinstance(evidence, dict):
+            # A bare clear string is deliberately insufficient: every clear
+            # result must carry verifiable Bitpin/network/contract provenance.
+            return "unknown"
+        status = evidence.get("risk_status")
+        if status == "flagged":
+            return "flagged"
+        if status != "clear":
+            return "unknown" if status not in ("unavailable",) else "unavailable"
+        return ("clear" if is_verified_bitpin_contract_evidence(
+            evidence, snapshot, now_ts
+        ) else "unknown")
 
     def run(self, now=None):
         stamp = self.clock() if now is None else now
@@ -93,7 +105,7 @@ class MemecoinResearchCycle:
             try:
                 snapshot = self.market_data.candidate_snapshot(symbol)
                 screen_now = max(float(stamp), float(snapshot.get("fetched_at") or stamp))
-                risk_status = self._contract_risk(snapshot)
+                risk_status = self._contract_risk(snapshot, screen_now)
                 volume_known = snapshot.get("quote_volume_24h") is not None
                 candidate = dict(snapshot)
                 # The policy requires a numeric field. Zero is used only as a
