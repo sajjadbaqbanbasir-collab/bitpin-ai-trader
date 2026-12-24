@@ -193,5 +193,34 @@ class PaperCliGuardIntegrationTests(unittest.TestCase):
         self.assertEqual(observed["cycle_result"], {"status": "guarded-cycle"})
 
 
+    def test_cmd_paper_refuses_to_run_when_guard_rejects_runner(self):
+        args = SimpleNamespace(
+            brain=False, test_kimi_reply=None, test_kimi_news=None, dry_run=True,
+            reset_paper=False, log_level="ERROR", fill_through=None,
+            capital_irt=None, once=True, max_wait=0, kimi_config=None,
+        )
+        cfg = {"state_dir": "unused-paper-state", "base_url": "https://example.invalid",
+               "fee_rate": "0.0035"}
+
+        with (
+            mock.patch.object(cli, "build_config", return_value=cfg),
+            mock.patch.object(cli, "setup_logging"),
+            mock.patch.object(cli, "make_strategy", return_value=FixedWeights()),
+            mock.patch.object(cli, "BitpinClient", return_value=object()),
+            mock.patch.object(cli, "MarketCache", return_value=object()),
+            mock.patch.object(PaperBroker, "__init__", return_value=None),
+            mock.patch.object(Runner, "__init__", lambda instance, *a, **k: None),
+            mock.patch.object(cli, "make_risk", return_value=object()),
+            mock.patch.object(cli, "guard_paper_runner",
+                              side_effect=PaperOnlyRuntimeError("simulated guard rejection")),
+            mock.patch.object(cli, "run") as run,
+        ):
+            with self.assertRaises(SystemExit) as raised:
+                cli.cmd_paper(args)
+
+        self.assertEqual(raised.exception.code, cli.EXIT_CONFIG)
+        run.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
