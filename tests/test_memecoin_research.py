@@ -284,6 +284,40 @@ class MemecoinResearchCycleTests(unittest.TestCase):
                           row["token_risk"]["unknown_fields"])
             self.assertFalse(row["token_risk"]["order_authorized"])
 
+    def test_token_risk_status_totals_are_reported_without_clearing_unknowns(self):
+        unassessed = MemecoinResearchCycle(
+            FakeMarketData(), FakeRSS(), clock=lambda: 1000
+        ).run()
+        self.assertEqual(unassessed.token_risk_not_assessed_count, 2)
+        self.assertEqual(unassessed.token_risk_flagged_count, 0)
+        self.assertEqual(unassessed.token_risk_review_required_count, 0)
+        self.assertEqual(unassessed.token_risk_unavailable_count, 0)
+        self.assertEqual(unassessed.token_risk_no_flags_detected_count, 0)
+
+        flagged = MemecoinResearchCycle(
+            FakeMarketData(), FakeRSS(), clock=lambda: 1000,
+            token_risk_provider=lambda snapshot: {
+                "token_code": snapshot["symbol"].split("_", 1)[0],
+                "source_verified": True,
+                "source_url": "https://example.org/evidence",
+                "evidence_timestamp": 995,
+                "mint_authority": True,
+                "freeze_authority": False,
+                "blacklist_control": False,
+                "pause_control": False,
+                "upgradeable": False,
+                "owner_control": False,
+                "top_holder_pct": 1,
+                "top10_holder_pct": 10,
+            },
+        ).run()
+        self.assertEqual(flagged.token_risk_flagged_count, 2)
+        self.assertEqual(flagged.token_risk_not_assessed_count, 0)
+        self.assertEqual(flagged.token_risk_review_required_count, 0)
+        self.assertEqual(flagged.eligible_for_paper_count, 0)
+        self.assertTrue(all(not row["screening"].order_authorized
+                            for row in flagged.candidates))
+
     def test_malformed_token_risk_evidence_is_reported_without_aborting_research(self):
         report = MemecoinResearchCycle(
             FakeMarketData(), FakeRSS(), clock=lambda: 1000,
