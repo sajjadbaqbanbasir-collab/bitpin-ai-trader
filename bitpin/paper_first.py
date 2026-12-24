@@ -5,7 +5,8 @@ Call run_paper_cycle(runner) from a paper-first research workflow. The guard is
 re-evaluated immediately before each cycle so replacing the broker after wrapper
 construction cannot silently enable live execution.
 """
-from .broker import PaperBroker
+from .broker import LiveBroker, PaperBroker
+from .runner import Runner
 
 
 class PaperOnlyRuntimeError(RuntimeError):
@@ -14,6 +15,8 @@ class PaperOnlyRuntimeError(RuntimeError):
 
 def validate_paper_runner(runner):
     """Return None only for an actual PaperBroker in paper mode."""
+    if type(runner) is not Runner:
+        raise PaperOnlyRuntimeError("paper-first workflow requires the concrete bitpin.runner.Runner")
     broker = getattr(runner, "broker", None)
     mode = getattr(runner, "mode", None)
     if type(broker) is not PaperBroker:
