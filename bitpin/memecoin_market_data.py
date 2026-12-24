@@ -173,16 +173,24 @@ class BitpinReadOnlyMarketData:
                 matches, matches_status = (), "unavailable"
         rest_match_count = len(matches)
         rest_poll_status, rest_poll_trades = "not_configured", ()
+        rest_poll_new_count = 0
         if callable(self.trade_rest_poll_provider):
             try:
                 polled = self.trade_rest_poll_provider(symbol)
                 if isinstance(polled, dict):
                     polled = polled.get("results", polled.get("matches", ()))
                 rest_poll_trades = tuple(polled or ()) if isinstance(polled, (list, tuple)) else ()
-                rest_poll_status = "available" if rest_poll_trades else "empty"
+                baseline_unique = self._merge_trade_rows((), matches)
+                combined_unique = self._merge_trade_rows(baseline_unique, rest_poll_trades)
+                rest_poll_new_count = max(0, len(combined_unique) - len(baseline_unique))
+                rest_poll_status = (
+                    "new_trades" if rest_poll_new_count else
+                    "no_new_trades" if rest_poll_trades else "empty"
+                )
                 matches = self._merge_trade_rows(matches, rest_poll_trades)
             except Exception:
                 rest_poll_status, rest_poll_trades = "unavailable", ()
+                rest_poll_new_count = 0
         websocket_status, websocket_trades = "not_configured", ()
         if callable(self.trade_stream_provider):
             try:
@@ -221,6 +229,7 @@ class BitpinReadOnlyMarketData:
             "recent_trades": matches, "matches_status": matches_status,
             "matches_rest_count": rest_match_count,
             "matches_rest_poll_count": len(rest_poll_trades),
+            "matches_rest_poll_new_count": rest_poll_new_count,
             "matches_rest_poll_status": rest_poll_status,
             "matches_websocket_count": len(websocket_trades),
             "matches_websocket_status": websocket_status,
@@ -228,7 +237,7 @@ class BitpinReadOnlyMarketData:
             "depth_levels": self.depth_levels,
             "volume_status": "available" if quote_volume is not None else "unknown",
             "source": ("bitpin_public_rest+websocket" if websocket_trades
-                       else "bitpin_public_rest+rest_poll" if rest_poll_trades
+                       else "bitpin_public_rest+rest_poll" if rest_poll_new_count
                        else "bitpin_public_rest"),
             "execution_mode": "paper_only", "order_authorized": False,
         }
