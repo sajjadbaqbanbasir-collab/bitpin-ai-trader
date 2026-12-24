@@ -34,7 +34,8 @@ class MemecoinResearchCycle:
 
     def __init__(self, market_data, rss_researcher, clock=time.time,
                  quote_assets=("USDT",), screening_config=None,
-                 contract_risk_provider=None, max_symbols=None, candidate_bases=None):
+                 contract_risk_provider=None, max_symbols=None, candidate_bases=None,
+                 contract_evidence_verifier=None):
         if market_data is None or rss_researcher is None:
             raise ValueError("market_data and rss_researcher are required")
         quotes = tuple(str(q).upper() for q in quote_assets)
@@ -46,6 +47,7 @@ class MemecoinResearchCycle:
         self.quote_assets = frozenset(quotes)
         self.screening_config = screening_config or ScreeningConfig()
         self.contract_risk_provider = contract_risk_provider
+        self.contract_evidence_verifier = contract_evidence_verifier
         if max_symbols is not None and (isinstance(max_symbols, bool) or not isinstance(max_symbols, int) or max_symbols < 1):
             raise ValueError("max_symbols must be a positive integer or None")
         self.max_symbols = max_symbols
@@ -71,7 +73,8 @@ class MemecoinResearchCycle:
         if status != "clear":
             return "unknown" if status not in ("unavailable",) else "unavailable"
         return ("clear" if is_verified_bitpin_contract_evidence(
-            evidence, snapshot, now_ts
+            evidence, snapshot, now_ts,
+            trusted_verifier=self.contract_evidence_verifier
         ) else "unknown")
 
     def run(self, now=None):
