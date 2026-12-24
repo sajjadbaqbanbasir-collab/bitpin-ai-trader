@@ -67,8 +67,18 @@ def _analyze_one(rows, timeframe, now):
     seconds = _TIMEFRAMES[timeframe]
     raw = list(rows) if isinstance(rows, (list, tuple)) else []
     valid, invalid = [], 0
+    resolution_missing, resolution_mismatch = 0, 0
     for row in raw[:500]:
         if not isinstance(row, dict):
+            invalid += 1
+            continue
+        returned_resolution = row.get("resolution")
+        if returned_resolution in (None, ""):
+            resolution_missing += 1
+            invalid += 1
+            continue
+        if str(returned_resolution) != timeframe:
+            resolution_mismatch += 1
             invalid += 1
             continue
         stamp = _timestamp(row)
@@ -100,6 +110,8 @@ def _analyze_one(rows, timeframe, now):
         return {"status": "insufficient_data", "timeframe": timeframe,
                 "raw_count": len(raw), "closed_candle_count": 0,
                 "invalid_count": invalid, "duplicate_timestamp_count": duplicate_count,
+                "resolution_missing_count": resolution_missing,
+                "resolution_mismatch_count": resolution_mismatch,
                 "latest_candle_age_seconds": None}
     stamps = [item[0] for item in valid]
     closes = [float(item[1]["close"]) for item in valid]
@@ -115,13 +127,16 @@ def _analyze_one(rows, timeframe, now):
     max_interval = max(intervals, default=None)
     gap_limit = max(2, int(len(valid) * 0.05))
     quality_flags = []
+    if resolution_missing or resolution_mismatch:
+        quality_flags.append("candle_resolution_unverified")
     if latest_age > seconds * 2:
         quality_flags.append("latest_closed_candle_stale")
     if gaps > gap_limit:
         quality_flags.append("excessive_candle_gaps")
     if len(valid) < 50:
         quality_flags.append("insufficient_history")
-    status = ("stale" if "latest_closed_candle_stale" in quality_flags else
+    status = ("resolution_unverified" if "candle_resolution_unverified" in quality_flags else
+              "stale" if "latest_closed_candle_stale" in quality_flags else
               "gappy" if "excessive_candle_gaps" in quality_flags else
               "insufficient_history" if "insufficient_history" in quality_flags else "available")
     ema20, ema50 = _ema(closes, 20), _ema(closes, 50)
@@ -144,6 +159,8 @@ def _analyze_one(rows, timeframe, now):
         "status": status, "timeframe": timeframe,
         "raw_count": len(raw), "closed_candle_count": len(valid),
         "invalid_count": invalid, "duplicate_timestamp_count": duplicate_count,
+        "resolution_missing_count": resolution_missing,
+        "resolution_mismatch_count": resolution_mismatch,
         "quality_flags": quality_flags, "gap_count": gaps, "latest_candle_age_seconds": latest_age,
         # Cadence diagnostics distinguish sparse exchange activity from a timestamp /
         # response-window problem without inventing candles or changing eligibility.
