@@ -114,6 +114,19 @@ class BitpinReadOnlyMarketData:
             if source_ts is not None:
                 break
 
+        matches, matches_status = (), "unavailable"
+        matches_method = getattr(self.client, "matches", None)
+        if callable(matches_method):
+            try:
+                raw_matches = matches_method(symbol)
+                if isinstance(raw_matches, dict):
+                    raw_matches = raw_matches.get("results", raw_matches.get("matches", ()))
+                if isinstance(raw_matches, (list, tuple)):
+                    matches = tuple(raw_matches[:500])
+                    matches_status = "available" if matches else "empty"
+            except Exception:
+                matches, matches_status = (), "unavailable"
+
         return {
             "symbol": symbol, "base": base, "quote": quote,
             "observed_at": source_ts if source_ts is not None else fetched_at,
@@ -123,6 +136,9 @@ class BitpinReadOnlyMarketData:
             "quote_volume_24h": quote_volume,
             "bid_depth_quote": bid_depth, "ask_depth_quote": ask_depth,
             "best_bid": bid, "best_ask": ask, "mid_price": mid,
+            "bid_levels": tuple((str(p), str(q)) for p, q in book["bids"][:self.depth_levels]),
+            "ask_levels": tuple((str(p), str(q)) for p, q in book["asks"][:self.depth_levels]),
+            "recent_trades": matches, "matches_status": matches_status,
             "depth_levels": self.depth_levels,
             "volume_status": "available" if quote_volume is not None else "unknown",
             "source": "bitpin_public_rest",
