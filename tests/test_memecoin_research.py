@@ -1,0 +1,88 @@
+import unittest
+from types import SimpleNamespace
+from decimal import Decimal
+
+from bitpin.memecoin_research import MemecoinResearchCycle
+
+
+class FakeMarketData:
+    def __init__(self):
+        self.snapshots = []
+    def active_symbols(self):
+        return ("DOGE_USDT", "PEPE_USDT", "BTC_IRT", "SUSPENDED_USDT")
+    def candidate_snapshot(self, symbol):
+        self.snapshots.append(symbol)
+        if symbol == "PEPE_USDT":
+            return {
+                "symbol": symbol, "observed_at": 995, "fetched_at": 1000,
+                "spread_bps": Decimal("20"), "quote_volume_24h": None,
+                "bid_depth_quote": Decimal("10000"), "ask_depth_quote": Decimal("12000"),
+                "execution_mode": "paper_only", "order_authorized": False,
+            }
+        return {
+            "symbol": symbol, "observed_at": 995, "fetched_at": 1000,
+            "spread_bps": Decimal("20"), "quote_volume_24h": Decimal("50000"),
+            "bid_depth_quote": Decimal("10000"), "ask_depth_quote": Decimal("12000"),
+            "execution_mode": "paper_only", "order_authorized": False,
+        }
+
+
+class FakeRSS:
+    def __init__(self, ok=True, headline="Markets open with mixed trading"):
+        self.ok, self.headline = ok, headline
+    def research(self, now=None):
+        if not self.ok:
+            return SimpleNamespace(ok=False, degraded=True, status="unavailable",
+                                   mode="rss_only", fetched_at=now, items=())
+        return SimpleNamespace(ok=True, degraded=True, status="headlines_only",
+            mode="rss_only", fetched_at=now,
+            items=({"headline": self.headline, "published_at": now - 5},))
+
+
+class MemecoinResearchCycleTests(unittest.TestCase):
+    def test_scans_only_active_markets_in_configured_quote_assets(self):
+        market = FakeMarketData()
+        report = MemecoinResearchCycle(market, FakeRSS(), clock=lambda: 1000).run()
+        self.assertEqual(report.scanned_symbols, ("DOGE_USDT", "PEPE_USDT"))
+        self.assertEqual(tuple(market.snapshots), ("DOGE_USDT", "PEPE_USDT"))
+        self.assertFalse(report.order_authorized)
+        self.assertEqual(report.execution_mode, "paper_only")
+
+    def test_unknown_contract_risk_and_rss_only_never_auto_clear(self):
+        report = MemecoinResearchCycle(FakeMarketData(), FakeRSS(),
+                                       clock=lambda: 1000).run()
+        for row in report.candidates:
+            self.assertFalse(row["screening"].eligible_for_paper)
+            self.assertFalse(row["screening"].order_authorized)
+            self.assertEqual(row["contract_risk_status"], "unknown")
+            self.assertIn("contract_risk_unknown", row["screening"].reasons)
+            self.assertIn("rss_only_requires_manual_review", row["screening"].reasons)
+
+    def test_missing_quote_volume_is_explicit_and_fails_closed(self):
+        report = MemecoinResearchCycle(FakeMarketData(), FakeRSS(),
+                                       clock=lambda: 1000).run()
+        pepe = next(row for row in report.candidates if row["symbol"] == "PEPE_USDT")
+        self.assertEqual(pepe["quote_volume_status"], "unknown")
+        self.assertIn("quote_volume_unknown", pepe["screening"].reasons)
+        self.assertFalse(pepe["screening"].eligible_for_paper)
+
+    def test_high_impact_news_is_recorded_and_vetoes(self):
+        report = MemecoinResearchCycle(
+            FakeMarketData(),
+            FakeRSS(headline="Major exchange hacked; withdrawals suspended"),
+            clock=lambda: 1000).run()
+        self.assertEqual(report.news_status, "high")
+        for row in report.candidates:
+            self.assertIn("high_impact_news_risk", row["screening"].reasons)
+            self.assertFalse(row["screening"].eligible_for_paper)
+
+    def test_unavailable_news_fails_closed(self):
+        report = MemecoinResearchCycle(FakeMarketData(), FakeRSS(ok=False),
+                                       clock=lambda: 1000).run()
+        self.assertEqual(report.news_status, "severe")
+        for row in report.candidates:
+            self.assertFalse(row["screening"].eligible_for_paper)
+
+
+if __name__ == "__main__":
+    unittest.main()
