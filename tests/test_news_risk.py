@@ -47,5 +47,41 @@ class NewsRiskTests(unittest.TestCase):
             evaluate_news_risk([{"headline": "Exchange hacked"}], 1000)
 
 
+
+
+    def test_existing_newsbrief_contract_is_adapted_and_high_impact_blocks(self):
+        from types import SimpleNamespace
+        from bitpin.news_risk import evaluate_news_brief, screen_candidate_with_news
+        brief = SimpleNamespace(
+            ok=True, stale=False, degraded=False, fetched_at=1000,
+            items=[{"headline": "Major exchange hacked; withdrawals suspended",
+                    "time_hint": "1970-01-01"}],
+        )
+        risk = evaluate_news_brief(brief, 1000)
+        self.assertEqual(risk.status, "high")
+        result = screen_candidate_with_news({
+            "symbol": "DOGE_USDT", "observed_at": 990, "spread_bps": 20,
+            "quote_volume_24h": 100000, "bid_depth_quote": 10000,
+            "ask_depth_quote": 10000, "contract_risk_status": "clear",
+        }, {"DOGE_USDT"}, 1000, brief)
+        self.assertFalse(result.eligible_for_paper)
+        self.assertIn("high_impact_news_risk", result.reasons)
+
+    def test_missing_or_stale_news_brief_fails_closed(self):
+        from types import SimpleNamespace
+        from bitpin.news_risk import evaluate_news_brief, screen_candidate_with_news
+        self.assertEqual(evaluate_news_brief(None, 1000).risk_score, 100)
+        stale = SimpleNamespace(ok=True, stale=True, degraded=False, fetched_at=900,
+                                items=[])
+        self.assertEqual(evaluate_news_brief(stale, 1000).status, "severe")
+        result = screen_candidate_with_news({
+            "symbol": "DOGE_USDT", "observed_at": 990, "spread_bps": 20,
+            "quote_volume_24h": 100000, "bid_depth_quote": 10000,
+            "ask_depth_quote": 10000, "contract_risk_status": "clear",
+        }, {"DOGE_USDT"}, 1000, stale)
+        self.assertFalse(result.eligible_for_paper)
+        self.assertIn("high_impact_news_risk", result.reasons)
+
+
 if __name__ == "__main__":
     unittest.main()
