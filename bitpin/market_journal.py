@@ -337,7 +337,19 @@ class JsonlMarketJournal:
             info = os.fstat(fd)
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 65536:
                 raise JournalError("invalid rotation manifest file")
-            raw = os.read(fd, 65537)
+            # A regular-file read may legally return fewer bytes than requested.
+            # Read the declared size completely and reject truncation or growth.
+            chunks = []
+            remaining = info.st_size
+            while remaining:
+                chunk = os.read(fd, min(65536, remaining))
+                if not chunk:
+                    raise JournalError("truncated rotation manifest")
+                chunks.append(chunk)
+                remaining -= len(chunk)
+            if os.read(fd, 1):
+                raise JournalError("rotation manifest changed while being read")
+            raw = b"".join(chunks)
         finally:
             os.close(fd)
         try:
