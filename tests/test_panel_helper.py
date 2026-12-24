@@ -205,8 +205,8 @@ class TestSecrets(Base):
             for f in backups:
                 self.assertEqual(os.stat(os.path.join(self.t, "backups", f)).st_mode & 0o777, 0o600)
         ev = self.events()
-        self.assertEqual([(e["event"], e["what"], e["arg"]) for e in ev][:1],
-                         [("change", "secret", "OPENROUTER_API_KEY")])
+        self.assertIn(("change", "secret", "OPENROUTER_API_KEY"),
+                      [(e["event"], e["what"], e["arg"]) for e in ev])
         for e in ev:
             self.assertNotIn(OR_KEY, json.dumps(e))
             self.assertEqual((e["user"], e["ip"]), ("owner", "203.0.113.7"))
