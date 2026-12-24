@@ -36,16 +36,21 @@ class CandleResolutionAuditTests(unittest.TestCase):
 class CandidateMetadataAuditTests(unittest.TestCase):
     def test_currency_rows_match_candidate_code_without_emitting_raw_values(self):
         payload = [
-            {"code": "DOGE", "name": "Dogecoin", "networks": []},
-            {"code": "BTC", "name": "Bitcoin"},
+            {"currency": "DOGE", "name": "Dogecoin", "tradable": True, "precision": "8"},
+            {"currency": "BTC", "name": "Bitcoin", "tradable": True},
         ]
         result = audit.endpoint_report(
-            "/api/v1/mkt/currencies/", candidate_fields=("code",), payload=payload
+            "/api/v1/mkt/currencies/", candidate_fields=("currency",),
+            safe_fields=("currency", "name", "tradable"), payload=payload
         )
         self.assertEqual(len(result["candidate_items"]), 1)
         self.assertEqual(result["candidate_items"][0]["candidate_bases"], ["DOGE"])
-        self.assertIn("code", result["candidate_items"][0]["keys"])
-        self.assertNotIn("Dogecoin", str(result["candidate_items"][0]))
+        self.assertIn("currency", result["candidate_items"][0]["keys"])
+        self.assertEqual(
+            result["candidate_items"][0]["public_metadata"],
+            {"currency": "DOGE", "name": "Dogecoin", "tradable": True},
+        )
+        self.assertNotIn("precision", result["candidate_items"][0]["public_metadata"])
 
     def test_network_rows_match_nested_currency_code(self):
         payload = [
@@ -53,11 +58,16 @@ class CandidateMetadataAuditTests(unittest.TestCase):
             {"name": "Bitcoin network", "currency": {"code": "BTC"}, "can_deposit": True},
         ]
         result = audit.endpoint_report(
-            "/api/v1/mkt/networks/", candidate_fields=("currency",), payload=payload
+            "/api/v1/mkt/networks/", candidate_fields=("currency",),
+            safe_fields=("code", "title", "can_deposit", "can_withdraw"), payload=payload
         )
         self.assertEqual(len(result["candidate_items"]), 1)
         self.assertEqual(result["candidate_items"][0]["candidate_bases"], ["DOGE"])
-        self.assertNotIn("Dogecoin network", str(result["candidate_items"][0]))
+        self.assertEqual(
+            result["candidate_items"][0]["public_metadata"],
+            {"code": "DOGE", "title": "Dogecoin network", "can_deposit": True,
+             "can_withdraw": True},
+        )
 
 
 if __name__ == "__main__":
