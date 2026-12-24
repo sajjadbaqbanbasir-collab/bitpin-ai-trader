@@ -25,7 +25,7 @@ MEMECOIN_BASES = ["DOGE","SHIB","PEPE","BONK","FLOKI","WIF","TURBO","POPCAT","BR
 # below exposes no order methods and the client is constructed without credentials.
 PUBLIC_API_TIMEOUT = 5
 PUBLIC_API_RETRIES = 1
-PUBLIC_TRADE_STREAM_TIMEOUT = 3.0
+PUBLIC_TRADE_STREAM_TIMEOUT = 15.0
 
 
 class _PublicMarketClient:
@@ -66,30 +66,67 @@ def create_public_market_client():
     return _PublicMarketClient(client)
 
 
-def create_public_trade_stream():
-    """Create a bounded, unauthenticated public WebSocket trade reader."""
+def collect_public_trade_stream(client, quote_assets=("USDT",), max_symbols=12):
+    """Subscribe to selected public matches channels concurrently on one connection.
+
+    The official SDK's public matches channels need no API credentials. An outer
+    asyncio timeout also bounds connect/subscribe, not just waiting for a trade.
+    """
     try:
         import asyncio
-        from bitpin_sdk import AsyncBitpin
+        from bitpin_sdk import AsyncBitpin, Config
     except ImportError:
         return None
 
-    def fetch(symbol, timeout=PUBLIC_TRADE_STREAM_TIMEOUT):
-        async def collect_one():
-            # The outer timeout also bounds DNS/connect/subscribe, not just the
-            # SDK queue wait. Public matches channels do not require credentials.
-            async with AsyncBitpin() as stream:
-                return await asyncio.wait_for(
-                    stream.watch_trades(symbol, timeout=timeout),
-                    timeout=timeout + 5.0,
-                )
-        try:
-            return asyncio.run(collect_one())
-        except asyncio.TimeoutError:
-            raise TimeoutError("public trade WebSocket connection or subscription timed out") from None
+    try:
+        active = BitpinReadOnlyMarketData(client).active_symbols()
+        active_set = set(active)
+        quotes = tuple(sorted({str(q).upper() for q in quote_assets}))
+        selected = tuple(
+            f"{base}_{quote}"
+            for base in MEMECOIN_BASES
+            for quote in quotes
+            if f"{base}_{quote}" in active_set
+        )[:max_symbols]
+    except Exception:
+        return None
+    if not selected:
+        return None
 
-    return fetch
+    async def collect_all():
+        async with AsyncBitpin(Config()) as stream:
+            async def collect_one(symbol):
+                try:
+                    rows = await asyncio.wait_for(
+                        stream.watch_trades(symbol, timeout=PUBLIC_TRADE_STREAM_TIMEOUT),
+                        timeout=PUBLIC_TRADE_STREAM_TIMEOUT + 5.0,
+                    )
+                    rows = tuple(rows or ())
+                    return symbol, rows, ("available" if rows else "empty")
+                except asyncio.TimeoutError:
+                    return symbol, (), "timeout"
+                except Exception:
+                    return symbol, (), "unavailable"
 
+            return await asyncio.gather(*(collect_one(symbol) for symbol in selected))
+
+    try:
+        results = asyncio.run(asyncio.wait_for(
+            collect_all(), timeout=PUBLIC_TRADE_STREAM_TIMEOUT + 10.0
+        ))
+    except Exception:
+        results = [(symbol, (), "unavailable") for symbol in selected]
+    cache = {symbol: (status, rows) for symbol, rows, status in results}
+
+    def provider(symbol, timeout=None):
+        status, rows = cache.get(symbol, ("unavailable", ()))
+        if status == "timeout":
+            raise TimeoutError("no public trade update received within the stream window")
+        if status == "unavailable":
+            raise RuntimeError("public trade stream unavailable")
+        return rows
+
+    return provider
 
 def build_report(client, rss_researcher, quote_assets=("USDT",), depth_levels=10, now=None,
                  max_symbols=12, candidate_bases=MEMECOIN_BASES,
@@ -125,9 +162,12 @@ def main(argv=None):
     client = create_public_market_client()
     researcher = RSSOnlyResearcher()
     try:
-        stream_provider = create_public_trade_stream()
+        quotes = tuple(args.quotes or ("USDT",))
+        stream_provider = collect_public_trade_stream(
+            client, quote_assets=quotes, max_symbols=args.max_symbols
+        )
         report = build_report(
-            client, researcher, quote_assets=tuple(args.quotes or ("USDT",)),
+            client, researcher, quote_assets=quotes,
             depth_levels=args.depth_levels, now=time.time(),
             max_symbols=args.max_symbols,
             trade_stream_provider=stream_provider,
