@@ -84,6 +84,8 @@ class JournalReplayReader:
                 if raw == b"":
                     break
                 line_number += 1
+                if line_number > self.max_records:
+                    raise ReplayError("record count exceeds configured replay limit")
                 total_bytes += len(raw)
                 if total_bytes > self.max_bytes:
                     raise ReplayError("journal exceeds replay byte limit")
@@ -175,10 +177,14 @@ def _validate_record(record, line_number):
     if not math.isfinite(float(received)) or received <= 0:
         raise ReplayError("invalid received_at at line %d" % line_number)
     source_ts = record.get("source_timestamp")
-    if source_ts is not None and (isinstance(source_ts, bool) or
-            not isinstance(source_ts, (int, float)) or
-            not math.isfinite(float(source_ts)) or source_ts <= 0):
-        raise ReplayError("invalid source_timestamp at line %d" % line_number)
+    if source_ts is not None:
+        if isinstance(source_ts, bool):
+            raise ReplayError("invalid source_timestamp at line %d" % line_number)
+        if isinstance(source_ts, (int, float)):
+            if not math.isfinite(float(source_ts)) or source_ts <= 0:
+                raise ReplayError("invalid source_timestamp at line %d" % line_number)
+        elif not isinstance(source_ts, str) or not source_ts or len(source_ts) > 64:
+            raise ReplayError("invalid source_timestamp at line %d" % line_number)
     if not isinstance(record.get("payload"), dict):
         raise ReplayError("invalid payload at line %d" % line_number)
     if record["payload"].get("symbol") not in (None, record["symbol"]):
