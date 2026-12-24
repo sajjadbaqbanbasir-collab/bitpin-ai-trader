@@ -150,6 +150,7 @@ def _analyze_one(rows, timeframe, now):
         "first_candle_timestamp": stamps[0], "latest_candle_timestamp": stamps[-1],
         "expected_interval_seconds": seconds, "median_observed_interval_seconds": median_interval,
         "max_observed_interval_seconds": max_interval,
+        "median_cadence_ratio": (median_interval / seconds) if median_interval is not None else None,
         "last_close": closes[-1], "ema20": ema20, "ema50": ema50,
         "rsi14": rsi14, "atr14": atr14,
         "atr14_percent": (atr14 / closes[-1] * 100.0) if atr14 is not None and closes[-1] > 0 else None,
