@@ -2,6 +2,7 @@
 import os
 import sys
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -12,6 +13,7 @@ from bitpin.broker import LiveBroker, PaperBroker
 from bitpin.runner import Runner
 from bitpin.paper_first import PaperOnlyRuntimeError, guard_paper_runner, run_paper_cycle, validate_paper_runner
 from test_runner import FixedWeights, RunnerBase
+import scripts.run_bot as cli
 
 
 class FakeRunner:
@@ -147,6 +149,48 @@ class PaperFirstRealIntegrationTests(RunnerBase):
                          [("buy", "AAA_IRT"), ("buy", "BBB_IRT")])
         self.assertGreater(runner.broker.balances()["AAA"], 0)
         self.assertGreater(runner.broker.balances()["BBB"], 0)
+
+
+class PaperCliGuardIntegrationTests(unittest.TestCase):
+    def test_cmd_paper_installs_guard_before_shared_run_entrypoint(self):
+        args = SimpleNamespace(
+            brain=False, test_kimi_reply=None, test_kimi_news=None, dry_run=True,
+            reset_paper=False, log_level="ERROR", fill_through=None,
+            capital_irt=None, once=True, max_wait=0, kimi_config=None,
+        )
+        cfg = {"state_dir": "unused-paper-state", "base_url": "https://example.invalid",
+               "fee_rate": "0.0035"}
+        observed = {}
+
+        def runner_init(instance, strategy, supplied_broker, risk, config, state_dir, mode, **kwargs):
+            instance.broker = supplied_broker
+            instance.mode = mode
+            instance.run_once = lambda: {"status": "guarded-cycle"}
+
+        def fake_run(runner, run_args, state_dir, dry_run):
+            observed["runner"] = runner
+            observed["cycle_result"] = runner.run_once()
+            return 0
+
+        with (
+            mock.patch.object(cli, "build_config", return_value=cfg),
+            mock.patch.object(cli, "setup_logging"),
+            mock.patch.object(cli, "make_strategy", return_value=FixedWeights()),
+            mock.patch.object(cli, "BitpinClient", return_value=object()),
+            mock.patch.object(cli, "MarketCache", return_value=object()),
+            mock.patch.object(PaperBroker, "__init__", return_value=None),
+            mock.patch.object(Runner, "__init__", runner_init),
+            mock.patch.object(cli, "make_risk", return_value=object()),
+            mock.patch.object(cli, "run", side_effect=fake_run),
+            mock.patch.object(cli, "guard_paper_runner", wraps=guard_paper_runner) as guard,
+        ):
+            self.assertEqual(cli.cmd_paper(args), 0)
+
+        guard.assert_called_once()
+        self.assertIs(type(observed["runner"]), Runner)
+        self.assertIs(type(observed["runner"].broker), PaperBroker)
+        self.assertEqual(observed["runner"].mode, "paper")
+        self.assertEqual(observed["cycle_result"], {"status": "guarded-cycle"})
 
 
 if __name__ == "__main__":
