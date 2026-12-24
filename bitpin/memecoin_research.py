@@ -12,6 +12,7 @@ import time
 
 from .memecoin_policy import ScreeningConfig, screen_candidate
 from .news_risk import evaluate_rss_only_brief, apply_rss_only_news_risk
+from .market_integrity import analyze_market_integrity
 
 
 @dataclass(frozen=True)
@@ -85,13 +86,25 @@ class MemecoinResearchCycle:
                     reasons = tuple(screened.reasons) + ("quote_volume_unknown",)
                     screened = replace(screened, status="rejected", eligible_for_paper=False,
                                         reasons=reasons, order_authorized=False)
+                integrity = analyze_market_integrity(
+                    snapshot.get("recent_trades", ()),
+                    snapshot.get("bid_levels", ()),
+                    snapshot.get("ask_levels", ()),
+                    stamp,
+                )
+                public_snapshot = {
+                    key: value for key, value in snapshot.items()
+                    if key not in ("recent_trades", "bid_levels", "ask_levels")
+                }
+                integrity["source_status"] = snapshot.get("matches_status", "unavailable")
                 results.append({
                     "symbol": symbol,
-                    "snapshot": snapshot,
+                    "snapshot": public_snapshot,
                     "contract_risk_status": risk_status,
                     "quote_volume_status": "available" if volume_known else "unknown",
                     "screening": screened,
                     "news_risk": news_risk,
+                    "market_integrity": integrity,
                 })
             except Exception as exc:
                 errors.append({"symbol": symbol, "error": type(exc).__name__})
