@@ -2,6 +2,7 @@ import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 from bitpin.market_journal import JournalError, JsonlMarketJournal, make_journal_sink
 
