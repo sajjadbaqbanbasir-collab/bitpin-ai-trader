@@ -65,6 +65,7 @@ _SYM = r"[A-Z0-9]+_[A-Z0-9]+"
 _ALLOWED = [
     ("GET", re.compile(r"^/api/v1/mkt/markets/$")),
     ("GET", re.compile(r"^/api/v1/mkt/tickers/$")),
+    ("GET", re.compile(r"^/api/v1/mkt/candles/$")),
     ("GET", re.compile(r"^/api/v1/mkt/commissions/$")),
     ("GET", re.compile(r"^/api/v1/mth/orderbook/%s/$" % _SYM)),
     ("GET", re.compile(r"^/api/v1/mth/matches/%s/$" % _SYM)),
@@ -655,6 +656,25 @@ class BitpinClient:
 
     def tickers(self):
         return self._get_list("/api/v1/mkt/tickers/")
+
+    def candles(self, symbol, timeframe="1h", limit=120):
+        """Public OHLCV candles; timeframe and count are strictly bounded."""
+        symbol = _sym(symbol)
+        if timeframe not in ("1m", "5m", "15m", "30m", "1h", "3h", "4h", "6h", "1d", "1w", "1M"):
+            raise ValueError("unsupported candle timeframe")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+            raise ValueError("candle limit must be an integer from 1 to 500")
+        seconds = {"1m": 60, "5m": 300, "15m": 900, "30m": 1800,
+                   "1h": 3600, "3h": 10800, "4h": 14400, "6h": 21600,
+                   "1d": 86400, "1w": 604800, "1M": 2592000}[timeframe]
+        end = int(self._clock())
+        params = {"symbol": symbol, "res": timeframe,
+                  "from": end - limit * seconds, "to": end}
+        rows = self._call("GET", "/api/v1/mkt/candles/", params)
+        if not isinstance(rows, list):
+            raise BitpinAPIError(200, "bad_response", rows,
+                                 "unexpected candle response from Bitpin")
+        return rows[-limit:]
 
     def commissions(self):
         return self._get_list("/api/v1/mkt/commissions/")
