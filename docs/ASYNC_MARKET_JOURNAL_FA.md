@@ -21,7 +21,7 @@ sink = make_async_journal_sink(
 - صف محدود است؛ هیچ رشد نامحدود حافظه‌ای وجود ندارد.
 - callback مسدود نمی‌شود؛ اگر صف پر باشد، `submit` فوراً `JournalError` می‌دهد.
 - overflow به‌صورت دائمی sink را ناسالم می‌کند؛ Collector باید چرخه را degraded بداند و از داده ناقص برای تصمیم استفاده نکند.
-- خطای نوشتن دیسک نیز در وضعیت sink ثبت می‌شود و از `flush` یا `close` به caller منتقل می‌شود.
+- خطای نوشتن دیسک نیز در وضعیت sink ثبت می‌شود و از `flush` یا `close` به caller منتقل می‌شود. `flush(timeout=...)` نیز برای انتظار محدود استفاده می‌شود و در صورت تمام‌شدن مهلت، `JournalError` می‌دهد؛ بدون timeout همچنان ممکن است تا پایان عملیات دیسک منتظر بماند.
 - پس از خطا، رویدادهای صف‌شده‌ای که هنوز نوشته نشده‌اند عمداً کنار گذاشته می‌شوند؛ شمارنده accepted و written تفاوت را نشان می‌دهد.
 - فقط یک worker به فایل می‌نویسد تا ترتیب صف حفظ شود.
 
@@ -39,6 +39,6 @@ finally:
 
 ## پایش
 
-`sink.snapshot()` این مقادیر را برمی‌گرداند: `healthy`, `queue_depth`, `queue_capacity`, `accepted`, `written`, `overflows`, `failed`. اختلاف accepted و written، پس از flush/close، نشان‌دهنده رویدادهای ذخیره‌نشده است.
+`sink.snapshot()` این مقادیر را برمی‌گرداند: `healthy`, `queue_depth`, `queue_capacity`, `accepted`, `written`, `overflows`, `failed`. اختلاف accepted و written، پس از flush/close، نشان‌دهنده رویدادهای ذخیره‌نشده است. `flush(timeout=5)` برای پایش بدون انتظار نامحدود مناسب است؛ timeout به معنی توقف نوشتن نیست و worker ممکن است همچنان مشغول تکمیل عملیات باشد.
 
 این قابلیت فقط برای ثبت داده عمومی و پژوهش است؛ `execution_mode=paper_only` و `order_authorized=false`. سالم بودن صف یا ژورنال هیچ مجوز معامله‌ای صادر نمی‌کند.
