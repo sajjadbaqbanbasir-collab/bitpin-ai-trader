@@ -64,7 +64,7 @@ class WalkForwardEvaluationTests(unittest.TestCase):
     def test_fitter_receives_only_selected_training_rows(self):
         def fitter(train_panel, fold):
             self.assertEqual(list(train_panel.ts),
-                             [1000 + i for i in fold["train_indices"]])
+                             [1000 + i * 86400 for i in fold["train_indices"]])
             return ConstantStrategy()
         evaluate_walk_forward(
             make_panel(), fitter, train_size=8, test_size=3,
