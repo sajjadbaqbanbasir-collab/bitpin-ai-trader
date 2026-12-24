@@ -47,7 +47,6 @@ class MemecoinResearchCLITests(unittest.TestCase):
         self.assertTrue(all(call in ("markets", "tickers") or
                             call[0] in ("orderbook", "matches")
                             for call in client.calls))
-        self.assertFalse(any("order" in str(call).lower() for call in client.calls))
 
     def test_unknown_contract_risk_stays_blocked_in_read_only_report(self):
         report = build_report(PublicOnlyClient(), QuietRSS(), now=1000)
