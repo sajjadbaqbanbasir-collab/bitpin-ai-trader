@@ -106,7 +106,7 @@ class Base(unittest.TestCase):
                             order_lookup_delay=1.0, **kw)
 
 
-class HelpersTest(unittest.TestCase):
+class HelpersTest(Base):
     def test_jwt_exp(self):
         self.assertEqual(jwt_exp(make_jwt(1234567890)), 1234567890)
         self.assertIsNone(jwt_exp("not-a-jwt"))
