@@ -7,6 +7,7 @@ report. Contract-risk status remains unknown until a separately audited provider
 is configured; no candidate is auto-cleared on RSS-only news.
 """
 from dataclasses import dataclass, replace
+import math
 from typing import Any, Dict, Iterable, Optional, Tuple
 import time
 
@@ -80,7 +81,13 @@ class MemecoinResearchCycle:
     def run(self, now=None):
         stamp = self.clock() if now is None else now
         if isinstance(stamp, bool) or not isinstance(stamp, (int, float)):
-            raise ValueError("now must be a Unix timestamp")
+            raise ValueError("now must be a positive finite Unix timestamp")
+        try:
+            stamp = float(stamp)
+        except (OverflowError, TypeError, ValueError):
+            raise ValueError("now must be a positive finite Unix timestamp")
+        if not math.isfinite(stamp) or stamp <= 0:
+            raise ValueError("now must be a positive finite Unix timestamp")
         active = tuple(self.market_data.active_symbols())
         selected = tuple(s for s in active
                          if isinstance(s, str) and s.rsplit("_", 1)[-1].upper() in self.quote_assets)
