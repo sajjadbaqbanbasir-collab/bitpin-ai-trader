@@ -63,13 +63,13 @@ class MarketJournalTests(unittest.TestCase):
 
     def test_malformed_middle_line_fails_closed(self):
         with open(self.path, "wb") as handle:
-            handle.write(b'{"schema_version":1}\\nnot-json\\n{"schema_version":1}\\n')
+            handle.write(b'{"schema_version":1}\nnot-json\n{"schema_version":1}\n')
         with self.assertRaises(JournalError):
             self.make_journal()
 
     def test_wrong_schema_fails_closed(self):
         with open(self.path, "w", encoding="utf-8") as handle:
-            handle.write('{"schema_version":99}\\n')
+            handle.write('{"schema_version":99}\n')
         with self.assertRaises(JournalError):
             self.make_journal()
 
