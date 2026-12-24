@@ -211,5 +211,35 @@ class MarketReplayTests(unittest.TestCase):
             MultiJournalReplayReader([other, self.path], max_records=1).read()
 
 
+    def test_replays_real_rotated_journal_segments_oldest_to_newest(self):
+        values = iter(float(1700000000 + index) for index in range(20))
+        rotated_path = os.path.join(self.temp.name, "rotated.jsonl")
+        journal = JsonlMarketJournal(
+            rotated_path, max_bytes=1024, max_files=3,
+            max_record_bytes=512, clock=lambda: next(values))
+        for index in range(12):
+            journal.append({
+                "kind": "websocket_public_trade",
+                "payload": {
+                    "symbol": "DOGE_USDT",
+                    "id": "rotated-%d" % index,
+                    "price": "0.12",
+                    "amount": "5",
+                },
+            })
+
+        # The writer retains at most the current segment and two rotated files.
+        paths = [rotated_path + ".2", rotated_path + ".1", rotated_path]
+        existing = [path for path in paths if os.path.exists(path)]
+        self.assertGreaterEqual(len(existing), 2)
+        result = MultiJournalReplayReader(existing).read()
+        replayed_ids = [row["payload"]["id"] for row in result.events]
+        self.assertEqual(replayed_ids, sorted(
+            replayed_ids, key=lambda value: int(value.rsplit("-", 1)[1])))
+        self.assertLessEqual(result.records_read, 12)
+        self.assertFalse(result.order_authorized)
+        self.assertEqual(result.execution_mode, "paper_only")
+
+
 if __name__ == "__main__":
     unittest.main()
