@@ -6,7 +6,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from scripts.memecoin_research import build_report, _PublicMarketClient, MEMECOIN_BASES
+from scripts.memecoin_research import (build_report, _PublicMarketClient, MEMECOIN_BASES,\n                                      rank_active_memecoin_symbols, _trade_timestamp)
 
 
 class PublicOnlyClient:
@@ -70,6 +70,42 @@ class MemecoinResearchCLITests(unittest.TestCase):
         self.assertTrue(all(call in ("markets", "tickers") or
                             call[0] in ("orderbook", "matches")
                             for call in client.calls))
+
+    def test_active_symbol_ranking_prioritizes_fresh_public_trade_activity(self):
+        class ActivityClient(PublicOnlyClient):
+            def markets(self):
+                return [
+                    {"symbol": symbol, "tradable": True}
+                    for symbol in ("DOGE_USDT", "SHIB_USDT", "PEPE_USDT", "BONK_USDT")
+                ]
+
+            def matches(self, symbol):
+                rows = {
+                    "DOGE_USDT": [
+                        {"time": 9998}, {"time": 9997},
+                    ],
+                    "SHIB_USDT": [{"time": 9999}],
+                    "PEPE_USDT": [{"time": 1000}],
+                    "BONK_USDT": [{"time": 9999}, {"time": 9998}, {"time": 9997}],
+                }
+                return rows.get(symbol, [])
+
+        ranked = rank_active_memecoin_symbols(
+            ActivityClient(), now=10000, max_symbols=4,
+            candidate_bases=("DOGE", "SHIB", "PEPE", "BONK"),
+        )
+        self.assertEqual(
+            ranked, ("BONK_USDT", "DOGE_USDT", "SHIB_USDT", "PEPE_USDT")
+        )
+
+    def test_trade_timestamp_accepts_epoch_milliseconds_and_iso8601(self):
+        self.assertEqual(_trade_timestamp({"time": 1700000000000}), 1700000000.0)
+        self.assertEqual(
+            _trade_timestamp({"timestamp": "2026-12-24T20:37:39.000Z"}),
+            1798144659.0,
+        )
+        self.assertIsNone(_trade_timestamp({"time": "not-a-time"}))
+        self.assertIsNone(_trade_timestamp({"time": True}))
 
     def test_default_candidate_universe_is_curated_meme_assets(self):
         self.assertIn("DOGE", MEMECOIN_BASES)
