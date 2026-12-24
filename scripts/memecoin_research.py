@@ -102,7 +102,8 @@ def collect_public_trade_stream(client, quote_assets=("USDT",), max_symbols=12):
                         timeout=PUBLIC_TRADE_STREAM_TIMEOUT + 5.0,
                     )
                     rows = tuple(rows or ())
-                    return symbol, rows, ("available" if rows else "empty")
+                    status = "available" if rows else "empty"
+                    return symbol, rows, status, ""
                 except asyncio.TimeoutError as exc:
                     return symbol, (), "timeout", f"{type(exc).__name__}: {str(exc)[:160]}"
                 except Exception as exc:
