@@ -111,8 +111,8 @@ def _analyze_one(rows, timeframe, now):
                if right - left > seconds * 1.5)
     gap_limit = max(2, int(len(valid) * 0.05))
     status = ("stale" if latest_age > seconds * 2 else
-              "insufficient_history" if len(valid) < 50 else
-              "gappy" if gaps > gap_limit else "available")
+              "gappy" if gaps > gap_limit else
+              "insufficient_history" if len(valid) < 50 else "available")
     ema20, ema50 = _ema(closes, 20), _ema(closes, 50)
     rsi14 = _rsi(closes, 14)
     atr14 = None
