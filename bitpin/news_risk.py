@@ -30,7 +30,7 @@ _RULES = {
         "صرافی هک", "هک صرافی", "توقف برداشت", "سرقت دارایی",
     ),
     "protocol_or_security_incident": (
-        "protocol exploit", "bridge exploit", "smart contract exploit", "security breach",
+        "protocol exploit", "bridge exploit", "smart contract exploit", "smart contract vulnerability", "protocol vulnerability", "security breach",
         "هک قرارداد", "اکسپلویت قرارداد هوشمند",
     ),
     "regulatory_shock": (
