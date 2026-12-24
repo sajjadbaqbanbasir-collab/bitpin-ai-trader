@@ -1,5 +1,12 @@
 # گزارش ممیزی مسیر اجرا و ایمنی — 2026-12-24
 
+
+### ممیزی تطبیق رزولوشن و cadence کندل‌ها
+- ممیزی عمومی read-only اکنون برای 1m، 5m و 1h، رزولوشن درخواستی و مقادیر واقعی فیلد `resolution` برگشتی را جداگانه ثبت می‌کند.
+- فاصله میانه/بیشینه timestampها، نسبت cadence مشاهده‌شده به فاصله مورد انتظار و تعداد فاصله‌های بزرگ‌تر از 1.5 برابر نیز ثبت می‌شود.
+- این diagnostics کمک می‌کند fallback رزولوشن یا داده sparse تشخیص داده شود؛ cadence غیرعادی به‌تنهایی علت را اثبات نمی‌کند.
+- نبود فیلد resolution به معنی تأیید رزولوشن نیست. هیچ کندل مصنوعی ساخته نمی‌شود و این ممیزی Paper eligibility یا مجوز سفارش را تغییر نمی‌دهد.
+
 ## دامنه
 بازبینی ایستا روی شاخه `feature/memecoin-intelligence-paper-first` انجام شد. فایل‌های اصلی بررسی‌شده: `bitpin/runner.py`، `bitpin/news.py`، `bitpin/news_feeds.py`، `bitpin/news_risk.py`، `bitpin/memecoin_policy.py`، `bitpin/broker.py` و `bitpin/api.py`.
 
