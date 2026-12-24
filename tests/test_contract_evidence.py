@@ -46,7 +46,7 @@ class ContractEvidenceTests(unittest.TestCase):
             trusted_verifier=broken_verifier
         ))
 
-    def test_bare_clear_string_is_not_evidence:
+    def test_bare_clear_string_is_not_evidence(self):
         self.assertFalse(is_verified_bitpin_contract_evidence("clear", self.snapshot, 1100))
 
     def test_missing_provenance_fields_fail_closed(self):
