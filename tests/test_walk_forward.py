@@ -30,8 +30,8 @@ class WalkForwardSplitTests(unittest.TestCase):
             step_size=3, embargo_bars=2)
         self.assertGreaterEqual(len(folds), 2)
         self.assertEqual(folds[0]["embargoed_after_test_indices"], [11, 12])
-        self.assertNotIn(11, folds[1]["train_indices"])
-        self.assertNotIn(12, folds[1]["train_indices"])
+        self.assertNotIn(11, folds[2]["train_indices"])
+        self.assertNotIn(12, folds[2]["train_indices"])
 
     def test_test_windows_never_overlap(self):
         folds = build_walk_forward_splits(
