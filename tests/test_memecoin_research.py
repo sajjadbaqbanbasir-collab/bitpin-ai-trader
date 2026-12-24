@@ -300,6 +300,22 @@ class MemecoinResearchCycleTests(unittest.TestCase):
             self.assertFalse(row["token_risk"]["order_authorized"])
             self.assertFalse(row["screening"].order_authorized)
 
+    def test_non_mapping_token_risk_evidence_is_reported_without_aborting_research(self):
+        report = MemecoinResearchCycle(
+            FakeMarketData(), FakeRSS(), clock=lambda: 1000,
+            token_risk_provider=lambda snapshot: ["untrusted", "payload"],
+        ).run()
+        self.assertEqual(report.screened_count, 2)
+        for row in report.candidates:
+            self.assertEqual(row["token_risk"]["status"], "review_required")
+            self.assertIn(
+                "evidence_missing_or_invalid",
+                row["token_risk"]["findings"],
+            )
+            self.assertFalse(row["token_risk"]["evidence_valid"])
+            self.assertFalse(row["token_risk"]["order_authorized"])
+            self.assertFalse(row["screening"].order_authorized)
+
     def test_token_risk_provider_exception_is_reported_without_aborting_research(self):
         def broken_provider(snapshot):
             raise RuntimeError("provider unavailable")
