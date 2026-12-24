@@ -1,0 +1,97 @@
+import json
+import os
+import tempfile
+import unittest
+
+from bitpin.market_journal import JsonlMarketJournal
+from bitpin.market_replay import JournalReplayReader, ReplayError
+
+
+class MarketReplayTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.temp.name, "market.jsonl")
+        self.journal = JsonlMarketJournal(
+            self.path, clock=lambda: 1700000000.0)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def append_trade(self, trade_id="trade-1", symbol="DOGE_USDT", timestamp=1699999999):
+        return self.journal.append({
+            "kind": "websocket_public_trade",
+            "payload": {
+                "symbol": symbol, "id": trade_id, "side": "buy",
+                "price": "0.12", "amount": "5", "timestamp": timestamp,
+            },
+        })
+
+    def test_reads_records_and_deduplicates_public_trade_ids(self):
+        self.append_trade("same-trade")
+        self.append_trade("same-trade")
+        self.append_trade("other-trade")
+        result = JournalReplayReader(self.path).read()
+        self.assertEqual(result.records_read, 3)
+        self.assertEqual(len(result.events), 2)
+        self.assertEqual(result.duplicate_trade_records, 1)
+        self.assertEqual(result.continuity, "unknown")
+        self.assertEqual(result.execution_mode, "paper_only")
+        self.assertFalse(result.order_authorized)
+
+    def test_symbol_filter_is_applied_after_validation(self):
+        self.append_trade("doge", "DOGE_USDT")
+        self.append_trade("pepe", "PEPE_USDT")
+        result = JournalReplayReader(self.path, symbol="PEPE_USDT").read()
+        self.assertEqual(len(result.events), 1)
+        self.assertEqual(result.events[0]["symbol"], "PEPE_USDT")
+        self.assertEqual(result.records_read, 2)
+
+    def test_rejects_incomplete_final_line_without_repair(self):
+        self.append_trade()
+        with open(self.path, "ab") as handle:
+            handle.write(b'{"schema_version":1')
+        with self.assertRaises(ReplayError):
+            JournalReplayReader(self.path).read()
+        with open(self.path, "rb") as handle:
+            self.assertTrue(handle.read().endswith(b'{"schema_version":1'))
+
+    def test_rejects_duplicate_event_ids(self):
+        self.append_trade()
+        with open(self.path, "r", encoding="utf-8") as handle:
+            row = json.loads(handle.readline())
+        with open(self.path, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(row) + "\\n")
+        with self.assertRaises(ReplayError):
+            JournalReplayReader(self.path).read()
+
+    def test_rejects_untrusted_source_and_bad_schema(self):
+        self.append_trade()
+        with open(self.path, "r", encoding="utf-8") as handle:
+            row = json.loads(handle.readline())
+        row["source"] = "untrusted"
+        with open(self.path, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(row) + "\\n")
+        with self.assertRaises(ReplayError):
+            JournalReplayReader(self.path).read()
+
+    def test_rejects_out_of_order_receive_timestamps(self):
+        values = iter((1700000002.0, 1700000001.0))
+        journal = JsonlMarketJournal(
+            self.path, clock=lambda: next(values))
+        for trade_id in ("one", "two"):
+            journal.append({
+                "kind": "websocket_public_trade",
+                "payload": {"symbol": "DOGE_USDT", "id": trade_id, "price": "1"},
+            })
+        with self.assertRaises(ReplayError):
+            JournalReplayReader(self.path).read()
+
+    def test_enforces_total_record_limit_even_with_symbol_filter(self):
+        self.append_trade("one", "DOGE_USDT")
+        self.append_trade("two", "PEPE_USDT")
+        with self.assertRaises(ReplayError):
+            JournalReplayReader(self.path, max_records=1, symbol="DOGE_USDT").read()
+
+
+if __name__ == "__main__":
+    unittest.main()
