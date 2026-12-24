@@ -16,7 +16,7 @@ def validate_paper_runner(runner):
     """Return None only for an actual PaperBroker in paper mode."""
     broker = getattr(runner, "broker", None)
     mode = getattr(runner, "mode", None)
-    if not isinstance(broker, PaperBroker):
+    if type(broker) is not PaperBroker:
         raise PaperOnlyRuntimeError(
             "paper-first workflow requires bitpin.broker.PaperBroker; "
             "live, base, missing, and duck-typed brokers are rejected"
