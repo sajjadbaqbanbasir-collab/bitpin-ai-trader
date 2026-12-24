@@ -30,6 +30,8 @@ PUBLIC_TRADE_STREAM_TIMEOUT = 45.0
 # The official SDK exposes a dedicated market domain; probe its public WS
 # endpoint independently from the org-domain REST client.
 PUBLIC_WS_DOMAIN = "market"
+PUBLIC_REST_POLL_ROUNDS = 3
+PUBLIC_REST_POLL_INTERVAL = 5.0
 
 
 class _PublicMarketClient:
@@ -365,14 +367,52 @@ def collect_public_trade_stream(client, quote_assets=("USDT",), max_symbols=12):
     provider.selection_diagnostics = tuple(selection_diagnostics)
     return provider
 
+def collect_public_rest_poll(client, selected_symbols, rounds=PUBLIC_REST_POLL_ROUNDS,
+                             interval=PUBLIC_REST_POLL_INTERVAL, sleep=time.sleep):
+    """Poll one top-ranked market a few times via public REST, within rate limits."""
+    selected = tuple(selected_symbols or ())
+    if not selected:
+        return None
+    if isinstance(rounds, bool) or not isinstance(rounds, int) or not 1 <= rounds <= 3:
+        raise ValueError("REST poll rounds must be between 1 and 3")
+    if isinstance(interval, bool) or not isinstance(interval, (int, float)) or not 1 <= interval <= 30:
+        raise ValueError("REST poll interval must be between 1 and 30 seconds")
+    symbol = selected[0]
+    rows, statuses, errors = (), [], []
+    for index in range(rounds):
+        try:
+            raw = client.matches(symbol)
+            if isinstance(raw, dict):
+                raw = raw.get("results", raw.get("matches", ()))
+            batch = tuple(raw or ()) if isinstance(raw, (list, tuple)) else ()
+            rows = BitpinReadOnlyMarketData._merge_trade_rows(rows, batch)
+            statuses.append("ok" if batch else "empty")
+        except Exception as exc:
+            statuses.append("error")
+            errors.append(f"{type(exc).__name__}: {str(exc)[:120]}")
+        if index + 1 < rounds:
+            sleep(float(interval))
+    provider = lambda requested: rows if requested == symbol else ()
+    provider.selected_symbol = symbol
+    provider.diagnostics = {
+        "symbol": symbol, "rounds_attempted": rounds,
+        "rounds_ok": sum(status == "ok" for status in statuses),
+        "round_statuses": statuses, "unique_trade_count": len(rows),
+        "error": "; ".join(errors)[:240],
+        "purpose": "read_only_freshness_observation_not_a_trading_signal",
+    }
+    return provider
+
+
 def build_report(client, rss_researcher, quote_assets=("USDT",), depth_levels=10, now=None,
                  max_symbols=12, candidate_bases=MEMECOIN_BASES,
-                 trade_stream_provider=None):
+                 trade_stream_provider=None, trade_rest_poll_provider=None):
     """Build a report using injected public-data dependencies (no credentials)."""
     market_data = BitpinReadOnlyMarketData(
         client, depth_levels=depth_levels,
         trade_stream_provider=trade_stream_provider,
         trade_stream_timeout=PUBLIC_TRADE_STREAM_TIMEOUT,
+        trade_rest_poll_provider=trade_rest_poll_provider,
     )
     cycle = MemecoinResearchCycle(
         market_data, rss_researcher, quote_assets=quote_assets,
@@ -403,15 +443,17 @@ def main(argv=None):
         stream_provider = collect_public_trade_stream(
             client, quote_assets=quotes, max_symbols=args.max_symbols
         )
+        selected_symbols = tuple(getattr(stream_provider, "selected_symbols", ()))
         ranked_bases = tuple(
-            symbol.rsplit("_", 1)[0]
-            for symbol in getattr(stream_provider, "selected_symbols", ())
+            symbol.rsplit("_", 1)[0] for symbol in selected_symbols
         ) or MEMECOIN_BASES
+        rest_poll_provider = collect_public_rest_poll(client, selected_symbols)
         report = build_report(
             client, researcher, quote_assets=quotes,
             depth_levels=args.depth_levels, now=time.time(),
             max_symbols=args.max_symbols, candidate_bases=ranked_bases,
             trade_stream_provider=stream_provider,
+            trade_rest_poll_provider=rest_poll_provider,
         )
         payload = asdict(report)
         payload["collection_selection"] = {
@@ -426,6 +468,7 @@ def main(argv=None):
             "ranking_diagnostics": list(
                 getattr(stream_provider, "selection_diagnostics", ())
             ),
+            "rest_polling": getattr(rest_poll_provider, "diagnostics", None),
         }
         print(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
         return 0 if report.status == "completed_with_candidates" else 2
