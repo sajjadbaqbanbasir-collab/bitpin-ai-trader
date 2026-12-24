@@ -107,8 +107,12 @@ def _analyze_one(rows, timeframe, now):
     lows = [float(item[1]["low"]) for item in valid]
     volumes = [float(item[1]["volume"]) for item in valid]
     latest_age = now - stamps[-1]
-    status = "stale" if latest_age > seconds * 2 else (
-        "insufficient_history" if len(valid) < 50 else "available")
+    gaps = sum(1 for left, right in zip(stamps, stamps[1:])
+               if right - left > seconds * 1.5)
+    gap_limit = max(2, int(len(valid) * 0.05))
+    status = ("stale" if latest_age > seconds * 2 else
+              "insufficient_history" if len(valid) < 50 else
+              "gappy" if gaps > gap_limit else "available")
     ema20, ema50 = _ema(closes, 20), _ema(closes, 50)
     rsi14 = _rsi(closes, 14)
     atr14 = None
@@ -125,8 +129,6 @@ def _analyze_one(rows, timeframe, now):
     if ema20 is not None and ema50 is not None:
         trend = ("bullish" if closes[-1] > ema20 > ema50 else
                  "bearish" if closes[-1] < ema20 < ema50 else "mixed")
-    gaps = sum(1 for left, right in zip(stamps, stamps[1:])
-               if right - left > seconds * 1.5)
     return {
         "status": status, "timeframe": timeframe,
         "raw_count": len(raw), "closed_candle_count": len(valid),
@@ -137,6 +139,7 @@ def _analyze_one(rows, timeframe, now):
         "atr14_percent": (atr14 / closes[-1] * 100.0) if atr14 is not None and closes[-1] > 0 else None,
         "trend": trend, "volume_last": volumes[-1],
         "volume_mean_20": sum(volumes[-20:]) / min(20, len(volumes)),
+        "volume_semantics": "raw_exchange_candle_volume_unit_unverified",
     }
 
 
