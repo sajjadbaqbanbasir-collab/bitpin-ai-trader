@@ -60,6 +60,7 @@ class JsonlMarketJournal:
         self.recovery_status = "not_checked"
         self._lock = threading.RLock()
         self._validate_parent()
+        self._recover_rotation_transaction()
         self._recover_and_validate_existing()
 
     def _validate_parent(self):
@@ -219,6 +220,180 @@ class JsonlMarketJournal:
             raise JournalError("cannot fsync journal parent directory: %s" %
                                type(exc).__name__)
 
+    def _transaction_manifest_path(self):
+        return self.path + ".rotation-manifest.json"
+
+    def _sync_transaction_directory(self):
+        if os.name != "posix":
+            return
+        flags = os.O_RDONLY
+        if hasattr(os, "O_DIRECTORY"):
+            flags |= os.O_DIRECTORY
+        directory_fd = os.open(os.path.dirname(self.path), flags)
+        try:
+            if not stat.S_ISDIR(os.fstat(directory_fd).st_mode):
+                raise JournalError("journal parent is not a directory")
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+
+    def _write_transaction_file(self, destination, data):
+        temporary = destination + ".tmp." + uuid.uuid4().hex
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        fd = os.open(temporary, flags, 0o600)
+        try:
+            view = memoryview(data)
+            offset = 0
+            while offset < len(view):
+                written = os.write(fd, view[offset:])
+                if written <= 0:
+                    raise JournalError("short transaction metadata write")
+                offset += written
+            os.fsync(fd)
+        except Exception:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+            raise
+        finally:
+            os.close(fd)
+        os.replace(temporary, destination)
+        self._sync_transaction_directory()
+
+    def _copy_transaction_segment(self, source, destination):
+        source_flags = os.O_RDONLY
+        if hasattr(os, "O_NOFOLLOW"):
+            source_flags |= os.O_NOFOLLOW
+        source_fd = os.open(source, source_flags)
+        try:
+            info = os.fstat(source_fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise JournalError("rotation source must be a single-link regular file")
+            if info.st_size > self.max_bytes:
+                raise JournalError("rotation source exceeds configured max_bytes")
+            chunks = []
+            remaining = self.max_bytes + 1
+            while remaining:
+                chunk = os.read(source_fd, min(65536, remaining))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                remaining -= len(chunk)
+            data = b"".join(chunks)
+            if len(data) > self.max_bytes:
+                raise JournalError("rotation source exceeds configured max_bytes")
+        finally:
+            os.close(source_fd)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        destination_fd = os.open(destination, flags, 0o600)
+        try:
+            view = memoryview(data)
+            offset = 0
+            while offset < len(view):
+                written = os.write(destination_fd, view[offset:])
+                if written <= 0:
+                    raise JournalError("short rotation backup write")
+                offset += written
+            os.fsync(destination_fd)
+        finally:
+            os.close(destination_fd)
+
+    def _load_rotation_manifest(self):
+        path = self._transaction_manifest_path()
+        flags = os.O_RDONLY
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        try:
+            fd = os.open(path, flags)
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            raise JournalError("cannot safely open rotation manifest: %s" %
+                               type(exc).__name__)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 65536:
+                raise JournalError("invalid rotation manifest file")
+            raw = os.read(fd, 65537)
+        finally:
+            os.close(fd)
+        try:
+            manifest = json.loads(raw.decode("utf-8"))
+        except Exception:
+            raise JournalError("malformed rotation manifest; refusing journal writes")
+        if not isinstance(manifest, dict) or manifest.get("version") != 1:
+            raise JournalError("unsupported rotation manifest; refusing journal writes")
+        if manifest.get("state") not in ("prepared", "committed"):
+            raise JournalError("invalid rotation transaction state")
+        transaction_id = manifest.get("transaction_id")
+        entries = manifest.get("entries")
+        if (not isinstance(transaction_id, str) or
+                not re.match(r"^[0-9a-f]{32}$", transaction_id) or
+                not isinstance(entries, list) or len(entries) != self.max_files):
+            raise JournalError("invalid rotation manifest structure")
+        expected = [self.path] + [self.path + "." + str(i)
+                                  for i in range(1, self.max_files)]
+        for index, entry in enumerate(entries):
+            if not isinstance(entry, dict) or entry.get("destination") != expected[index]:
+                raise JournalError("rotation manifest destination mismatch")
+            for key in ("backup", "stage"):
+                value = entry.get(key)
+                if value is not None:
+                    prefix = self.path + ".rotation." + transaction_id + "."
+                    if (not isinstance(value, str) or not value.startswith(prefix) or
+                            os.path.dirname(value) != os.path.dirname(self.path)):
+                        raise JournalError("rotation manifest artifact path mismatch")
+            if not isinstance(entry.get("existed"), bool):
+                raise JournalError("invalid rotation manifest entry")
+            if entry["existed"] != (entry.get("backup") is not None):
+                raise JournalError("rotation manifest backup mismatch")
+        return manifest
+
+    def _remove_transaction_artifacts(self, manifest):
+        for entry in manifest["entries"]:
+            for key in ("backup", "stage"):
+                artifact = entry.get(key)
+                if artifact:
+                    try:
+                        os.unlink(artifact)
+                    except FileNotFoundError:
+                        pass
+        try:
+            os.unlink(self._transaction_manifest_path())
+        except FileNotFoundError:
+            pass
+        self._sync_transaction_directory()
+
+    def _recover_rotation_transaction(self):
+        manifest = self._load_rotation_manifest()
+        if manifest is None:
+            return
+        if manifest["state"] == "committed":
+            self._remove_transaction_artifacts(manifest)
+            return
+        # Prepared transactions are rolled back from immutable backup copies.
+        # Each restore is copy-then-replace, so recovery itself is restartable.
+        for entry in manifest["entries"]:
+            destination = entry["destination"]
+            if entry["existed"]:
+                backup = entry["backup"]
+                restore = destination + ".restore." + uuid.uuid4().hex
+                self._copy_transaction_segment(backup, restore)
+                os.replace(restore, destination)
+            else:
+                try:
+                    os.unlink(destination)
+                except FileNotFoundError:
+                    pass
+        self._sync_transaction_directory()
+        self._remove_transaction_artifacts(manifest)
+        self.recovery_status = "rotation_rolled_back"
+
     def _rotate_if_needed(self, incoming_size):
         try:
             current_size = os.path.getsize(self.path)
@@ -226,23 +401,78 @@ class JsonlMarketJournal:
             current_size = 0
         if current_size + incoming_size <= self.max_bytes:
             return
-        oldest = self.path + "." + str(self.max_files - 1)
-        if self.max_files > 1:
+
+        transaction_id = uuid.uuid4().hex
+        prefix = self.path + ".rotation." + transaction_id + "."
+        originals = [self.path] + [self.path + "." + str(i)
+                                   for i in range(1, self.max_files)]
+        entries = []
+        try:
+            # Create durable, independent backups before publishing the manifest
+            # or changing any live segment. Orphan artifacts after a crash before
+            # manifest publication are harmless and never treated as journal data.
+            for index, destination in enumerate(originals):
+                existed = os.path.lexists(destination)
+                backup = prefix + "backup." + str(index) if existed else None
+                if existed:
+                    self._copy_transaction_segment(destination, backup)
+                entries.append({
+                    "destination": destination,
+                    "existed": existed,
+                    "backup": backup,
+                    "stage": None,
+                })
+
+            # Stage the new retained history: current becomes .1, .1 becomes .2,
+            # and the current file is intentionally absent until the new append.
+            for index in range(1, self.max_files):
+                previous = entries[index - 1]
+                if previous["existed"]:
+                    stage = prefix + "stage." + str(index)
+                    self._copy_transaction_segment(previous["backup"], stage)
+                    entries[index]["stage"] = stage
+
+            manifest = {
+                "version": 1,
+                "transaction_id": transaction_id,
+                "state": "prepared",
+                "entries": entries,
+            }
+            encoded_manifest = json.dumps(
+                manifest, sort_keys=True, separators=(",", ":")
+            ).encode("utf-8")
+            self._write_transaction_file(self._transaction_manifest_path(),
+                                         encoded_manifest)
+
+            for entry in entries:
+                destination = entry["destination"]
+                stage = entry["stage"]
+                if stage is None:
+                    try:
+                        os.unlink(destination)
+                    except FileNotFoundError:
+                        pass
+                else:
+                    os.replace(stage, destination)
+            self._sync_transaction_directory()
+
+            manifest["state"] = "committed"
+            encoded_manifest = json.dumps(
+                manifest, sort_keys=True, separators=(",", ":")
+            ).encode("utf-8")
+            self._write_transaction_file(self._transaction_manifest_path(),
+                                         encoded_manifest)
+            self._remove_transaction_artifacts(manifest)
+        except Exception as exc:
             try:
-                os.remove(oldest)
-            except FileNotFoundError:
-                pass
-            for index in range(self.max_files - 2, 0, -1):
-                source = self.path + "." + str(index)
-                target = self.path + "." + str(index + 1)
-                if os.path.exists(source):
-                    os.replace(source, target)
-            if os.path.exists(self.path):
-                os.replace(self.path, self.path + ".1")
-        else:
-            # With one retained file, rotation starts a fresh journal.
-            if os.path.exists(self.path):
-                os.remove(self.path)
+                self._recover_rotation_transaction()
+            except Exception as recovery_exc:
+                raise JournalError(
+                    "rotation failed and automatic recovery is incomplete: %s" %
+                    type(recovery_exc).__name__)
+            if isinstance(exc, JournalError):
+                raise
+            raise JournalError("journal rotation failed: %s" % type(exc).__name__)
 
     def append(self, event, symbol=None):
         if not isinstance(event, dict):
