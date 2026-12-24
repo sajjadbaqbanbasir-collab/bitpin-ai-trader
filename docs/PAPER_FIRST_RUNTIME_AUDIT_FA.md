@@ -68,3 +68,19 @@ https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/516538
 Because `run_once_with_retry()` dispatches through `self.run_once()`, this check runs on every retry attempt and every iteration of `Runner.loop()` without copying or changing retry/loop scheduling semantics. The guard checks exact `Runner` and `PaperBroker` types and both `mode == "paper"` values. If the broker or mode is changed after startup, the next cycle attempt fails closed before the original cycle runs.
 
 This is a runtime guard on the `cmd_paper` Runner instance, not a global ban on `LiveBroker`; the separate `live` CLI command remains present. The guard does not prove that every third-party entrypoint or external process is paper-only. Tests use synthetic data/mocks and do not authenticate or place exchange orders.
+
+
+## ممیزی دسترسی تاریخی معاملات Bitpin — 2026-12-25
+
+مستندات و پیاده‌سازی SDK رسمی `bitpin-dev/bitpin-sdk` بررسی شد:
+
+- endpoint عمومی معاملات `GET /api/v1/mth/matches/{symbol}/` است و در تعریف endpoint پارامترهای صفحه‌بندی یا بازه زمانی ندارد.
+- متد `fetch_trades(symbol, since, limit)` در SDK ابتدا کل پاسخ endpoint را می‌گیرد و سپس `since` و `limit` را سمت کلاینت اعمال می‌کند؛ بنابراین این دو پارامتر امکان بازیابی معاملات قدیمی‌تر از پاسخ خام سرور را ایجاد نمی‌کنند.
+- کندل‌های تاریخی عمومی از endpoint جداگانه قابل دریافت‌اند، اما OHLCV جایگزین پرینت معاملات نیست و نباید از آن تعداد معاملات تازه، شناسه معامله‌گر یا شرایط واجد صلاحیت ۵ دقیقه‌ای را جعل یا استنتاج کرد.
+- پژوهش REST محدودشده فقط می‌تواند بررسی کند آیا در پاسخ‌های متوالی شناسه معامله جدیدی ظاهر شده است یا خیر. تکرار همان snapshot باید با `no_new_trades` گزارش شود، نه به‌عنوان داده تازه.
+- تا زمانی که Bitpin endpoint رسمی مستند و قابل‌تأییدی برای تاریخچه معاملات/صفحه‌بندی ارائه نکند، هیچ backfill تاریخی برای trade prints فرض نمی‌شود.
+
+منابع فنی بررسی‌شده:
+- `https://github.com/bitpin-dev/bitpin-sdk/blob/main/docs/en/market-data.md`
+- `https://github.com/bitpin-dev/bitpin-sdk/blob/main/python/src/bitpin_sdk/_sync/client.py`
+- `https://github.com/bitpin-dev/bitpin-sdk/blob/main/spec/bitpin.yaml`
