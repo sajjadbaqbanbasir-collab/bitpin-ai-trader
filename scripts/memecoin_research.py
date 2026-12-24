@@ -281,8 +281,12 @@ def collect_public_trade_stream(client, quote_assets=("USDT",), max_symbols=12):
                     status = "timeout" if type(exc).__name__ in ("RequestTimeout", "TimeoutError") else "unavailable"
                     return status, detail
 
+            # Start with one high-activity market only. A 12-channel fan-out
+            # can obscure whether the public connection itself is healthy.
+            # Expand subscriptions only after this bounded smoke probe succeeds.
+            probe_symbols = selected[:1]
             trade_results, control = await asyncio.gather(
-                asyncio.gather(*(collect_one(symbol) for symbol in selected)),
+                asyncio.gather(*(collect_one(symbol) for symbol in probe_symbols)),
                 ticker_control(),
             )
             return trade_results, control
@@ -306,7 +310,11 @@ def collect_public_trade_stream(client, quote_assets=("USDT",), max_symbols=12):
             ticker_control_result = ("unavailable", detail)
     finally:
         restore_sdk_parsers()
-    cache = {symbol: (status, rows, error) for symbol, rows, status, error in results}
+    cache = {
+        symbol: ("not_probed", (), "bounded WebSocket smoke probe currently covers only the top-ranked symbol")
+        for symbol in selected
+    }
+    cache.update({symbol: (status, rows, error) for symbol, rows, status, error in results})
     first_symbol = selected[0]
     control_status, control_error = ticker_control_result
     status, rows, error = cache[first_symbol]
@@ -316,7 +324,9 @@ def collect_public_trade_stream(client, quote_assets=("USDT",), max_symbols=12):
     cache[first_symbol] = (status, rows, f"{error}; {control_detail}".strip("; "))
 
     def provider(symbol, timeout=None):
-        status, rows, error = cache.get(symbol, ("unavailable", (), "no diagnostic available"))
+        status, rows, error = cache.get(symbol, ("not_probed", (), "no diagnostic available"))
+        if status == "not_probed":
+            return ()
         if status == "timeout":
             raise TimeoutError(error or "no public trade update received within the stream window")
         if status == "unavailable":
@@ -326,6 +336,7 @@ def collect_public_trade_stream(client, quote_assets=("USDT",), max_symbols=12):
     provider.diagnostics = {symbol: {"status": status, "error": error}
                             for symbol, (status, _rows, error) in cache.items()}
     provider.selected_symbols = selected
+    provider.probed_symbols = tuple(symbol for symbol, _rows, _status, _error in results)
     provider.selection_diagnostics = tuple(selection_diagnostics)
     return provider
 
