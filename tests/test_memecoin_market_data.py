@@ -58,6 +58,16 @@ class ReadOnlyMarketDataTests(unittest.TestCase):
         self.assertFalse(row["order_authorized"])
         self.assertEqual(client.calls, ["markets", "tickers", ("orderbook", "DOGE_USDT")])
 
+    def test_snapshot_fetch_time_is_recorded_after_public_requests(self):
+        client = FakePublicClient()
+        times = iter((1790000000.0, 1790000005.0))
+        row = BitpinReadOnlyMarketData(
+            client, clock=lambda: next(times)
+        ).candidate_snapshot("DOGE_USDT")
+        self.assertEqual(row["fetched_at"], 1790000005.0)
+        self.assertEqual(row["observed_at"], 1790000005.0)
+        self.assertEqual(row["ticker_age_seconds"], 0.0)
+
     def test_old_ticker_trade_timestamp_does_not_make_fresh_book_stale(self):
         client = FakePublicClient()
         client.ticker_rows[0]["timestamp"] = 1789999000000
