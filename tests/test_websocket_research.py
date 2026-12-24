@@ -109,6 +109,25 @@ class WebSocketResearchCollectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("event_sink_failed_or_pending", sample.data_quality["issues"])
         self.assertFalse(sample.order_authorized)
 
+    async def test_event_sink_failure_remains_degraded_across_cycles(self):
+        class IntermittentSink:
+            def __init__(self):
+                self.calls = 0
+
+            def __call__(self, event):
+                self.calls += 1
+                if self.calls == 1:
+                    raise OSError("journal unavailable")
+
+        sink = IntermittentSink()
+        collector = BitpinWebSocketResearchCollector(
+            FakeAsyncBitpin(), event_sink=sink, clock=lambda: 1700000000)
+        first = await collector.collect_once("DOGE_USDT")
+        second = await collector.collect_once("DOGE_USDT")
+        self.assertEqual(first.status, "degraded")
+        self.assertEqual(second.status, "degraded")
+        self.assertIn("event_sink_failed_or_pending", second.data_quality["issues"])
+
     async def test_invalid_inputs_are_rejected(self):
         collector = BitpinWebSocketResearchCollector(FakeAsyncBitpin())
         with self.assertRaises(ValueError):
