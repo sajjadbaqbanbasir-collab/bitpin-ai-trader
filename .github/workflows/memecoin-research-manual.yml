@@ -30,7 +30,19 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Audit live public API schema (keys and types only)\n        run: python scripts/bitpin_public_schema_audit.py > bitpin-public-schema-audit.json\n\n      - name: Upload public schema audit\n        if: always()\n        uses: actions/upload-artifact@v4\n        with:\n          name: bitpin-public-schema-audit\n          path: bitpin-public-schema-audit.json\n          if-no-files-found: warn\n          retention-days: 7\n\n      - name: Run zero-credential research CLI
+      - name: Audit live public API schema (keys and types only)
+        run: python scripts/bitpin_public_schema_audit.py > bitpin-public-schema-audit.json
+
+      - name: Upload public schema audit
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bitpin-public-schema-audit
+          path: bitpin-public-schema-audit.json
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Run zero-credential research CLI
         id: research
         run: |
           if python scripts/memecoin_research.py --quote USDT --depth-levels 10 --max-symbols 12 > memecoin-research-report.json; then
