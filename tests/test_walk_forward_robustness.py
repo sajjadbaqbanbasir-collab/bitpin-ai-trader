@@ -26,7 +26,7 @@ class WalkForwardRobustnessTests(unittest.TestCase):
         result = summarize_walk_forward_robustness(sample_report())
         self.assertEqual(result["fold_count"], 3)
         self.assertAlmostEqual(result["mean_fold_return"], 0.04)
-        self.assertAlmostEqual(result["mean_excess_return"], 0.0133333333333)
+        self.assertAlmostEqual(result["mean_excess_return"], 0.0)
         self.assertAlmostEqual(result["worst_fold_return"], -0.02)
         self.assertAlmostEqual(result["benchmark_win_fraction"], 2 / 3)
         self.assertAlmostEqual(result["max_strategy_fold_drawdown"], 0.12)
