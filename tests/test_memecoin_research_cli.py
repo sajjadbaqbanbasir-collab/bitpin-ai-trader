@@ -6,7 +6,8 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from scripts.memecoin_research import (build_report, _PublicMarketClient, MEMECOIN_BASES,\n                                      rank_active_memecoin_symbols, _trade_timestamp)
+from scripts.memecoin_research import (build_report, _PublicMarketClient, MEMECOIN_BASES,
+                                      rank_active_memecoin_symbols, _trade_timestamp)
 
 
 class PublicOnlyClient:
