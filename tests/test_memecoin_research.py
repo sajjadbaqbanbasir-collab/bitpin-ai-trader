@@ -118,6 +118,33 @@ class MemecoinResearchCycleTests(unittest.TestCase):
         self.assertEqual(report.news_status, "unknown")
         self.assertEqual(report.eligible_for_paper_count, 0)
 
+    def test_report_preserves_per_feed_success_and_failure_diagnostics(self):
+        class RSSWithFeedResults(FakeRSS):
+            def research(self, now=None):
+                brief = super().research(now=now)
+                return SimpleNamespace(
+                    ok=brief.ok, degraded=brief.degraded, status=brief.status,
+                    mode=brief.mode, fetched_at=brief.fetched_at, items=brief.items,
+                    feeds={"tried": 2, "ok": 1, "failed_count": 1, "sites": {},
+                           "results": [
+                               {"site": "reuters.com", "url": "https://example.com/feed.xml",
+                                "ok": True, "status": 200, "error": "", "route": "proxy",
+                                "entry_count": 10, "latest_entry_at": 999, "seconds": 0.4},
+                               {"site": "example.net", "url": "https://example.net/rss",
+                                "ok": False, "status": 503, "error": "HTTP 503", "route": "direct",
+                                "entry_count": 0, "latest_entry_at": None, "seconds": 0.2},
+                           ]}
+                )
+        report = MemecoinResearchCycle(
+            FakeMarketData(), RSSWithFeedResults(), clock=lambda: 1000
+        ).run()
+        self.assertEqual(len(report.news_feed_results), 2)
+        self.assertTrue(report.news_feed_results[0]["ok"])
+        self.assertEqual(report.news_feed_results[1]["error"], "HTTP 503")
+        self.assertEqual(report.news_feed_results[1]["status"], 503)
+        self.assertEqual(report.eligible_for_paper_count, 0)
+        self.assertEqual(report.news_status, "unknown")
+
     def test_malformed_optional_feed_metrics_are_normalized_to_zero(self):
         class RSSWithBadStats(FakeRSS):
             def research(self, now=None):
