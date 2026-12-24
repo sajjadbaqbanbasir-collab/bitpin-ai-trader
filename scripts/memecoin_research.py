@@ -110,16 +110,41 @@ def collect_public_trade_stream(client, quote_assets=("USDT",), max_symbols=12):
                     status = "timeout" if type(exc).__name__ in ("RequestTimeout", "TimeoutError") else "unavailable"
                     return symbol, (), status, f"{type(exc).__name__}: {str(exc)[:160]}"
 
-            return await asyncio.gather(*(collect_one(symbol) for symbol in selected))
+            async def ticker_control():
+                # A ticker event on the same public WebSocket connection separates
+                # a general connection/subscription problem from a matches-channel issue.
+                try:
+                    await asyncio.wait_for(
+                        stream.watch_ticker(selected[0], timeout=PUBLIC_TRADE_STREAM_TIMEOUT),
+                        timeout=PUBLIC_TRADE_STREAM_TIMEOUT + 5.0,
+                    )
+                    return "available", ""
+                except Exception as exc:
+                    status = "timeout" if type(exc).__name__ in ("RequestTimeout", "TimeoutError", "TimeoutError") else "unavailable"
+                    return status, f"{type(exc).__name__}: {str(exc)[:120]}"
+
+            trade_results, control = await asyncio.gather(
+                asyncio.gather(*(collect_one(symbol) for symbol in selected)),
+                ticker_control(),
+            )
+            return trade_results, control
 
     try:
-        results = asyncio.run(asyncio.wait_for(
+        results, ticker_control_result = asyncio.run(asyncio.wait_for(
             collect_all(), timeout=PUBLIC_TRADE_STREAM_TIMEOUT + 10.0
         ))
     except Exception as exc:
         detail = f"{type(exc).__name__}: {str(exc)[:160]}"
         results = [(symbol, (), "unavailable", detail) for symbol in selected]
+        ticker_control_result = ("unavailable", detail)
     cache = {symbol: (status, rows, error) for symbol, rows, status, error in results}
+    first_symbol = selected[0]
+    control_status, control_error = ticker_control_result
+    status, rows, error = cache[first_symbol]
+    control_detail = f"ticker_control={control_status}"
+    if control_error:
+        control_detail += f" ({control_error[:120]})"
+    cache[first_symbol] = (status, rows, f"{error}; {control_detail}".strip("; "))
 
     def provider(symbol, timeout=None):
         status, rows, error = cache.get(symbol, ("unavailable", (), "no diagnostic available"))
