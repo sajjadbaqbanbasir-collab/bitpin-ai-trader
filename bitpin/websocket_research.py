@@ -161,9 +161,17 @@ class BitpinWebSocketResearchCollector:
             quality["issues"].append("event_sink_failed")
             quality["status"] = "degraded"
 
-        if recovered and book_status != "received":
-            # A single REST snapshot starts warmup; it does not complete it.
-            recovery_state = self.recovery.snapshot()["state"]
+        if self.recovery.snapshot()["state"] == "STREAM_WARMUP" and book_status == "received":
+            # Warmup continues across collect_once calls; REST resync alone is insufficient.
+            if quality["status"] == "healthy":
+                for _ in quality_events:
+                    self.recovery.on_stream_event("healthy", quality["continuity"])
+            else:
+                self.recovery.on_stream_event("degraded", quality["continuity"])
+        if self.recovery.snapshot()["state"] == "HEALTHY":
+            recovery_state = "HEALTHY"
+        elif self.recovery.snapshot()["state"] == "STREAM_WARMUP":
+            recovery_state = "STREAM_WARMUP"
         elif book_status == "received":
             recovery_state = "STREAM_OBSERVED_CONTINUITY_UNKNOWN"
         else:
