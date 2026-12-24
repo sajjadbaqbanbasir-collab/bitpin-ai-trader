@@ -215,6 +215,64 @@ class MemecoinResearchCycleTests(unittest.TestCase):
         self.assertEqual(report.news_feeds_failed, 0)
         self.assertEqual(report.news_source_count, 0)
 
+    def test_token_risk_is_reported_as_annotation_without_changing_screening(self):
+        baseline = MemecoinResearchCycle(
+            FakeMarketData(), FakeRSS(), clock=lambda: 1000
+        ).run()
+
+        def evidence(snapshot):
+            return {
+                "token_code": snapshot["symbol"].split("_", 1)[0],
+                "source_verified": True,
+                "source_url": "https://example.org/token-evidence",
+                "evidence_timestamp": 995,
+                "mint_authority": True,
+            }
+
+        annotated = MemecoinResearchCycle(
+            FakeMarketData(), FakeRSS(), clock=lambda: 1000,
+            token_risk_provider=evidence,
+        ).run()
+        self.assertEqual(
+            [row["screening"].reasons for row in annotated.candidates],
+            [row["screening"].reasons for row in baseline.candidates],
+        )
+        self.assertEqual(annotated.eligible_for_paper_count,
+                         baseline.eligible_for_paper_count)
+        self.assertEqual(annotated.eligible_for_paper_count, 0)
+        for row in annotated.candidates:
+            self.assertEqual(row["token_risk"]["status"], "flagged")
+            self.assertIn("mint_authority_enabled", row["token_risk"]["findings"])
+            self.assertIn("trusted_verifier", row["token_risk"]["unknown_fields"])
+            self.assertFalse(row["token_risk"]["evidence_valid"])
+            self.assertFalse(row["token_risk"]["order_authorized"])
+            self.assertFalse(row["screening"].order_authorized)
+
+    def test_token_risk_without_provider_is_explicitly_not_assessed(self):
+        report = MemecoinResearchCycle(
+            FakeMarketData(), FakeRSS(), clock=lambda: 1000
+        ).run()
+        for row in report.candidates:
+            self.assertEqual(row["token_risk"]["status"], "not_assessed")
+            self.assertIn("provider_not_configured",
+                          row["token_risk"]["unknown_fields"])
+            self.assertFalse(row["token_risk"]["order_authorized"])
+
+    def test_token_risk_provider_exception_is_reported_without_aborting_research(self):
+        def broken_provider(snapshot):
+            raise RuntimeError("provider unavailable")
+
+        report = MemecoinResearchCycle(
+            FakeMarketData(), FakeRSS(), clock=lambda: 1000,
+            token_risk_provider=broken_provider,
+        ).run()
+        self.assertEqual(report.screened_count, 2)
+        for row in report.candidates:
+            self.assertEqual(row["token_risk"]["status"], "unavailable")
+            self.assertIn("provider_error", row["token_risk"]["unknown_fields"])
+            self.assertFalse(row["token_risk"]["order_authorized"])
+            self.assertFalse(row["screening"].order_authorized)
+
     def test_unknown_contract_risk_and_rss_only_never_auto_clear(self):
         report = MemecoinResearchCycle(FakeMarketData(), FakeRSS(),
                                        clock=lambda: 1000).run()
