@@ -40,6 +40,15 @@ class FakeRSS:
 
 
 class MemecoinResearchCycleTests(unittest.TestCase):
+    def test_max_symbols_caps_snapshots_but_keeps_full_active_catalogue(self):
+        market = FakeMarketData()
+        report = MemecoinResearchCycle(
+            market, FakeRSS(), clock=lambda: 1000, max_symbols=1
+        ).run()
+        self.assertEqual(report.active_symbols, ("DOGE_USDT", "PEPE_USDT", "BTC_IRT"))
+        self.assertEqual(report.scanned_symbols, ("DOGE_USDT",))
+        self.assertEqual(tuple(market.snapshots), ("DOGE_USDT",))
+
     def test_scans_only_active_markets_in_configured_quote_assets(self):
         market = FakeMarketData()
         report = MemecoinResearchCycle(market, FakeRSS(), clock=lambda: 1000).run()
