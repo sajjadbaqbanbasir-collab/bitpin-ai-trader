@@ -1,8 +1,8 @@
 """Conservative, read-only token capability and holder-concentration assessment.
 
-This module evaluates normalized evidence only. It does not fetch chain data,
-authenticate token contracts, prove Bitpin network support, or authorize orders.
-Missing, stale, malformed, or unverified fields remain unknown.
+The caller must supply an independent trusted verifier. Self-asserted source
+flags are never sufficient. This module does not fetch chain data, authenticate
+Bitpin network support, or authorize orders.
 """
 from math import isfinite
 from urllib.parse import urlparse
@@ -36,12 +36,14 @@ def _valid_https_url(value):
 def assess_token_risk(evidence, expected_token_code, now_ts,
                       max_age_seconds=7 * 24 * 60 * 60,
                       top_holder_review_pct=20.0,
-                      top10_holder_review_pct=60.0):
+                      top10_holder_review_pct=60.0,
+                      trusted_verifier=None):
     """Return a conservative annotation; never returns trading authorization.
 
-    Boolean capability fields describe explicit, verified capabilities only:
-    True means the capability exists; False means evidence says it does not.
-    Missing/invalid values are unknown, not False.
+    trusted_verifier must independently authenticate the source/evidence and
+    return exactly True. Missing verifier, exceptions, or truthy non-booleans
+    leave source provenance unknown. Boolean capability fields describe
+    explicit capabilities only; missing/invalid values remain unknown.
     """
     result = {
         "status": "review_required",
@@ -72,6 +74,7 @@ def assess_token_risk(evidence, expected_token_code, now_ts,
     if not isinstance(token_code, str) or token_code.upper() != expected_token_code.upper():
         result["findings"].append("token_identity_mismatch")
         return result
+
     if evidence.get("source_verified") is not True:
         result["unknown_fields"].append("source_verified")
     if not _valid_https_url(evidence.get("source_url")):
@@ -92,16 +95,27 @@ def assess_token_risk(evidence, expected_token_code, now_ts,
         elif value:
             result["findings"].append(field + "_enabled")
 
-    concentration_fields = (
+    for field, threshold in (
         ("top_holder_pct", top_holder_limit),
         ("top10_holder_pct", top10_limit),
-    )
-    for field, threshold in concentration_fields:
+    ):
         value = _number(evidence.get(field))
         if value is None or not 0 <= value <= 100:
             result["unknown_fields"].append(field)
         elif value >= threshold:
             result["findings"].append(field + "_above_review_threshold")
+
+    # Run an independent verifier only after inexpensive structural checks.
+    structural_unknowns = set(result["unknown_fields"])
+    if not structural_unknowns:
+        if not callable(trusted_verifier):
+            result["unknown_fields"].append("trusted_verifier")
+        else:
+            try:
+                if trusted_verifier(evidence) is not True:
+                    result["unknown_fields"].append("trusted_verifier")
+            except Exception:
+                result["unknown_fields"].append("trusted_verifier")
 
     result["unknown_fields"] = sorted(set(result["unknown_fields"]))
     result["findings"] = sorted(set(result["findings"]))
@@ -111,6 +125,5 @@ def assess_token_risk(evidence, expected_token_code, now_ts,
     elif result["unknown_fields"]:
         result["status"] = "review_required"
     else:
-        # Absence of detected flags is not a security guarantee or clearance.
         result["status"] = "no_flags_detected"
     return result
