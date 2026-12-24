@@ -60,7 +60,7 @@ class MarketReplayTests(unittest.TestCase):
         with open(self.path, "r", encoding="utf-8") as handle:
             row = json.loads(handle.readline())
         with open(self.path, "a", encoding="utf-8") as handle:
-            handle.write(json.dumps(row) + "\\n")
+            handle.write(json.dumps(row) + "\n")
         with self.assertRaises(ReplayError):
             JournalReplayReader(self.path).read()
 
@@ -70,7 +70,7 @@ class MarketReplayTests(unittest.TestCase):
             row = json.loads(handle.readline())
         row["source"] = "untrusted"
         with open(self.path, "w", encoding="utf-8") as handle:
-            handle.write(json.dumps(row) + "\\n")
+            handle.write(json.dumps(row) + "\n")
         with self.assertRaises(ReplayError):
             JournalReplayReader(self.path).read()
 
