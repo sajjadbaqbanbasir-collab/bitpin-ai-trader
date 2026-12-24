@@ -14,6 +14,7 @@ import time
 from .memecoin_policy import ScreeningConfig, screen_candidate
 from .news_risk import evaluate_rss_only_brief, apply_rss_only_news_risk
 from .market_integrity import analyze_market_integrity
+from .candle_analysis import analyze_multi_timeframe_candles
 from .contract_evidence import is_verified_bitpin_contract_evidence
 
 
@@ -157,6 +158,10 @@ class MemecoinResearchCycle:
                     reasons = tuple(screened.reasons) + ("quote_volume_unknown",)
                     screened = replace(screened, status="rejected", eligible_for_paper=False,
                                         reasons=reasons, order_authorized=False)
+                technical = analyze_multi_timeframe_candles(
+                    snapshot.get("candles_by_timeframe", {}),
+                    screen_now,
+                )
                 integrity = analyze_market_integrity(
                     snapshot.get("recent_trades", ()),
                     snapshot.get("bid_levels", ()),
@@ -165,7 +170,8 @@ class MemecoinResearchCycle:
                 )
                 public_snapshot = {
                     key: value for key, value in snapshot.items()
-                    if key not in ("recent_trades", "bid_levels", "ask_levels")
+                    if key not in ("recent_trades", "bid_levels", "ask_levels",
+                                   "candles_by_timeframe")
                 }
                 integrity["source_status"] = snapshot.get("matches_status", "unavailable")
                 results.append({
@@ -176,6 +182,7 @@ class MemecoinResearchCycle:
                     "screening": screened,
                     "news_risk": news_risk,
                     "market_integrity": integrity,
+                    "technical_analysis": technical,
                 })
             except Exception as exc:
                 errors.append({"symbol": symbol, "error": type(exc).__name__})
