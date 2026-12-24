@@ -102,6 +102,17 @@ def main():
         report["endpoints"]["recent_matches"]["note"] = (
             "Endpoint sample only; not evidence of complete 24h trade coverage."
         )
+        now = int(time.time())
+        candles = endpoint_report(
+            "/api/v1/mkt/candles/",
+            {"symbol": chosen, "res": "1m", "from": now - 86400, "to": now},
+        )
+        candles["requested_window_seconds"] = 86400
+        candles["requested_resolution"] = "1m"
+        candles["note"] = (
+            "OHLCV volume semantics must be verified before treating it as quote turnover."
+        )
+        report["endpoints"]["candles_1m_24h"] = candles
     else:
         report["sample_symbol"] = None
     print(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True))
