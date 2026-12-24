@@ -327,7 +327,7 @@ def collect_public_trade_stream(client, quote_assets=("USDT",), max_symbols=12):
         for symbol in selected
     }
     cache.update({symbol: (status, rows, error) for symbol, rows, status, error in results})
-    probe_symbol = next(iter(provider_symbols := [s for s, _rows, _status, _error in results]), selected[0])
+    probe_symbol = results[0][0] if results else selected[0]
     control_status, control_error = ticker_control_result
     status, rows, error = cache[probe_symbol]
     control_detail = f"ticker_control={control_status}"
