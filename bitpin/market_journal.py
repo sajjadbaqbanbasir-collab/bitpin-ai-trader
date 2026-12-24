@@ -5,7 +5,6 @@ creates it with restrictive permissions. Only an allowlisted subset of public
 market fields is persisted; credentials, account data and arbitrary objects are
 never serialized.
 """
-import datetime
 import json
 import os
 import re
@@ -157,7 +156,13 @@ class JsonlMarketJournal:
     @classmethod
     def _safe_payload(cls, payload):
         if not isinstance(payload, dict):
-            raise JournalError("event payload must be a mapping")
+            # SDK market models may be dataclasses or simple attribute records.
+            # Read only their already-materialized instance dictionary; never
+            # call arbitrary serializers, properties, or methods.
+            try:
+                payload = vars(payload)
+            except TypeError:
+                raise JournalError("event payload must be a mapping or plain data record")
         clean = {}
         for key, value in payload.items():
             if not isinstance(key, str):
