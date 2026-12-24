@@ -33,6 +33,24 @@ class EventExecutionReplayTests(unittest.TestCase):
         self.assertEqual(result["levels_used"], 2)
         self.assertFalse(result["order_authorized"])
 
+    def test_accepts_journal_normalized_mapping_levels(self):
+        event = snapshot(
+            bids=[{"price": 9.9, "amount": 2}],
+            asks=[{"price": 10.1, "quantity": 2}],
+        )
+        result = simulate_snapshot_execution(
+            [event], "DOGE_USDT", "buy", 1, 100, fee=0)
+        self.assertEqual(result["status"], "filled")
+        self.assertAlmostEqual(result["average_price"], 10.1)
+
+    def test_payload_symbol_mismatch_is_rejected(self):
+        event = snapshot()
+        event["payload"]["symbol"] = "BTC_USDT"
+        result = simulate_snapshot_execution(
+            [event], "DOGE_USDT", "buy", 1, 100)
+        self.assertEqual(result["status"], "rejected")
+        self.assertEqual(result["reason"], "payload symbol mismatch")
+
     def test_sell_walks_bids_and_charges_fee(self):
         result = simulate_snapshot_execution(
             [snapshot()], "DOGE_USDT", "sell", 2, 100, fee=0.01)
