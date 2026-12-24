@@ -80,8 +80,19 @@ def _trade_timestamp(row):
                 stamp /= 1000.0
             return stamp if stamp > 0 and stamp < float("inf") else None
         if isinstance(value, str):
+            text = value.strip()
+            if not text:
+                return None
+            # Bitpin public REST may serialize epoch timestamps as numeric text.
+            try:
+                stamp = float(text)
+                if stamp > 100000000000:
+                    stamp /= 1000.0
+                return stamp if stamp > 0 and stamp < float("inf") else None
+            except ValueError:
+                pass
             from datetime import datetime
-            parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+            parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
             if parsed.tzinfo is None:
                 return None
             return parsed.timestamp()
