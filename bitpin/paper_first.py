@@ -31,6 +31,26 @@ def validate_paper_runner(runner):
     return None
 
 
+def guard_paper_runner(runner):
+    """Install a fail-closed check at the Runner cycle boundary.
+
+    The wrapper preserves Runner.run_once semantics (including retry and loop
+    behavior) while rechecking the concrete broker and both paper modes before
+    every attempted cycle. It must be installed by the paper CLI before run().
+    """
+    validate_paper_runner(runner)
+    original_cycle = getattr(runner, "run_once", None)
+    if not callable(original_cycle):
+        raise PaperOnlyRuntimeError("runner does not expose run_once()")
+
+    def guarded_cycle():
+        validate_paper_runner(runner)
+        return original_cycle()
+
+    runner.run_once = guarded_cycle
+    return runner
+
+
 def run_paper_cycle(runner):
     """Run exactly one Runner cycle, but only after a fresh paper-only check.
 
