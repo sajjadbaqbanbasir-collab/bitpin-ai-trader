@@ -1,33 +1,20 @@
-"""Scenario-based execution stress tests for walk-forward research reports.
-
-Every scenario reruns walk-forward fitting and OOS evaluation independently.
-This module is descriptive only and never connects to a broker or order API.
-"""
+"""Scenario-based execution and market-data stress tests for walk-forward research."""
+from .market_stress import apply_market_stress
 from .walk_forward_evaluation import evaluate_walk_forward
 
-
 class ExecutionStressError(ValueError):
-    """Raised when a stress suite definition is invalid."""
-
+    """Invalid stress suite definition."""
 
 _ALLOWED_OVERRIDES = {
-    "fee", "slippage", "max_volume_participation",
-    "latency_bars", "impact_coefficient",
+    "fee", "slippage", "max_volume_participation", "latency_bars",
+    "impact_coefficient",
 }
 
-
 def run_execution_stress_suite(panel, strategy_fitter, scenarios, **evaluation_kwargs):
-    """Run independent walk-forward evaluations for named execution scenarios.
-
-    Each scenario is a mapping with a unique non-empty name and optional
-    overrides for fee, slippage, volume participation, latency bars and impact.
-    All other walk-forward settings are shared. No scenario is selected as a
-    recommendation and no fold results are compounded.
-    """
+    """Run independent OOS evaluations with execution overrides or one market shock."""
     if not isinstance(scenarios, (list, tuple)) or not scenarios:
         raise ExecutionStressError("at least one stress scenario is required")
-    names = set()
-    results = []
+    names, results = set(), []
     for index, scenario in enumerate(scenarios):
         if not isinstance(scenario, dict):
             raise ExecutionStressError("scenario %d must be a mapping" % index)
@@ -38,27 +25,35 @@ def run_execution_stress_suite(panel, strategy_fitter, scenarios, **evaluation_k
         if name in names:
             raise ExecutionStressError("scenario names must be unique")
         names.add(name)
-        unknown = set(scenario) - (_ALLOWED_OVERRIDES | {"name"})
+        unknown = set(scenario) - (_ALLOWED_OVERRIDES | {"name", "market_stress"})
         if unknown:
             raise ExecutionStressError("unsupported scenario overrides: %s" % sorted(unknown))
         options = dict(evaluation_kwargs)
-        options.update({key: value for key, value in scenario.items() if key != "name"})
-        report = evaluate_walk_forward(panel, strategy_fitter, **options)
+        options.update({k: v for k, v in scenario.items() if k in _ALLOWED_OVERRIDES})
+        stressed_panel, market_meta = panel, None
+        if "market_stress" in scenario:
+            try:
+                stressed_panel, market_meta = apply_market_stress(panel, scenario["market_stress"])
+            except (TypeError, ValueError) as exc:
+                raise ExecutionStressError("invalid market stress: %s" % exc)
+        report = evaluate_walk_forward(stressed_panel, strategy_fitter, **options)
         folds = report["folds"]
-        strategy_returns = [fold["strategy"]["total_return"] for fold in folds]
-        benchmark_returns = [fold["buy_and_hold"]["total_return"] for fold in folds]
+        strategy_returns = [f["strategy"]["total_return"] for f in folds]
+        benchmark_returns = [f["buy_and_hold"]["total_return"] for f in folds]
         excess = [a - b for a, b in zip(strategy_returns, benchmark_returns)]
         results.append({
             "name": name,
-            "overrides": {key: scenario[key] for key in scenario if key != "name"},
+            "overrides": {k: scenario[k] for k in scenario if k != "name"},
+            "market_stress_applied": market_meta is not None,
+            "market_stress": market_meta,
             "fold_count": len(folds),
             "mean_strategy_fold_return": sum(strategy_returns) / len(strategy_returns),
             "worst_strategy_fold_return": min(strategy_returns),
             "mean_excess_fold_return": sum(excess) / len(excess),
             "worst_excess_fold_return": min(excess),
-            "max_strategy_fold_drawdown": max(fold["strategy"]["max_drawdown"] for fold in folds),
-            "max_benchmark_fold_drawdown": max(fold["buy_and_hold"]["max_drawdown"] for fold in folds),
-            "total_fees_across_independent_folds": sum(fold["strategy"]["fees_paid"] for fold in folds),
+            "max_strategy_fold_drawdown": max(f["strategy"]["max_drawdown"] for f in folds),
+            "max_benchmark_fold_drawdown": max(f["buy_and_hold"]["max_drawdown"] for f in folds),
+            "total_fees_across_independent_folds": sum(f["strategy"]["fees_paid"] for f in folds),
             "folds": folds,
         })
     return {
@@ -69,9 +64,10 @@ def run_execution_stress_suite(panel, strategy_fitter, scenarios, **evaluation_k
         "execution_mode": "historical_simulation_only",
         "order_authorized": False,
         "limitations": [
-            "Each scenario is independently refit and evaluated; stateful fitters must be deterministic for comparable results.",
-            "Scenario comparisons do not model live queue position, hidden liquidity, exchange outages or true network latency.",
-            "OHLCV volume caps and impact remain approximations; event-level book replay is a separate model.",
-            "Do not choose parameters by maximizing these test-fold results; retain an untouched chronological holdout.",
+            "Each scenario is independently refit and evaluated; stateful fitters must be deterministic.",
+            "Halt/stale-feed windows freeze marks at the prior close and set volume to zero; true halt mechanics and executable prices are unavailable in OHLCV.",
+            "Flash-crash recovery uses the original next bar and does not model intrabar path or market microstructure.",
+            "Queue position, hidden liquidity and true network latency are not modelled.",
+            "Do not select parameters by maximizing test-fold results; retain an untouched chronological holdout.",
         ],
     }
