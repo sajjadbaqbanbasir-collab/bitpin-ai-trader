@@ -97,6 +97,44 @@ class MemecoinResearchCycleTests(unittest.TestCase):
         self.assertEqual(report.rejected_count, 2)
         self.assertEqual(report.error_count, 0)
 
+    def test_report_exposes_rss_coverage_metrics_without_treating_them_as_clearance(self):
+        class RSSWithStats(FakeRSS):
+            def research(self, now=None):
+                brief = super().research(now=now)
+                return SimpleNamespace(
+                    ok=brief.ok, degraded=brief.degraded, status=brief.status,
+                    mode=brief.mode, fetched_at=brief.fetched_at, items=brief.items,
+                    feeds={"tried": 26, "ok": 19, "failed_count": 7,
+                           "sites": {"reuters.com": 2, "coindesk.com": 1}}
+                )
+        report = MemecoinResearchCycle(
+            FakeMarketData(), RSSWithStats(), clock=lambda: 1000
+        ).run()
+        self.assertEqual(report.news_headline_count, 1)
+        self.assertEqual(report.news_source_count, 2)
+        self.assertEqual(report.news_feeds_tried, 26)
+        self.assertEqual(report.news_feeds_ok, 19)
+        self.assertEqual(report.news_feeds_failed, 7)
+        self.assertEqual(report.news_status, "unknown")
+        self.assertEqual(report.eligible_for_paper_count, 0)
+
+    def test_malformed_optional_feed_metrics_are_normalized_to_zero(self):
+        class RSSWithBadStats(FakeRSS):
+            def research(self, now=None):
+                brief = super().research(now=now)
+                return SimpleNamespace(
+                    ok=brief.ok, degraded=brief.degraded, status=brief.status,
+                    mode=brief.mode, fetched_at=brief.fetched_at, items=brief.items,
+                    feeds={"tried": True, "ok": -1, "failed_count": "7", "sites": []}
+                )
+        report = MemecoinResearchCycle(
+            FakeMarketData(), RSSWithBadStats(), clock=lambda: 1000
+        ).run()
+        self.assertEqual(report.news_feeds_tried, 0)
+        self.assertEqual(report.news_feeds_ok, 0)
+        self.assertEqual(report.news_feeds_failed, 0)
+        self.assertEqual(report.news_source_count, 0)
+
     def test_unknown_contract_risk_and_rss_only_never_auto_clear(self):
         report = MemecoinResearchCycle(FakeMarketData(), FakeRSS(),
                                        clock=lambda: 1000).run()
