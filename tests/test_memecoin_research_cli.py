@@ -6,7 +6,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from scripts.memecoin_research import build_report, _PublicMarketClient
+from scripts.memecoin_research import build_report, _PublicMarketClient, MEMECOIN_BASES
 
 
 class PublicOnlyClient:
@@ -70,6 +70,11 @@ class MemecoinResearchCLITests(unittest.TestCase):
         self.assertTrue(all(call in ("markets", "tickers") or
                             call[0] in ("orderbook", "matches")
                             for call in client.calls))
+
+    def test_default_candidate_universe_is_curated_meme_assets(self):
+        self.assertIn("DOGE", MEMECOIN_BASES)
+        self.assertIn("PEPE", MEMECOIN_BASES)
+        self.assertNotIn("BTC", MEMECOIN_BASES)
 
     def test_unknown_contract_risk_stays_blocked_in_read_only_report(self):
         report = build_report(PublicOnlyClient(), QuietRSS(), now=1000)
