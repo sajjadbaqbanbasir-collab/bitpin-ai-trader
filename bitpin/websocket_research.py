@@ -45,6 +45,7 @@ class BitpinWebSocketResearchCollector:
         self.max_buffer = max_buffer
         self._events = deque(maxlen=max_buffer)
         self._dropped = 0
+        self._sink_failed = False
 
     def _record(self, kind, payload):
         if len(self._events) == self.max_buffer:
@@ -55,8 +56,10 @@ class BitpinWebSocketResearchCollector:
             try:
                 result = self.event_sink(event)
                 if asyncio.iscoroutine(result):
+                    result.close()
                     raise TypeError("event_sink must be synchronous and non-blocking")
             except Exception:
+                self._sink_failed = True
                 return False
         return True
 
@@ -111,6 +114,7 @@ class BitpinWebSocketResearchCollector:
             book_status == "received"
             and trades_status == "received"
             and resync_status == "not_required"
+            and not self._sink_failed
         )
         return WebSocketResearchSample(
             symbol=symbol,
