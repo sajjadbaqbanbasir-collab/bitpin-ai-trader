@@ -91,13 +91,22 @@ class MemecoinResearchCLITests(unittest.TestCase):
                 }
                 return rows.get(symbol, [])
 
+        diagnostics = []
         ranked = rank_active_memecoin_symbols(
             ActivityClient(), now=10000, max_symbols=4,
-            candidate_bases=("DOGE", "SHIB", "PEPE", "BONK"),
+            candidate_bases=("DOGE", "SHIB", "PEPE", "BONK", "FLOKI"),
+            diagnostics_out=diagnostics,
         )
         self.assertEqual(
             ranked, ("BONK_USDT", "DOGE_USDT", "SHIB_USDT", "PEPE_USDT")
         )
+        self.assertEqual(len(diagnostics), 5)
+        by_symbol = {row["symbol"]: row for row in diagnostics}
+        self.assertEqual(by_symbol["BONK_USDT"]["fresh_trades_15m"], 3)
+        self.assertEqual(by_symbol["DOGE_USDT"]["valid_timestamps"], 2)
+        self.assertEqual(by_symbol["PEPE_USDT"]["fresh_trades_15m"], 0)
+        self.assertEqual(by_symbol["FLOKI_USDT"]["request_status"], "not_listed")
+        self.assertEqual(by_symbol["SHIB_USDT"]["request_status"], "ok")
 
     def test_trade_timestamp_accepts_epoch_milliseconds_and_iso8601(self):
         self.assertEqual(_trade_timestamp({"time": 1700000000000}), 1700000000.0)
