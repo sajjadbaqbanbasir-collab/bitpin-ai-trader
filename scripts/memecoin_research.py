@@ -67,16 +67,28 @@ def create_public_market_client():
 
 
 def create_public_trade_stream():
-    """Create the official Bitpin public WebSocket client without account credentials."""
+    """Create a bounded, unauthenticated public WebSocket trade reader."""
     try:
-        from bitpin_sdk import Bitpin
+        import asyncio
+        from bitpin_sdk import AsyncBitpin
     except ImportError:
         return None
-    stream = Bitpin()
-    if stream.config.has_credentials:
-        stream.close()
-        raise ValueError("public trade stream must not contain account credentials")
-    return stream
+
+    def fetch(symbol, timeout=PUBLIC_TRADE_STREAM_TIMEOUT):
+        async def collect_one():
+            # The outer timeout also bounds DNS/connect/subscribe, not just the
+            # SDK queue wait. Public matches channels do not require credentials.
+            async with AsyncBitpin() as stream:
+                return await asyncio.wait_for(
+                    stream.watch_trades(symbol, timeout=timeout),
+                    timeout=timeout + 5.0,
+                )
+        try:
+            return asyncio.run(collect_one())
+        except asyncio.TimeoutError:
+            raise TimeoutError("public trade WebSocket connection or subscription timed out") from None
+
+    return fetch
 
 
 def build_report(client, rss_researcher, quote_assets=("USDT",), depth_levels=10, now=None,
@@ -112,14 +124,13 @@ def main(argv=None):
     # Deliberately instantiate without api_key, secret_key, or state_dir.
     client = create_public_market_client()
     researcher = RSSOnlyResearcher()
-    stream_client = None
     try:
-        stream_client = create_public_trade_stream()
+        stream_provider = create_public_trade_stream()
         report = build_report(
             client, researcher, quote_assets=tuple(args.quotes or ("USDT",)),
             depth_levels=args.depth_levels, now=time.time(),
             max_symbols=args.max_symbols,
-            trade_stream_provider=(stream_client.watch_trades if stream_client else None),
+            trade_stream_provider=stream_provider,
         )
         print(json.dumps(asdict(report), ensure_ascii=False, indent=2, default=str))
         return 0 if report.status == "completed_with_candidates" else 2
@@ -132,12 +143,6 @@ def main(argv=None):
             "order_authorized": False,
         }, ensure_ascii=False, indent=2))
         return 2
-    finally:
-        if stream_client is not None:
-            try:
-                stream_client.close()
-            except Exception:
-                pass
 
 
 if __name__ == "__main__":
