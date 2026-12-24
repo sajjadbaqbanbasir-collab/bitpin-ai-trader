@@ -69,6 +69,16 @@ class CandleAnalysisTests(unittest.TestCase):
         self.assertEqual(item["duplicate_timestamp_count"], 1)
         self.assertEqual(item["invalid_count"], 1)
 
+    def test_large_candle_gaps_mark_timeframe_unusable(self):
+        rows = self.candles("1m")
+        rows = [row for index, row in enumerate(rows)
+                if index % 4 == 0 or index == len(rows) - 1]
+        result = analyze_multi_timeframe_candles({"1m": rows}, self.NOW)
+        item = result["timeframes"]["1m"]
+        self.assertEqual(item["status"], "gappy")
+        self.assertGreater(item["gap_count"], 2)
+        self.assertEqual(result["status"], "unavailable")
+
     def test_invalid_clock_is_rejected(self):
         for value in (True, 0, -1, float("nan"), float("inf")):
             with self.subTest(value=value):
