@@ -463,5 +463,61 @@ class PortfolioReplayTests(unittest.TestCase):
         self.assertEqual(result["sell_fill_count"], 0)
 
 
+    def test_portfolio_report_csv_is_rectangular_safe_and_preserves_unknowns(self):
+        import csv
+        import io
+        from bitpin.portfolio_replay import portfolio_replay_report_to_csv
+
+        report = {
+            "schema_version": 1,
+            "status": "completed",
+            "execution_mode": "paper_only",
+            "order_authorized": False,
+            "quote_asset": "USDT",
+            "final_equity": 125.0,
+            "total_return": 0.25,
+            "win_rate": None,
+            "symbol_rows": [{
+                "symbol": "AAA_USDT",
+                "total_pnl": None,
+                "pnl_status": "partial",
+                "last_observed_mark": None,
+            }],
+            "fill_rows": [{
+                "symbol": "AAA_USDT",
+                "decision_id": '=HYPERLINK("https://example.invalid")',
+                "side": "buy",
+                "filled_base": 2.0,
+            }],
+            "warnings": ["missing mark"],
+        }
+        rendered = portfolio_replay_report_to_csv(report)
+        rows = list(csv.DictReader(io.StringIO(rendered)))
+        self.assertEqual([row["record_type"] for row in rows],
+                         ["summary", "symbol", "fill"])
+        self.assertEqual(rows[0]["execution_mode"], "paper_only")
+        self.assertEqual(rows[0]["order_authorized"], "False")
+        self.assertEqual(rows[0]["win_rate"], "")
+        self.assertEqual(rows[1]["total_pnl"], "")
+        self.assertEqual(rows[1]["pnl_status"], "partial")
+        self.assertEqual(rows[2]["decision_id"],
+                         ''=HYPERLINK("https://example.invalid")')
+        self.assertEqual(rows[2]["filled_base"], "2.0")
+
+    def test_portfolio_report_csv_rejects_non_paper_report(self):
+        from bitpin.portfolio_replay import portfolio_replay_report_to_csv
+
+        report = {
+            "schema_version": 1,
+            "status": "completed",
+            "execution_mode": "live",
+            "order_authorized": False,
+            "symbol_rows": [],
+            "fill_rows": [],
+        }
+        with self.assertRaises(PortfolioReplayError):
+            portfolio_replay_report_to_csv(report)
+
+
 if __name__ == "__main__":
     unittest.main()
