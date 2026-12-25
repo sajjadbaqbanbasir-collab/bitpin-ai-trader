@@ -148,6 +148,28 @@ class MemecoinResearchCLITests(unittest.TestCase):
             {"BTC_IRT", "DOGE_USDT", "ETH_USDT"},
         )
 
+    def test_generic_market_sampling_rotates_across_large_catalogue(self):
+        class LargeCatalogueClient(PublicOnlyClient):
+            def markets(self):
+                return [
+                    {"symbol": f"COIN{i:02d}_USDT", "tradable": True}
+                    for i in range(24)
+                ]
+            def matches(self, symbol):
+                return [{"time": 9999}]
+
+        first = rank_active_memecoin_symbols(
+            LargeCatalogueClient(), now=900, max_symbols=6,
+            candidate_bases=None,
+        )
+        next_window = rank_active_memecoin_symbols(
+            LargeCatalogueClient(), now=1800, max_symbols=6,
+            candidate_bases=None,
+        )
+        self.assertEqual(len(first), 6)
+        self.assertEqual(len(next_window), 6)
+        self.assertTrue(set(first).isdisjoint(set(next_window)))
+
     def test_public_trade_ranking_caps_rows_and_reports_truncation(self):
         class OversizedActivityClient(PublicOnlyClient):
             def markets(self):
