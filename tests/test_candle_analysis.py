@@ -42,6 +42,29 @@ class CandleAnalysisTests(unittest.TestCase):
         self.assertEqual(result["technical_opportunity"]["confidence_pct"], 100)
         self.assertFalse(result["order_authorized"])
 
+    def test_hourly_context_reports_confirmation_without_changing_intraday_score(self):
+        data = {
+            "1m": self.candles("1m", trend=1.0),
+            "5m": self.candles("5m", trend=1.0),
+            "15m": self.candles("15m", trend=1.0),
+            "1h": self.candles("1h", trend=-1.0),
+        }
+        result = analyze_multi_timeframe_candles(data, self.NOW)
+        context = result["higher_timeframe_context"]
+        self.assertEqual(context["timeframe"], "1h")
+        self.assertEqual(context["status"], "available")
+        self.assertEqual(context["trend"], "bearish")
+        self.assertFalse(context["confirms_intraday_direction"])
+        intraday_only = analyze_multi_timeframe_candles(
+            {key: value for key, value in data.items() if key != "1h"},
+            self.NOW,
+        )
+        self.assertEqual(
+            result["technical_opportunity"]["score"],
+            intraday_only["technical_opportunity"]["score"],
+        )
+        self.assertFalse(result["order_authorized"])
+
     def test_missing_timeframe_is_explicitly_unavailable(self):
         result = analyze_multi_timeframe_candles(
             {"1m": self.candles("1m")}, self.NOW
