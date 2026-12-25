@@ -158,6 +158,7 @@ from datetime import date, datetime, timedelta, timezone
 # the bitpin imports of this module: spend.py imports nothing but api.py, news_feeds.py nothing of bitpin (no cycle
 # with llm.py)
 from . import news_feeds
+from .pinned_https import make_pinned_https_transport
 from .spend import cost_usd, prices_from_config
 from .spend import refresh as refresh_spend
 
@@ -2866,6 +2867,7 @@ class NewsResearcher:
         # v3.7: feed_fetch(url, route, timeout) -> (status, body): the feeds of feeds mode ("proxy" / "direct")
         self._feed_fetch = feed_fetch if feed_fetch is not None else self._default_feed_fetch
         self._feed_transports = {}
+        self._pinned_feed_transport = None
 
     @classmethod
     def from_kimi_config(cls, kimi_cfg, state_dir, **kw):
@@ -3275,15 +3277,23 @@ class NewsResearcher:
                          failure_kind=kind, underlying_failure=error)
 
     def _default_feed_fetch(self, url, route, timeout):
-        """(status, body) of one feed on its route: "proxy" through self.proxy, "direct" without it. The transport is
-        the hardened one of the API requests (no redirects, no environment proxy, a hard time limit, a size cap);
-        network errors propagate (the other route is tried)."""
-        proxy = self.proxy if route == "proxy" else None
-        tr = self._feed_transports.get(proxy)
+        """Fetch one trusted feed. Direct requests pin every validated A/AAAA answer to its TCP peer;
+        proxy requests remain on the explicitly configured proxy and require that proxy's own egress policy."""
+        headers = {"User-Agent": news_feeds.FEED_USER_AGENT, "Accept": news_feeds.FEED_ACCEPT}
+        if route == "direct":
+            if self._pinned_feed_transport is None:
+                self._pinned_feed_transport = make_pinned_https_transport()
+            return self._pinned_feed_transport(
+                "GET", url, headers, None, timeout, news_feeds.FEED_MAX_BYTES
+            )
+        if route != "proxy" or not self.proxy:
+            raise NewsConfigError("feed route requires an explicitly configured proxy")
+        tr = self._feed_transports.get(self.proxy)
         if tr is None:
-            tr = self._feed_transports[proxy] = make_news_transport(proxy, max_bytes=news_feeds.FEED_MAX_BYTES)
-        return tr("GET", url, {"User-Agent": news_feeds.FEED_USER_AGENT, "Accept": news_feeds.FEED_ACCEPT}, None,
-                  timeout)
+            tr = self._feed_transports[self.proxy] = make_news_transport(
+                self.proxy, max_bytes=news_feeds.FEED_MAX_BYTES
+            )
+        return tr("GET", url, headers, None, timeout)
 
     def _feeds_call(self, now, context_hint, focus, stats, abort=None):
         """v3.7 feeds mode: read the trusted sources' feeds (news_feeds.FEED_TABLE for news.sources, plus news.feeds),
