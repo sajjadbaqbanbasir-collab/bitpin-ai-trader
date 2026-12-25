@@ -59,6 +59,31 @@ class PortfolioReplayCliTests(unittest.TestCase):
             self.assertEqual(json.loads(output_path.read_text(encoding="utf-8")),
                              report)
 
+            panel_path = Path(directory) / "paper-portfolio-replay-report.json"
+            panel_export = subprocess.run(
+                [sys.executable, str(script), str(journal_path),
+                 str(decisions_path), "--quote", "USDT",
+                 "--initial-cash", "100", "--panel-report", str(panel_path)],
+                cwd=str(root), capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(panel_export.returncode, 0, panel_export.stderr)
+            panel_report = json.loads(panel_path.read_text(encoding="utf-8"))
+            self.assertEqual(panel_report["schema_version"], 1)
+            self.assertEqual(panel_report["status"], "completed")
+            self.assertEqual(panel_report["execution_mode"], "paper_only")
+            self.assertIs(panel_report["order_authorized"], False)
+            self.assertEqual(panel_report["quote_asset"], "USDT")
+
+            duplicate_output = subprocess.run(
+                [sys.executable, str(script), str(journal_path),
+                 str(decisions_path), "--quote", "USDT",
+                 "--initial-cash", "100", "--output", str(panel_path),
+                 "--panel-report", str(panel_path)],
+                cwd=str(root), capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(duplicate_output.returncode, 2)
+            self.assertIn("paths must be different", duplicate_output.stderr)
+
             wrong_quote = subprocess.run(
                 [sys.executable, str(script), str(journal_path),
                  str(decisions_path), "--quote", "IRT",
