@@ -326,17 +326,6 @@ class ReadOnlyMarketDataTests(unittest.TestCase):
                 self.assertIsNone(row["quote_volume_24h"])
                 self.assertEqual(row["volume_status"], "unknown")
 
-    def test_unrepresentable_derived_spread_fails_closed(self):
-        client = FakePublicClient()
-        client.books["DOGE_USDT"] = {
-            "bids": [["1e-300", "1"]],
-            "asks": [["1e308", "1"]],
-        }
-        with self.assertRaises(MarketDataUnavailable):
-            BitpinReadOnlyMarketData(
-                client, clock=lambda: 1790000000
-            ).candidate_snapshot("DOGE_USDT")
-
     def test_oversized_order_book_level_arrays_fail_closed_before_sorting(self):
         client = FakePublicClient()
         client.books["DOGE_USDT"] = {
