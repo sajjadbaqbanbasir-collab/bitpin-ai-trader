@@ -303,9 +303,19 @@ class MemecoinResearchCycle:
             news_sites = {}
 
         results, errors = [], []
+        snapshot_attempt_counts = {quote: 0 for quote in self.quote_assets}
+        snapshot_success_counts = {quote: 0 for quote in self.quote_assets}
+        snapshot_fetch_error_counts = {quote: 0 for quote in self.quote_assets}
         for symbol in selected:
+            quote = symbol.rsplit("_", 1)[-1].upper()
+            snapshot_attempt_counts[quote] = snapshot_attempt_counts.get(quote, 0) + 1
+            snapshot_fetched = False
             try:
                 snapshot = self.market_data.candidate_snapshot(symbol)
+                if not isinstance(snapshot, dict):
+                    raise ValueError("candidate_snapshot must return a mapping")
+                snapshot_fetched = True
+                snapshot_success_counts[quote] = snapshot_success_counts.get(quote, 0) + 1
                 # Use the cycle's own clock after collection. An injected adapter's
                 # fetched_at field is diagnostic data, not authority to advance time
                 # and make future-dated market observations appear current.
