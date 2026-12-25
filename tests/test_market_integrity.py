@@ -87,6 +87,24 @@ class MarketIntegrityTests(unittest.TestCase):
         result = analyze_market_integrity([trade(i) for i in range(10)], [], [], 1000, max_trades=5)
         self.assertEqual(result["raw_trade_count"], 5)
 
+    def test_trade_input_is_capped_without_copying_unbounded_tail(self):
+        class GuardedList(list):
+            def __getitem__(self, key):
+                if isinstance(key, slice) and key.stop is None:
+                    raise AssertionError("unbounded slice requested")
+                return super().__getitem__(key)
+
+        rows = GuardedList([trade(i, stamp=999) for i in range(6000)])
+        result = analyze_market_integrity(rows, [], [], 1000, max_trades=25)
+        self.assertEqual(result["raw_trade_count"], 25)
+        self.assertEqual(result["trade_count"], 25)
+
+    def test_order_book_levels_are_capped_for_direct_callers(self):
+        bids = [["10", "1"] for _ in range(5000)]
+        bids.append(["1000000", "1000000"])
+        result = analyze_market_integrity([], bids, [], 1000)
+        self.assertEqual(result["bid_depth_quote"], Decimal("50000"))
+
     def test_out_of_range_market_values_are_rejected_without_decimal_overflow(self):
         rows = [trade(1, price="1e10000", amount="1", stamp=999),
                 trade(2, price="10", amount="1e10000", stamp=999),
