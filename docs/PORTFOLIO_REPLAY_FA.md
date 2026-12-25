@@ -79,3 +79,25 @@ python scripts/export_portfolio_replay.py replay-report.json --output replay-rep
 ```
 
 با حذف `--output`، CSV روی stdout چاپ می‌شود. فایل موجود به‌صورت پیش‌فرض بازنویسی نمی‌شود؛ فقط با `--overwrite` می‌توان آن را جایگزین کرد. فایل ورودی و خروجی نمی‌توانند یکسان باشند. ورودی باید گزارش معتبر و تکمیل‌شدهٔ paper-only باشد.
+
+
+### اجرای کامل replay از دفتر بازار
+
+برای ساخت گزارش JSON از journal عمومی ثبت‌شده و فایل تصمیم‌های تاریخی:
+
+```bash
+python scripts/run_portfolio_replay.py market.jsonl decisions.json \
+  --quote USDT --initial-cash 1000 --output replay-report.json
+```
+
+فایل تصمیم‌ها باید آرایه‌ای از intentهای تاریخی با فیلدهای
+`decision_received_at`، `symbol`، `side` و `quantity` باشد.
+تمام نمادهای تصمیم باید دقیقاً به quote انتخاب‌شده ختم شوند؛ تصمیم‌های
+ترکیب‌شدهٔ IRT و USDT در یک cash pool رد می‌شوند. گزارش به‌صورت پیش‌فرض
+روی stdout چاپ می‌شود و با `--output` در فایل ذخیره می‌شود؛ فایل موجود
+فقط با `--overwrite` جایگزین می‌شود.
+
+این فرمان فقط journal را با `JournalReplayReader` اعتبارسنجی و replay
+حسابداری آفلاین را اجرا می‌کند. هیچ اتصال شبکه‌ای به Bitpin، کلید API،
+سفارش واقعی یا مجوز اجرای زنده ندارد. پیوستگی داده همچنان
+`unknown` باقی می‌ماند و خروجی فقط برای ارزیابی paper است.
