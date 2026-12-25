@@ -212,3 +212,8 @@ endpoint قرارداد CoinPaprika می‌تواند از ترکیب platform I
 - گزارش همچنان `execution_mode=paper_only` و `order_authorized=false` داشت.
 
 این یافته‌ها صرفاً وضعیت یک snapshot زمانی‌اند. برای Paper eligibility باید دادهٔ تازه، حجم قابل‌تفسیر، شواهد مستقل قرارداد/ریسک و clearance خبر جداگانه احراز شوند؛ هیچ thresholdی برای عبور از این موانع تضعیف نمی‌شود.
+
+
+### تفکیک نمادهای pollشده و pollنشده
+- collector محدود REST فقط یک نماد منتخب را poll می‌کند. در snapshot نمادهای دیگر، وضعیت `matches_rest_poll_status=not_selected` ثبت می‌شود؛ این وضعیت نباید با `empty` (درخواست انجام شده و پاسخ خالی) اشتباه شود.
+- این تفکیک از تفسیر نادرست پوشش polling جلوگیری می‌کند و هیچ داده یا مجوز معاملاتی ایجاد نمی‌کند.
