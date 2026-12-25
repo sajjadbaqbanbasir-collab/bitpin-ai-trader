@@ -260,6 +260,20 @@ def parse_feed(data):
         raise FeedError("empty body")
     if len(data) > FEED_MAX_BYTES:
         raise FeedError("larger than %d bytes" % FEED_MAX_BYTES)
+    # The entity/DOCTYPE guards below scan ASCII-compatible XML bytes. Expat also
+    # accepts UTF-16/32, where those declarations contain NUL bytes and evade the
+    # guards; reject those encodings rather than parsing an unchecked DTD.
+    head = bytes(data[:4])
+    non_utf8_xml = (
+        bytes(data).startswith((b"\\xff\\xfe", b"\\xfe\\xff", b"\\xff\\xfe\\x00\\x00",
+                                b"\\x00\\x00\\xfe\\xff"))
+        or len(head) == 4 and (
+            head[:2] == b"\\x00<" or head[0] == 0x3c and head[1] == 0
+            or head[:3] == b"\\x00\\x00<" or head[:3] == b"<\\x00\\x00"
+        )
+    )
+    if non_utf8_xml:
+        raise FeedError("non-UTF-8 XML encoding refused")
     if _XML_ENTITY_RE.search(data) or _XML_SUBSET_RE.search(data):
         raise FeedError("the XML declares entities (refused)")
     try:
