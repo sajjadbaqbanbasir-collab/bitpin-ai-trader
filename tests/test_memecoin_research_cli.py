@@ -111,6 +111,50 @@ class MemecoinResearchCLITests(unittest.TestCase):
         self.assertEqual(by_symbol["FLOKI_USDT"]["request_status"], "not_listed")
         self.assertEqual(by_symbol["SHIB_USDT"]["request_status"], "ok")
 
+    def test_public_trade_ranking_caps_rows_and_reports_truncation(self):
+        class OversizedActivityClient(PublicOnlyClient):
+            def markets(self):
+                return [{"symbol": "DOGE_USDT", "tradable": True}]
+            def matches(self, symbol):
+                return [{"id": str(i), "time": 9999} for i in range(750)]
+
+        diagnostics = []
+        rank_active_memecoin_symbols(
+            OversizedActivityClient(), now=10000, max_symbols=1,
+            candidate_bases=("DOGE",), diagnostics_out=diagnostics,
+        )
+        row = diagnostics[0]
+        self.assertEqual(row["rows_returned"], 750)
+        self.assertEqual(row["rows_sampled"], 500)
+        self.assertTrue(row["rows_truncated"])
+        self.assertEqual(row["valid_timestamps"], 500)
+
+    def test_public_trade_ranking_rejects_invalid_clock_and_limits(self):
+        client = PublicOnlyClient()
+        for now in (True, 0, -1, float("nan"), float("inf"), "bad"):
+            with self.subTest(now=now):
+                with self.assertRaises(ValueError):
+                    rank_active_memecoin_symbols(client, now=now)
+        for limit in (True, 0, -1, 1.5):
+            with self.subTest(limit=limit):
+                with self.assertRaises(ValueError):
+                    rank_active_memecoin_symbols(client, max_symbols=limit)
+
+    def test_public_trade_ranking_marks_malformed_matches_response(self):
+        class MalformedActivityClient(PublicOnlyClient):
+            def markets(self):
+                return [{"symbol": "DOGE_USDT", "tradable": True}]
+            def matches(self, symbol):
+                return {"results": "not-a-row-list"}
+
+        diagnostics = []
+        ranked = rank_active_memecoin_symbols(
+            MalformedActivityClient(), now=10000, max_symbols=1,
+            candidate_bases=("DOGE",), diagnostics_out=diagnostics,
+        )
+        self.assertEqual(ranked, ("DOGE_USDT",))
+        self.assertEqual(diagnostics[0]["request_status"], "invalid_response")
+        self.assertEqual(diagnostics[0]["rows_returned"], 0)
     def test_trade_timestamp_accepts_epoch_milliseconds_and_iso8601(self):
         self.assertEqual(_trade_timestamp({"time": 1700000000000}), 1700000000.0)
         self.assertEqual(_trade_timestamp({"time": Decimal("1798145942.024")}), 1798145942.024)
