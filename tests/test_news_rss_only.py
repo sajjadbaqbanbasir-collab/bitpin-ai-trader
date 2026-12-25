@@ -76,6 +76,52 @@ class RSSOnlyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             researcher.research(True)
 
+    def test_strict_proxy_mode_without_proxy_fails_closed(self):
+        calls = []
+        researcher = RSSOnlyResearcher(
+            fetch=lambda *args: calls.append(args) or (200, b""),
+            clock=lambda: NOW, deadline=5, require_proxy=True,
+        )
+        result = researcher.research()
+        self.assertFalse(result.ok)
+        self.assertEqual(calls, [])
+        self.assertEqual(result.feeds["failed_count"], len(news_feeds.FEED_TABLE))
+
+    def test_strict_proxy_mode_routes_every_builtin_feed_through_proxy(self):
+        calls = []
+        body = (b'<?xml version="1.0"?><rss version="2.0"><channel>'
+                b'<item><title>Proxy-routed market update</title>'
+                b'<link>https://www.reuters.com/world/example-story/</link>'
+                b'<pubDate>Thu, 24 Dec 2026 12:00:00 +0000</pubDate>'
+                b'</item></channel></rss>')
+        def fetch(url, route, timeout):
+            calls.append((url, route))
+            return 200, body
+        researcher = RSSOnlyResearcher(
+            fetch=fetch, clock=lambda: NOW, deadline=5,
+            proxy="http://127.0.0.1:8080", require_proxy=True,
+        )
+        result = researcher.research()
+        self.assertTrue(result.ok, result.error)
+        self.assertEqual(len(calls), len(news_feeds.FEED_TABLE))
+        self.assertTrue(all(route == "proxy" for _, route in calls))
+
+    def test_strict_proxy_mode_never_falls_back_to_direct(self):
+        calls = []
+        def fetch(url, route, timeout):
+            calls.append(route)
+            if route == "proxy":
+                raise OSError("proxy unavailable")
+            return 200, b"<rss/>"
+        researcher = RSSOnlyResearcher(
+            fetch=fetch, clock=lambda: NOW, deadline=5,
+            proxy="http://127.0.0.1:8080", require_proxy=True,
+        )
+        result = researcher.research()
+        self.assertFalse(result.ok)
+        self.assertTrue(calls)
+        self.assertEqual(set(calls), {"proxy"})
+
 
 if __name__ == "__main__":
     unittest.main()
