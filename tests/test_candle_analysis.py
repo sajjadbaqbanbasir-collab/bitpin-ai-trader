@@ -56,6 +56,11 @@ class CandleAnalysisTests(unittest.TestCase):
         self.assertEqual(
             opportunity["trend_components"]["1h"]["weighted_contribution"], None
         )
+        self.assertIsNone(opportunity["trend_components"]["1h"]["weight"])
+        self.assertEqual(
+            opportunity["trend_components"]["1h"]["role"],
+            "higher_timeframe_context_only",
+        )
         self.assertFalse(result["order_authorized"])
 
     def test_hourly_context_reports_confirmation_without_changing_intraday_score(self):
