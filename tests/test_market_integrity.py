@@ -69,6 +69,10 @@ class MarketIntegrityTests(unittest.TestCase):
             analyze_market_integrity([], [], [], 0)
         with self.assertRaises(ValueError):
             analyze_market_integrity([], [], [], 1000, max_trades=2001)
+        for invalid_age in (float("nan"), float("inf"), float("-inf"), 0, -1, True):
+            with self.subTest(max_age_seconds=invalid_age):
+                with self.assertRaises(ValueError):
+                    analyze_market_integrity([], [], [], 1000, max_age_seconds=invalid_age)
         result = analyze_market_integrity([trade(i) for i in range(10)], [], [], 1000, max_trades=5)
         self.assertEqual(result["raw_trade_count"], 5)
 
