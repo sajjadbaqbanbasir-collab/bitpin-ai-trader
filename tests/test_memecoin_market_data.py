@@ -107,6 +107,20 @@ class ReadOnlyMarketDataTests(unittest.TestCase):
         self.assertEqual(row["timestamp_kind"], "local_fetch_time")
         self.assertIsNone(row["ticker_observed_at"])
 
+    def test_ambiguous_volume_aliases_are_not_accepted_as_quote_turnover(self):
+        client = FakePublicClient()
+        client.ticker_rows[0] = {
+            "symbol": "DOGE_USDT",
+            "quoteVolume": "125000",
+            "volumeQuote": "125000",
+            "volume": "999999",
+        }
+        row = BitpinReadOnlyMarketData(
+            client, clock=lambda: 1790000000
+        ).candidate_snapshot("DOGE_USDT")
+        self.assertIsNone(row["quote_volume_24h"])
+        self.assertEqual(row["volume_status"], "unknown")
+
     def test_inactive_or_unknown_markets_are_rejected_before_ticker_or_book(self):
         client = FakePublicClient()
         adapter = BitpinReadOnlyMarketData(client)
