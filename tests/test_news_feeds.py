@@ -386,7 +386,8 @@ class TestConfig(unittest.TestCase):
                                                          "https://www.tasnimnews.ir/rss"]})["feeds"],
                          ["https://www.tasnimnews.ir/rss"])
         for bad in ({"mode": "rss"}, {"mode": None, "feeds": "https://x.com/rss"}, {"feeds": ["ftp://x.com/rss"]},
-                    {"feeds": ["http://news.example.com/rss"]}, {"feeds": ["https://127.0.0.1/rss"]},
+                    {"feeds": ["http://news.example.com/rss"]}, {"feeds": ["https://news.example.com:8443/rss"]},
+                    {"feeds": ["https://news.example.com:444/rss"]}, {"feeds": ["https://127.0.0.1/rss"]},
                     {"feeds": ["https://user:pw@x.com/rss"]},
                     {"feeds": ["https://x.com/a b"]}, {"feeds": ["https://x.com/" + "a" * 400]},
                     {"feeds": ["https://x.com/%d" % i for i in range(31)]}, {"feeds": [5]}):
