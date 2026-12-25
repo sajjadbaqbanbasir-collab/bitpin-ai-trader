@@ -19,6 +19,19 @@ def _d(value):
     return out if out.is_finite() else None
 
 
+
+
+def _representable_market_value(value):
+    """Whether a finite Decimal is safe for downstream float/Decimal metrics."""
+    if value is None or not value.is_finite():
+        return False
+    try:
+        converted = float(value)
+    except (OverflowError, TypeError, ValueError):
+        return False
+    return math.isfinite(converted) and (value == 0 or converted != 0.0)
+
+
 def _epoch(value):
     number = _d(value)
     if number is None or number <= 0:
@@ -40,7 +53,9 @@ def _levels(rows, reverse):
         if not isinstance(row, (list, tuple)) or len(row) < 2:
             continue
         price, amount = _d(row[0]), _d(row[1])
-        if price is not None and amount is not None and price > 0 and amount > 0:
+        if (price is not None and amount is not None and price > 0 and amount > 0
+                and _representable_market_value(price)
+                and _representable_market_value(amount)):
             out.append((price, amount))
     out.sort(key=lambda x: x[0], reverse=reverse)
     return out
@@ -79,7 +94,10 @@ def analyze_market_integrity(trades, bids, asks, now_ts, max_age_seconds=300,
         quote = _d(row.get("quote_amount"))
         side = str(row.get("side", "")).strip().lower()
         stamp = _epoch(row.get("time", row.get("timestamp")))
-        if price is None or base is None or price <= 0 or base <= 0 or side not in ("buy", "sell") or stamp is None:
+        if (price is None or base is None or price <= 0 or base <= 0
+                or not _representable_market_value(price)
+                or not _representable_market_value(base)
+                or side not in ("buy", "sell") or stamp is None):
             invalid_count += 1
             continue
         if stamp > now + 5:
@@ -90,6 +108,9 @@ def analyze_market_integrity(trades, bids, asks, now_ts, max_age_seconds=300,
             continue
         if quote is None or quote <= 0:
             quote = price * base
+        if not _representable_market_value(quote):
+            invalid_count += 1
+            continue
         valid.append({"id": str(row.get("id") or ""), "price": price, "base": base,
                       "quote": quote, "side": side, "time": stamp})
 
