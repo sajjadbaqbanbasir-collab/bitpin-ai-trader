@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import asdict
 from types import SimpleNamespace
 from decimal import Decimal
 from unittest import mock
@@ -490,6 +491,20 @@ class MemecoinResearchCycleTests(unittest.TestCase):
             self.assertEqual(counts, {"unavailable": report.screened_count})
         self.assertEqual(report.eligible_for_paper_count, 0)
         self.assertFalse(report.order_authorized)
+
+        # The CLI's dataclass-to-JSON path must preserve all aggregate summaries.
+        payload = asdict(report)
+        self.assertEqual(payload["rejection_reason_counts"], expected_reasons)
+        self.assertEqual(
+            payload["market_integrity_status_counts"],
+            report.market_integrity_status_counts,
+        )
+        self.assertEqual(
+            payload["technical_timeframe_status_counts"],
+            report.technical_timeframe_status_counts,
+        )
+        self.assertEqual(payload["execution_mode"], "paper_only")
+        self.assertFalse(payload["order_authorized"])
 
 
 if __name__ == "__main__":
