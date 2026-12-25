@@ -6,6 +6,8 @@ loads config files or API credentials and has no order/broker/runner imports.
 """
 import argparse
 import json
+from itertools import islice
+import math
 from decimal import Decimal
 import os
 import sys
@@ -124,9 +126,23 @@ def rank_active_memecoin_symbols(client, quote_assets=("USDT",), now=None,
     is a data-collection priority only; it is not a trade signal or eligibility
     decision. Missing/stale trade data receives no freshness credit.
     """
+    if isinstance(max_symbols, bool) or not isinstance(max_symbols, int) or max_symbols < 1:
+        raise ValueError("max_symbols must be a positive integer")
+    if not isinstance(quote_assets, (list, tuple, set, frozenset)) or not quote_assets:
+        raise ValueError("quote_assets must be a non-empty finite collection")
+    quotes = tuple(sorted({str(q).upper() for q in quote_assets if isinstance(q, str) and q.strip()}))
+    if not quotes:
+        raise ValueError("quote_assets must contain valid asset codes")
+    raw_now = time.time() if now is None else now
+    if isinstance(raw_now, bool):
+        raise ValueError("now must be a positive finite Unix timestamp")
+    try:
+        stamp = float(raw_now)
+    except (OverflowError, TypeError, ValueError):
+        raise ValueError("now must be a positive finite Unix timestamp")
+    if not math.isfinite(stamp) or stamp <= 0:
+        raise ValueError("now must be a positive finite Unix timestamp")
     active_set = set(BitpinReadOnlyMarketData(client).active_symbols())
-    quotes = tuple(sorted({str(q).upper() for q in quote_assets}))
-    stamp = float(time.time() if now is None else now)
     ranked = []
     diagnostics = []
     for order, base in enumerate(candidate_bases):
@@ -145,9 +161,16 @@ def rank_active_memecoin_symbols(client, quote_assets=("USDT",), now=None,
                 raw_rows = client.matches(symbol)
                 if isinstance(raw_rows, dict):
                     raw_rows = raw_rows.get("results", raw_rows.get("matches", ()))
-                rows = tuple(raw_rows or ()) if isinstance(raw_rows, (list, tuple)) else ()
-                request_status = "ok"
+                if isinstance(raw_rows, (list, tuple)):
+                    rows_returned = len(raw_rows)
+                    rows = tuple(islice(raw_rows, 500))
+                    request_status = "ok"
+                else:
+                    rows_returned = 0
+                    rows = ()
+                    request_status = "invalid_response"
             except Exception as exc:
+                rows_returned = 0
                 rows = ()
                 request_status = "error"
                 error = f"{type(exc).__name__}: {str(exc)[:140]}"
@@ -172,7 +195,8 @@ def rank_active_memecoin_symbols(client, quote_assets=("USDT",), now=None,
             latest = max(times, default=0.0)
             diagnostics.append({
                 "symbol": symbol, "active_on_bitpin": True,
-                "request_status": request_status, "rows_returned": len(rows),
+                "request_status": request_status, "rows_returned": rows_returned,
+                "rows_sampled": len(rows), "rows_truncated": rows_returned > len(rows),
                 "valid_timestamps": len(times), "fresh_trades_15m": fresh_count,
                 "latest_trade_age_seconds": round(stamp - latest, 3) if latest else None,
                 "timestamp_samples": timestamp_samples,
