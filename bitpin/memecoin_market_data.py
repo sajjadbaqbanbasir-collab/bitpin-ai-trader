@@ -1,6 +1,8 @@
 """Read-only Bitpin market snapshots for memecoin research.
 
-Only public markets(), tickers(), orderbook(), and optional matches() client methods are called.\nThe optional matches() method captures a bounded sample of recent public trades when\nthe installed client exposes it; missing support is reported as unavailable.
+Only public markets(), tickers(), orderbook(), and optional matches() client methods are called.
+The optional matches() method captures a bounded sample of recent public trades when
+the installed client exposes it; missing support is reported as unavailable.
 """
 from decimal import Decimal, InvalidOperation
 import math
@@ -25,6 +27,17 @@ def _number(value):
     except (InvalidOperation, ValueError, TypeError):
         return None
     return out if out.is_finite() else None
+
+
+def _clock_epoch(value):
+    """Convert an injected clock value to a positive finite epoch safely."""
+    if isinstance(value, bool):
+        return None
+    try:
+        result = float(value)
+    except (OverflowError, TypeError, ValueError):
+        return None
+    return result if math.isfinite(result) and result > 0 else None
 
 
 def _epoch(value):
@@ -121,8 +134,8 @@ class BitpinReadOnlyMarketData:
             base, quote = parse_symbol(symbol)
         except ValueError:
             raise ValueError("invalid Bitpin market symbol")
-        fetch_started_at = float(self.clock())
-        if not math.isfinite(fetch_started_at) or fetch_started_at <= 0:
+        fetch_started_at = _clock_epoch(self.clock())
+        if fetch_started_at is None:
             raise ValueError("clock must return a positive finite epoch timestamp")
 
         market_rows = self.client.markets()
@@ -183,8 +196,6 @@ class BitpinReadOnlyMarketData:
         if callable(self.trade_rest_poll_provider):
             selected_poll_symbol = getattr(self.trade_rest_poll_provider, "selected_symbol", None)
             if selected_poll_symbol and str(selected_poll_symbol).strip().upper() != symbol:
-                # The bounded collector probes only one selected market. Do not
-                # label other, unqueried markets as empty REST responses.
                 rest_poll_status = "not_selected"
             else:
                 try:
@@ -237,14 +248,12 @@ class BitpinReadOnlyMarketData:
         websocket_error = (str(stream_detail.get("error", ""))[:200]
                            if isinstance(stream_detail, dict) else "")
 
-        fetched_at = float(self.clock())
-        if not math.isfinite(fetched_at) or fetched_at < fetch_started_at:
-            raise ValueError("clock must return a finite non-decreasing epoch timestamp")
+        fetched_at = _clock_epoch(self.clock())
+        if fetched_at is None or fetched_at < fetch_started_at:
+            raise ValueError("clock must return a positive finite non-decreasing epoch timestamp")
 
         return {
             "symbol": symbol, "base": base, "quote": quote,
-            # The order book is fetched now; ticker timestamp is separately
-            # retained because it may represent the last trade, not book freshness.
             "observed_at": fetched_at,
             "fetched_at": fetched_at,
             "timestamp_kind": "local_fetch_time",
