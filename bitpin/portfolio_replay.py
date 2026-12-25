@@ -387,6 +387,34 @@ def simulate_portfolio_replay(events, decisions, initial_cash,
     win_rate = (
         winning_sell_fills / sell_fill_count if sell_fill_count else None
     )
+    # Exposure diagnostics are marked from the same last-observed replay books.
+    # They describe portfolio concentration; they do not impose trade limits.
+    exposure_by_symbol = {
+        symbol: holdings.get(symbol, 0.0) * marks[symbol]
+        for symbol in sorted(holdings)
+        if holdings.get(symbol, 0.0) > 0 and symbol in marks
+    }
+    gross_exposure_quote = sum(exposure_by_symbol.values())
+    equity_denominator = final_equity if final_equity > 0 else None
+    exposure_pct_by_symbol = {
+        symbol: value / equity_denominator
+        for symbol, value in exposure_by_symbol.items()
+    } if equity_denominator is not None else {}
+    cash_pct_of_equity = (
+        cash / equity_denominator if equity_denominator is not None else None
+    )
+    invested_pct_of_equity = (
+        gross_exposure_quote / equity_denominator
+        if equity_denominator is not None else None
+    )
+    max_symbol_exposure_pct = (
+        max(exposure_pct_by_symbol.values())
+        if exposure_pct_by_symbol else None
+    )
+    exposure_hhi = (
+        sum(value * value for value in exposure_pct_by_symbol.values())
+        if exposure_pct_by_symbol else None
+    )
     # Comparable per-symbol accounting, using only marks already observed by
     # this replay. Missing marks remain explicitly unavailable, never zero.
     symbol_performance = {}
@@ -484,6 +512,17 @@ def simulate_portfolio_replay(events, decisions, initial_cash,
         "realized_pnl": realized_pnl,
         "realized_pnl_by_symbol": dict(realized_pnl_by_symbol),
         "symbol_performance": symbol_performance,
+        "gross_exposure_quote": gross_exposure_quote,
+        "exposure_by_symbol_quote": exposure_by_symbol,
+        "exposure_pct_by_symbol": exposure_pct_by_symbol,
+        "cash_pct_of_equity": cash_pct_of_equity,
+        "invested_pct_of_equity": invested_pct_of_equity,
+        "max_symbol_exposure_pct": max_symbol_exposure_pct,
+        "exposure_hhi": exposure_hhi,
+        "exposure_measurement_policy": (
+            "last replay-observed marks; percentages use final marked equity; "
+            "no intratrade exposure path"
+        ),
         "symbol_performance_policy": (
             "realized_plus_marked_unrealized; last replay-observed mark only; "
             "missing mark yields partial pnl"
