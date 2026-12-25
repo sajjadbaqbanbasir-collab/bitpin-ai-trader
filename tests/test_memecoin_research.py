@@ -187,6 +187,14 @@ class MemecoinResearchCycleTests(unittest.TestCase):
             sorted(row["research_priority_rank"] for row in with_candles.candidates),
             [1, 2],
         )
+        for row in with_candles.candidates:
+            priority = row["research_priority"]
+            self.assertEqual(priority["rank"], row["research_priority_rank"])
+            self.assertEqual(priority["technical_score"], opportunity["score"])
+            self.assertEqual(priority["data_coverage_pct"], 100)
+            self.assertEqual(priority["momentum_alignment"], "positive")
+            self.assertFalse(priority["paper_eligible"])
+            self.assertIn("eligibility is an independent gate", priority["ranking_policy"])
         self.assertTrue(all(not row["screening"].eligible_for_paper
                             for row in with_candles.candidates))
 
