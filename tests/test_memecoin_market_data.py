@@ -141,6 +141,31 @@ class ReadOnlyMarketDataTests(unittest.TestCase):
         self.assertIsNone(row["quote_volume_24h"])
         self.assertEqual(row["volume_status"], "unknown")
 
+    def test_market_and_ticker_catalogue_rows_are_bounded(self):
+        class OversizedMarketsClient(FakePublicClient):
+            def markets(self):
+                return self.market_rows * 5001
+
+        with self.assertRaisesRegex(MarketDataUnavailable, "markets response exceeds"):
+            BitpinReadOnlyMarketData(OversizedMarketsClient()).active_symbols()
+
+        class OversizedTickersClient(FakePublicClient):
+            def tickers(self):
+                return self.ticker_rows * 5001
+
+        with self.assertRaisesRegex(MarketDataUnavailable, "tickers response exceeds"):
+            BitpinReadOnlyMarketData(
+                OversizedTickersClient(), clock=lambda: 1790000000
+            ).candidate_snapshot("DOGE_USDT")
+
+    def test_malformed_market_catalogue_response_fails_closed(self):
+        class InvalidMarketsClient(FakePublicClient):
+            def markets(self):
+                return {"results": self.market_rows}
+
+        with self.assertRaisesRegex(MarketDataUnavailable, "markets response is not a row list"):
+            BitpinReadOnlyMarketData(InvalidMarketsClient()).active_symbols()
+
     def test_inactive_or_unknown_markets_are_rejected_before_ticker_or_book(self):
         client = FakePublicClient()
         adapter = BitpinReadOnlyMarketData(client)
