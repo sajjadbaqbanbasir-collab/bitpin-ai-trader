@@ -4,7 +4,9 @@ from types import SimpleNamespace
 from decimal import Decimal
 from unittest import mock
 
-from bitpin.memecoin_research import MemecoinResearchCycle
+from bitpin.memecoin_research import (
+    MemecoinResearchCycle, _build_paper_candidate_shortlist,
+)
 from scripts import memecoin_research as research_cli
 
 
@@ -226,6 +228,57 @@ class MemecoinResearchCycleTests(unittest.TestCase):
             self.assertFalse(candidate["snapshot"]["order_authorized"])
             self.assertEqual(candidate["screening"].execution_mode, "paper_only")
             self.assertFalse(candidate["screening"].order_authorized)
+
+    def test_paper_candidate_shortlist_requires_independent_eligibility(self):
+        rows = [
+            {
+                "symbol": "RANKED_BUT_REJECTED_USDT",
+                "research_priority_rank": 1,
+                "screening": SimpleNamespace(
+                    eligible_for_paper=False, order_authorized=False
+                ),
+                "technical_analysis": {"technical_opportunity": {"score": 80}},
+            },
+            {
+                "symbol": "ELIGIBLE_USDT",
+                "research_priority_rank": 2,
+                "screening": SimpleNamespace(
+                    eligible_for_paper=True, order_authorized=False
+                ),
+                "technical_analysis": {
+                    "technical_opportunity": {
+                        "score": 65, "data_coverage_pct": 100
+                    }
+                },
+                "technical_diagnostics": {
+                    "momentum_alignment": "positive",
+                    "hourly_confirms_intraday_direction": True,
+                },
+            },
+            {
+                "symbol": "UNSAFE_AUTHORIZED_USDT",
+                "research_priority_rank": 3,
+                "screening": SimpleNamespace(
+                    eligible_for_paper=True, order_authorized=True
+                ),
+                "technical_analysis": {"technical_opportunity": {"score": 90}},
+            },
+        ]
+        shortlist = _build_paper_candidate_shortlist(rows)
+        self.assertEqual(len(shortlist), 1)
+        self.assertEqual(shortlist[0]["symbol"], "ELIGIBLE_USDT")
+        self.assertTrue(shortlist[0]["paper_eligible"])
+        self.assertEqual(shortlist[0]["execution_mode"], "paper_only")
+        self.assertFalse(shortlist[0]["order_authorized"])
+        self.assertEqual(shortlist[0]["technical_score"], 65)
+        with self.assertRaises(ValueError):
+            _build_paper_candidate_shortlist(rows, limit=True)
+
+        report = MemecoinResearchCycle(
+            FakeMarketData(), FakeRSS(), clock=lambda: 1000
+        ).run()
+        self.assertEqual(report.paper_candidate_shortlist, ())
+        self.assertEqual(report.eligible_for_paper_count, 0)
 
     def test_report_counts_distinguish_scanned_results_from_paper_eligible(self):
         report = MemecoinResearchCycle(
