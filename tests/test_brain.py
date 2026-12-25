@@ -1430,7 +1430,7 @@ class TestServerCheck(unittest.TestCase):
             r = cs.Resp()
             if any(url.startswith(u) for u in cs.IP_ECHO):
                 r.status, r.body = 200, ip.encode("ascii")
-            elif "ipinfo.io" in url or "country.is" in url:
+            elif url.startswith(("https://ipinfo.io/", "https://country.is/")):
                 r.status, r.body = 200, (country or "").encode("ascii")
             else:
                 r.status, r.body = 500, b""
@@ -1449,7 +1449,7 @@ class TestServerCheck(unittest.TestCase):
         self.assertIn("public IPv4: 203.0.113.45", out)
         self.assertIn("whitelist", out)
         self.assertEqual(rep.failed, [])
-        self.assertTrue(any("country.is" in u or "ipinfo.io" in u for u, _ in seen), seen)
+        self.assertTrue(any(u.startswith(("https://country.is/", "https://ipinfo.io/")) for u, _ in seen), seen)
         self.assertEqual([p for _, p in seen], [None] * len(seen), seen)   # every request DIRECT
         # a country outside Iran is a warning, not a crash
         self.cs.request, _ = self.ip_transport(country="DE")
