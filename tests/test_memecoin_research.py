@@ -133,6 +133,62 @@ class MemecoinResearchCycleTests(unittest.TestCase):
         })
         self.assertEqual(report.scan_coverage_pct, 50.0)
 
+    def test_quote_coverage_uses_curated_catalogue_before_scan_cap(self):
+        class MultiQuoteMarketData(FakeMarketData):
+            def active_symbols(self):
+                return ("DOGE_USDT", "PEPE_USDT", "BTC_IRT", "ETH_IRT")
+
+        report = MemecoinResearchCycle(
+            MultiQuoteMarketData(), FakeRSS(), clock=lambda: 1000,
+            quote_assets=("IRT", "USDT"),
+            candidate_bases=("PEPE", "DOGE", "BTC"),
+            max_symbols=2,
+        ).run()
+        self.assertEqual(report.catalogue_symbol_count, 3)
+        self.assertEqual(report.scanned_symbol_count, 2)
+        self.assertEqual(report.quote_scan_coverage["USDT"]["catalogue_symbol_count"], 2)
+        self.assertEqual(report.quote_scan_coverage["IRT"]["catalogue_symbol_count"], 1)
+        self.assertEqual(
+            sum(row["catalogue_symbol_count"] for row in report.quote_scan_coverage.values()),
+            report.catalogue_symbol_count,
+        )
+        self.assertEqual(
+            sum(row["scanned_symbol_count"] for row in report.quote_scan_coverage.values()),
+            report.scanned_symbol_count,
+        )
+        self.assertEqual(
+            sum(row["unscanned_symbol_count"] for row in report.quote_scan_coverage.values()),
+            report.unscanned_symbol_count,
+        )
+
+    def test_quote_coverage_reports_zero_denominators_for_empty_quotes(self):
+        class EmptyMarketData(FakeMarketData):
+            def active_symbols(self):
+                return ()
+
+        report = MemecoinResearchCycle(
+            EmptyMarketData(), FakeRSS(), clock=lambda: 1000,
+            quote_assets=("IRT", "USDT"),
+        ).run()
+        self.assertEqual(report.catalogue_symbol_count, 0)
+        self.assertEqual(report.scanned_symbol_count, 0)
+        self.assertEqual(report.unscanned_symbol_count, 0)
+        self.assertIsNone(report.scan_coverage_pct)
+        self.assertEqual(report.quote_scan_coverage, {
+            "IRT": {
+                "catalogue_symbol_count": 0,
+                "scanned_symbol_count": 0,
+                "unscanned_symbol_count": 0,
+                "scan_coverage_pct": None,
+            },
+            "USDT": {
+                "catalogue_symbol_count": 0,
+                "scanned_symbol_count": 0,
+                "unscanned_symbol_count": 0,
+                "scan_coverage_pct": None,
+            },
+        })
+
     def test_candidate_base_allowlist_prioritises_meme_assets_before_scan_cap(self):
         market = FakeMarketData()
         report = MemecoinResearchCycle(
