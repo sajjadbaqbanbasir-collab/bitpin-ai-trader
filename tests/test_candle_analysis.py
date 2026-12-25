@@ -115,5 +115,19 @@ class CandleAnalysisTests(unittest.TestCase):
                     analyze_multi_timeframe_candles({}, value)
 
 
+    def test_extremely_large_clock_is_rejected_without_overflow(self):
+        with self.assertRaises(ValueError):
+            analyze_multi_timeframe_candles({}, 10 ** 10000)
+
+    def test_extremely_large_finite_decimal_candle_values_fail_closed(self):
+        rows = self.candles("1m")
+        rows[-1]["close"] = "1e10000"
+        result = analyze_multi_timeframe_candles({"1m": rows}, self.NOW)
+        item = result["timeframes"]["1m"]
+        self.assertEqual(item["status"], "invalid_numeric_range")
+        self.assertIn("candle_numeric_out_of_range", item["quality_flags"])
+        self.assertEqual(item["closed_candle_count"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
