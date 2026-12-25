@@ -85,7 +85,11 @@ def analyze_market_integrity(trades, bids, asks, now_ts, max_age_seconds=300,
     if isinstance(max_trades, bool) or not isinstance(max_trades, int) or not 1 <= max_trades <= 2000:
         raise ValueError("max_trades must be an integer from 1 to 2000")
 
-    raw = list(islice(trades, max_trades)) if isinstance(trades, (list, tuple)) else []
+    # Accept streaming iterables without materializing an unbounded response.
+    try:
+        raw = list(islice(iter(trades), max_trades))
+    except TypeError:
+        raw = []
     valid, stale_count, invalid_count, future_count = [], 0, 0, 0
     for row in raw:
         if not isinstance(row, dict):
