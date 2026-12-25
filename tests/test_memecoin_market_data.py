@@ -268,8 +268,8 @@ class ReadOnlyMarketDataTests(unittest.TestCase):
             10 ** 10000, Decimal("1e10000"), True,
             float("nan"), float("inf"), float("-inf"), 0, -1,
         )
-        for value in invalid_values:
-            with self.subTest(value=repr(value)[:80]):
+        for index, value in enumerate(invalid_values):
+            with self.subTest(index=index, value_type=type(value).__name__):
                 adapter = BitpinReadOnlyMarketData(
                     FakePublicClient(), clock=lambda value=value: value
                 )
