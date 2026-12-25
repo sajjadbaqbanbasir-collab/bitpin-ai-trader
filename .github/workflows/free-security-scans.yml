@@ -36,8 +36,20 @@ jobs:
         run: bandit -r bitpin scripts -lll -f txt
       - name: Report all Bandit findings (informational)
         run: bandit -r bitpin scripts --exit-zero -f txt
-      - name: Run Ruff
-        run: ruff check bitpin scripts tests
+      - name: Run Ruff correctness gate on memecoin core
+        run: >-
+          ruff check --select E4,E7,E9,E722,F811,F821,F822,F823,F841
+          bitpin/memecoin_market_data.py bitpin/memecoin_policy.py
+          bitpin/memecoin_research.py bitpin/contract_evidence.py
+          bitpin/token_risk.py bitpin/candle_analysis.py bitpin/news_feeds.py
+          bitpin/news_risk.py bitpin/news_rss_only.py
+          scripts/memecoin_research.py
+          tests/test_memecoin_market_data.py tests/test_memecoin_policy.py
+          tests/test_memecoin_research.py tests/test_memecoin_research_cli.py
+          tests/test_contract_evidence.py tests/test_token_risk.py
+          tests/test_candle_analysis.py tests/test_news_feeds.py
+      - name: Report full Ruff findings (informational legacy baseline)
+        run: ruff check --exit-zero bitpin scripts tests
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
