@@ -239,5 +239,36 @@ class MemecoinResearchCLITests(unittest.TestCase):
         rss_factory.assert_called_once_with(proxy=None, require_proxy=True)
 
 
+    @mock.patch.dict(os.environ, {}, clear=True)
+    @mock.patch("scripts.memecoin_research.print")
+    @mock.patch("scripts.memecoin_research.asdict", return_value={})
+    @mock.patch("scripts.memecoin_research.build_report")
+    @mock.patch("scripts.memecoin_research.collect_public_rest_poll")
+    @mock.patch("scripts.memecoin_research.collect_public_trade_stream")
+    @mock.patch("scripts.memecoin_research.create_public_market_client")
+    def test_cli_strict_proxy_without_env_uses_real_rss_researcher_and_fails_closed(
+            self, client_factory, stream_factory, poll_factory, report_factory,
+            _asdict, _print):
+        from bitpin.news_feeds import FEED_TABLE
+
+        stream_factory.return_value = SimpleNamespace(
+            selected_symbols=("DOGE_USDT",), selection_diagnostics=()
+        )
+        poll_factory.return_value = SimpleNamespace(diagnostics={})
+        observed = {}
+
+        def build_report_with_real_rss(client, researcher, **kwargs):
+            observed["news_result"] = researcher.research()
+            return SimpleNamespace(status="completed_with_candidates")
+
+        report_factory.side_effect = build_report_with_real_rss
+        self.assertEqual(main(["--require-rss-proxy"]), 0)
+        result = observed["news_result"]
+        self.assertFalse(result.ok)
+        self.assertEqual(result.status, "unavailable")
+        self.assertEqual(result.feeds["failed_count"], len(FEED_TABLE))
+        self.assertEqual(result.items, ())
+
+
 if __name__ == "__main__":
     unittest.main()
