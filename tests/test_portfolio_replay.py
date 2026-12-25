@@ -312,6 +312,48 @@ class PortfolioReplayTests(unittest.TestCase):
         self.assertFalse(result["order_authorized"])
         self.assertEqual(result["execution_mode"], "paper_only")
 
+    def test_drawdown_report_includes_initial_peak_and_recovery_path(self):
+        events = [
+            book("AAA_USDT", 101, bid=9.9, ask=10.1),
+            book("AAA_USDT", 102, bid=7.9, ask=8.1),
+            book("AAA_USDT", 103, bid=10.9, ask=11.1),
+        ]
+        decisions = [
+            {"decision_received_at": 100, "symbol": "AAA_USDT",
+             "side": "buy", "quantity": 2},
+            {"decision_received_at": 101.5, "symbol": "AAA_USDT",
+             "side": "sell", "quantity": 1},
+            {"decision_received_at": 102.5, "symbol": "AAA_USDT",
+             "side": "sell", "quantity": 1},
+        ]
+        result = simulate_portfolio_replay(
+            events, decisions, 100, fee=0, latency_seconds=0,
+            max_book_age_seconds=5,
+        )
+        curve = result["drawdown_curve"]
+        self.assertEqual(curve[0]["observation_index"], 0)
+        self.assertEqual(curve[0]["equity"], 100)
+        self.assertEqual(len(curve), len(result["equity_curve"]) + 1)
+        self.assertGreater(result["max_drawdown_quote"], 0)
+        self.assertGreater(result["max_drawdown"], 0)
+        self.assertEqual(
+            result["max_drawdown_trough_index"],
+            max(range(len(curve)), key=lambda i: curve[i]["drawdown_quote"]),
+        )
+        self.assertAlmostEqual(
+            result["current_drawdown_quote"], curve[-1]["drawdown_quote"])
+        self.assertAlmostEqual(
+            result["current_drawdown_pct"], curve[-1]["drawdown_pct"])
+        self.assertIn("intrade_path_not_observed",
+                      result["drawdown_observation_policy"])
+
+    def test_empty_replay_has_zero_drawdown_from_initial_cash(self):
+        result = simulate_portfolio_replay([], [], 250)
+        self.assertEqual(result["max_drawdown"], 0.0)
+        self.assertEqual(result["max_drawdown_quote"], 0.0)
+        self.assertEqual(result["current_drawdown_quote"], 0.0)
+        self.assertEqual(result["drawdown_curve"][0]["equity"], 250)
+
     def test_open_position_reports_remaining_average_cost_and_unrealized_pnl(self):
         events = [book("AAA_USDT", 101, bid=10.9, ask=11.1)]
         decisions = [{"decision_received_at": 100, "symbol": "AAA_USDT",
