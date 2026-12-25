@@ -116,10 +116,33 @@ def _analyze_one(rows, timeframe, now):
                 "quality_flags": ["candle_resolution_unverified"] if resolution_unverified else [],
                 "latest_candle_age_seconds": None}
     stamps = [item[0] for item in valid]
-    closes = [float(item[1]["close"]) for item in valid]
-    highs = [float(item[1]["high"]) for item in valid]
-    lows = [float(item[1]["low"]) for item in valid]
-    volumes = [float(item[1]["volume"]) for item in valid]
+    try:
+        closes = [float(item[1]["close"]) for item in valid]
+        highs = [float(item[1]["high"]) for item in valid]
+        lows = [float(item[1]["low"]) for item in valid]
+        volumes = [float(item[1]["volume"]) for item in valid]
+    except (OverflowError, TypeError, ValueError):
+        return {
+            "status": "invalid_numeric_range", "timeframe": timeframe,
+            "raw_count": len(raw), "closed_candle_count": 0,
+            "invalid_count": invalid + len(valid),
+            "duplicate_timestamp_count": duplicate_count,
+            "resolution_missing_count": resolution_missing,
+            "resolution_mismatch_count": resolution_mismatch,
+            "quality_flags": ["candle_numeric_out_of_range"],
+            "latest_candle_age_seconds": None,
+        }
+    if not all(math.isfinite(value) for values in (closes, highs, lows, volumes) for value in values):
+        return {
+            "status": "invalid_numeric_range", "timeframe": timeframe,
+            "raw_count": len(raw), "closed_candle_count": 0,
+            "invalid_count": invalid + len(valid),
+            "duplicate_timestamp_count": duplicate_count,
+            "resolution_missing_count": resolution_missing,
+            "resolution_mismatch_count": resolution_mismatch,
+            "quality_flags": ["candle_numeric_out_of_range"],
+            "latest_candle_age_seconds": None,
+        }
     latest_age = now - stamps[-1]
     intervals = [right - left for left, right in zip(stamps, stamps[1:])]
     gaps = sum(1 for interval in intervals if interval > seconds * 1.5)
@@ -181,14 +204,20 @@ def _analyze_one(rows, timeframe, now):
 
 def analyze_multi_timeframe_candles(candles_by_timeframe, now):
     """Analyze supported timeframe snapshots; missing feeds remain explicitly unknown."""
-    if isinstance(now, bool) or not isinstance(now, (int, float)) or not math.isfinite(float(now)) or now <= 0:
+    if isinstance(now, bool) or not isinstance(now, (int, float)) or now <= 0:
+        raise ValueError("now must be a positive finite Unix timestamp")
+    try:
+        now_value = float(now)
+    except (OverflowError, TypeError, ValueError):
+        raise ValueError("now must be a positive finite Unix timestamp")
+    if not math.isfinite(now_value):
         raise ValueError("now must be a positive finite Unix timestamp")
     if not isinstance(candles_by_timeframe, dict):
         raise ValueError("candles_by_timeframe must be a mapping")
     results = {}
     for timeframe in ("1m", "5m", "1h"):
         rows = candles_by_timeframe.get(timeframe)
-        results[timeframe] = _analyze_one(rows, timeframe, float(now)) if rows is not None else {
+        results[timeframe] = _analyze_one(rows, timeframe, now_value) if rows is not None else {
             "status": "unavailable", "timeframe": timeframe,
             "raw_count": 0, "closed_candle_count": 0,
             "invalid_count": 0, "latest_candle_age_seconds": None,
