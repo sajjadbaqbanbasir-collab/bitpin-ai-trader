@@ -29,7 +29,7 @@ from bitpin.runner import plan_orders  # noqa: E402
 logging.getLogger("bitpin").addHandler(logging.NullHandler())
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-KEY = "sk-TESTKEY1234567890abcdef"
+KEY = "sk-TESTKEY1234567890abcdef"  # gitleaks:allow -- synthetic test fixture; no production credential
 T0 = 1790074800.0
 ALLOWED = ["USDT_IRT", "BTC_IRT", "ETH_IRT", "SOL_IRT", "XRP_IRT"]
 BAL = RISK_PROFILES["balanced"]
@@ -597,7 +597,7 @@ class TestSecrets(BrainBase):
         self.assertTrue(d.valid, d.error)
         headers, body = sent[0]
         self.assertEqual(headers["Authorization"], "Bearer " + KEY)
-        for secret in (KEY, "sk-BITPINSECRETKEY123456", jwt, "abcdefghijklmnop"):
+        for secret in (KEY, "sk-BITPINSECRETKEY123456", jwt, "abcdefghijklmnop"):  # gitleaks:allow -- synthetic test fixture; no production credential
             self.assertNotIn(secret, body)
         self.assertNotIn(KEY, d.raw)
         self.assertNotIn(KEY, d.reasoning)
