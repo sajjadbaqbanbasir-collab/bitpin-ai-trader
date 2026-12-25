@@ -262,8 +262,9 @@ def _install_bitpin_sdk_iso_timestamp_compat(core_parse, websocket_parse):
     return restore
 
 
-def collect_public_trade_stream(client, quote_assets=("USDT",), max_symbols=12):
-    """Subscribe to the most active Bitpin-listed meme markets concurrently.
+def collect_public_trade_stream(client, quote_assets=("USDT",), max_symbols=12,
+                                 candidate_bases=MEMECOIN_BASES):
+    """Subscribe to a bounded sample of active Bitpin markets concurrently.
 
     Ranking uses bounded public REST matches data; it only prioritizes data
     collection. The official SDK's public matches channels need no credentials.
@@ -279,6 +280,7 @@ def collect_public_trade_stream(client, quote_assets=("USDT",), max_symbols=12):
     try:
         selected = rank_active_memecoin_symbols(
             client, quote_assets=quote_assets, max_symbols=max_symbols,
+            candidate_bases=candidate_bases,
             diagnostics_out=selection_diagnostics,
         )
     except Exception:
@@ -511,8 +513,11 @@ def main(argv=None):
     )
     try:
         quotes = tuple(args.quotes or ("IRT", "USDT"))
+        # Snapshot analysis covers up to args.max_symbols markets. Keep the
+        # more expensive recent-trade ranking and WS smoke probe bounded.
         stream_provider = collect_public_trade_stream(
-            client, quote_assets=quotes, max_symbols=args.max_symbols
+            client, quote_assets=quotes,
+            max_symbols=min(args.max_symbols, 12), candidate_bases=None,
         )
         selected_symbols = tuple(getattr(stream_provider, "selected_symbols", ()))
         ranked_bases = tuple(
@@ -530,7 +535,10 @@ def main(argv=None):
         payload["collection_selection"] = {
             "method": "recent_public_trade_activity",
             "selected_symbols": list(ranked_bases),
-            "candidate_bases_considered": len(MEMECOIN_BASES),
+            "candidate_symbols_considered": len(
+                getattr(stream_provider, "selection_diagnostics", ())
+            ),
+            "collection_sample_limit": min(args.max_symbols, 12),
             "research_scan_universe": "all_active_bitpin_markets_in_selected_quote_assets",
             "research_scan_limit": args.max_symbols,
             "max_symbols": args.max_symbols,
