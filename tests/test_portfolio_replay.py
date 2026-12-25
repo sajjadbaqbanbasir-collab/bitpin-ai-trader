@@ -263,5 +263,64 @@ class PortfolioReplayTests(unittest.TestCase):
         )
 
 
+    def test_pnl_cost_basis_turnover_and_win_rate_use_fee_inclusive_average_cost(self):
+        events = [
+            book("AAA_USDT", 101, bid=9.9, ask=10.1),
+            book("AAA_USDT", 102, bid=11.9, ask=12.1),
+            book("AAA_USDT", 103, bid=9.9, ask=10.1),
+        ]
+        decisions = [
+            {"decision_received_at": 100, "symbol": "AAA_USDT",
+             "side": "buy", "quantity": 2, "decision_id": "buy"},
+            {"decision_received_at": 101.5, "symbol": "AAA_USDT",
+             "side": "sell", "quantity": 1, "decision_id": "win"},
+            {"decision_received_at": 102.5, "symbol": "AAA_USDT",
+             "side": "sell", "quantity": 1, "decision_id": "loss"},
+        ]
+        result = simulate_portfolio_replay(
+            events, decisions, 100, fee=0.01, latency_seconds=0,
+            max_book_age_seconds=5,
+        )
+        self.assertEqual(len(result["fills"]), 3)
+        self.assertAlmostEqual(result["realized_pnl"], 1.18, places=8)
+        self.assertAlmostEqual(result["unrealized_pnl"], 0.0, places=8)
+        self.assertAlmostEqual(result["total_pnl"], 1.18, places=8)
+        self.assertAlmostEqual(result["turnover_quote"], 42.0, places=8)
+        self.assertAlmostEqual(result["fees_paid"], 0.42, places=8)
+        self.assertEqual(result["cost_basis_by_symbol"]["AAA_USDT"], 0.0)
+        self.assertEqual(result["average_cost_by_symbol"], {})
+        self.assertEqual(result["closed_trade_count"], 2)
+        self.assertEqual(result["winning_trades"], 1)
+        self.assertEqual(result["losing_trades"], 1)
+        self.assertAlmostEqual(result["win_rate"], 0.5)
+        self.assertEqual(
+            result["pnl_accounting_method"],
+            "average_cost_including_buy_fees",
+        )
+        self.assertEqual(
+            result["win_rate_unit"],
+            "profitable_sell_fills_not_independent_round_trips",
+        )
+        self.assertFalse(result["order_authorized"])
+        self.assertEqual(result["execution_mode"], "paper_only")
+
+    def test_open_position_reports_remaining_average_cost_and_unrealized_pnl(self):
+        events = [book("AAA_USDT", 101, bid=10.9, ask=11.1)]
+        decisions = [{"decision_received_at": 100, "symbol": "AAA_USDT",
+                      "side": "buy", "quantity": 2}]
+        result = simulate_portfolio_replay(events, decisions, 100, fee=0.01)
+        expected_basis = 2 * 11.1 * 1.01
+        expected_mark = 2 * 11.0
+        self.assertAlmostEqual(
+            result["cost_basis_by_symbol"]["AAA_USDT"], expected_basis)
+        self.assertAlmostEqual(
+            result["average_cost_by_symbol"]["AAA_USDT"], expected_basis / 2)
+        self.assertAlmostEqual(
+            result["unrealized_pnl"], expected_mark - expected_basis)
+        self.assertEqual(result["realized_pnl"], 0.0)
+        self.assertIsNone(result["win_rate"])
+        self.assertEqual(result["closed_trade_count"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
