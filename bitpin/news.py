@@ -1230,7 +1230,10 @@ def parse_proxy_url(value, source="news.proxy"):
         return None
     if "://" not in p:
         p = "http://" + p
-    u = urllib.parse.urlsplit(p)
+    try:
+        u = urllib.parse.urlsplit(p)
+    except ValueError:
+        raise NewsConfigError("%s is not a valid proxy URL (got %s)" % (source, mask_proxy_url(p)))
     if (u.scheme or "").lower() not in ("http", "https"):
         raise NewsConfigError("%s must be an http:// or https:// proxy URL (SOCKS is not supported), got scheme %r"
                               % (source, u.scheme))
