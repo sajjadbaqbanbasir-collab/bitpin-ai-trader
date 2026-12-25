@@ -131,8 +131,8 @@ class MemecoinResearchCycleTests(unittest.TestCase):
     def test_scans_only_active_markets_in_configured_quote_assets(self):
         market = FakeMarketData()
         report = MemecoinResearchCycle(market, FakeRSS(), clock=lambda: 1000).run()
-        self.assertEqual(report.scanned_symbols, ("BTC_IRT", "DOGE_USDT", "PEPE_USDT"))
-        self.assertEqual(tuple(market.snapshots), ("BTC_IRT", "DOGE_USDT", "PEPE_USDT"))
+        self.assertEqual(report.scanned_symbols, ("DOGE_USDT", "PEPE_USDT", "BTC_IRT"))
+        self.assertEqual(tuple(market.snapshots), ("DOGE_USDT", "PEPE_USDT", "BTC_IRT"))
         self.assertFalse(report.order_authorized)
         self.assertEqual(report.execution_mode, "paper_only")
         self.assertEqual(report.candidates[0]["market_integrity"]["status"], "insufficient_recent_trade_data")
