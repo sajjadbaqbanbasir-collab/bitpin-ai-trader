@@ -820,3 +820,32 @@ def run_portfolio_replay_stress_suite(events, decisions, initial_cash, scenarios
             "Do not select parameters using the same sample used for final performance claims.",
         ],
     }
+
+
+def run_research_report_portfolio_stress_suite(
+        report, events, quote_asset, quote_cash, scenarios,
+        max_positions=5, allocation_pct=0.10, latency_seconds=0,
+        max_book_age_seconds=5, fee=0.0035):
+    """Stress-test a research shortlist using fixed, report-derived paper intents.
+
+    Candidate selection and sizing happen once from the supplied research report.
+    The exact same decisions are replayed in every cost/latency scenario so that
+    scenario comparisons isolate execution assumptions rather than changing the
+    strategy inputs. No exchange client, credentials, or order endpoint is used.
+    """
+    decisions = build_paper_buy_decisions(
+        report, quote_asset, quote_cash,
+        max_positions=max_positions, allocation_pct=allocation_pct, fee=fee,
+    )
+    result = run_portfolio_replay_stress_suite(
+        events, decisions, quote_cash, scenarios,
+        latency_seconds=latency_seconds,
+        max_book_age_seconds=max_book_age_seconds, fee=fee,
+    )
+    result["quote_asset"] = quote_asset.strip().upper()
+    result["paper_decisions"] = list(decisions)
+    result["decision_policy"] = (
+        "single research-report shortlist and sizing pass; identical paper "
+        "decisions reused across independent execution scenarios"
+    )
+    return result
