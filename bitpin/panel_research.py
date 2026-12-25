@@ -38,11 +38,18 @@ def _paper_replay(path):
     required = ('initial_cash', 'final_equity', 'total_return', 'total_pnl',
                 'realized_pnl', 'unrealized_pnl', 'fees_paid', 'turnover_quote',
                 'max_drawdown', 'current_drawdown_pct')
-    clean = {key: _num(doc.get(key)) for key in required}
+    optional = ('win_rate', 'cash_pct_of_equity', 'invested_pct_of_equity',
+                'max_symbol_exposure_pct', 'exposure_hhi')
+    clean = {key: _num(doc.get(key)) for key in required + optional}
     if any(clean[key] is None for key in ('initial_cash', 'final_equity', 'total_return', 'total_pnl')):
         return {'status': 'invalid'}
-    if any(value is not None and (value < 0 or value > 1) for value in
-           (clean['max_drawdown'], clean['current_drawdown_pct'])):
+    if clean['initial_cash'] <= 0 or clean['final_equity'] < 0 or clean['turnover_quote'] is not None and clean['turnover_quote'] < 0:
+        return {'status': 'invalid'}
+    bounded_ratios = ('max_drawdown', 'current_drawdown_pct', 'win_rate',
+                      'cash_pct_of_equity', 'invested_pct_of_equity',
+                      'max_symbol_exposure_pct', 'exposure_hhi')
+    if any(clean[key] is not None and (clean[key] < 0 or clean[key] > 1)
+           for key in bounded_ratios):
         return {'status': 'invalid'}
     rows = doc.get('symbol_rows', [])
     if not isinstance(rows, list) or len(rows) > 100:
