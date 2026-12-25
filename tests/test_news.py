@@ -1418,6 +1418,23 @@ class TestProxyIsolation(unittest.TestCase):
                               StrictProxyHandler)
 
 
+class TestProxyUrlValidation(unittest.TestCase):
+    def test_partial_proxy_credentials_are_rejected_without_leaking_them(self):
+        from bitpin.news import parse_proxy_url
+
+        for value in (
+                "http://username@127.0.0.1:8080",
+                "http://:password@127.0.0.1:8080",
+                "http://username:@127.0.0.1:8080"):
+            with self.subTest(value=value):
+                with self.assertRaises(NewsConfigError) as caught:
+                    parse_proxy_url(value)
+                message = str(caught.exception)
+                self.assertIn("both proxy username and password", message)
+                self.assertNotIn("username", message)
+                self.assertNotIn("password", message)
+
+
 class TestConfigNewKeys(unittest.TestCase):
     def test_defaults_of_the_new_caps(self):
         cfg = validate_news_config(None)
