@@ -746,7 +746,7 @@ def portfolio_replay_report_to_csv(report):
     output = io.StringIO(newline="")
     writer = csv.DictWriter(
         output, fieldnames=fieldnames, extrasaction="ignore",
-        lineterminator="\\n",
+        lineterminator="\n",
     )
     writer.writeheader()
     for row in rows:
@@ -754,7 +754,7 @@ def portfolio_replay_report_to_csv(report):
         for key, value in row.items():
             if isinstance(value, str):
                 stripped = value.lstrip()
-                if (value.startswith(("\\t", "\\r"))
+                if (value.startswith(("\t", "\r"))
                         or (stripped and stripped[0] in "=+-@")):
                     value = "'" + value
             safe[key] = value
