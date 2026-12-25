@@ -377,6 +377,16 @@ class TestFeedsResearch(FeedsTestBase):
         self.assertIn("written by a separate news-research model", b.prompt_block(T0 + 60))
 
 
+class TestFeedTransportSecurity(unittest.TestCase):
+    def test_feed_redirects_are_never_followed_automatically(self):
+        handler = news_mod._NoRedirect()
+        # A redirect to a different host must be surfaced as an HTTP response,
+        # not silently followed by urllib.
+        self.assertIsNone(handler.redirect_request(
+            object(), object(), 302, "Found", {}, "https://internal.example/private"
+        ))
+
+
 class TestConfig(unittest.TestCase):
     def test_mode_and_feeds(self):
         self.assertEqual(validate_news_config({})["mode"], "feeds")
