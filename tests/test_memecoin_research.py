@@ -251,10 +251,13 @@ class MemecoinResearchCycleTests(unittest.TestCase):
         self.assertEqual(report.news_feeds_failed, 0)
         self.assertEqual(report.news_source_count, 0)
 
-    def test_token_risk_is_reported_as_annotation_without_changing_screening(self):
+    def test_token_risk_is_a_fail_closed_paper_eligibility_gate(self):
         baseline = MemecoinResearchCycle(
             FakeMarketData(), FakeRSS(), clock=lambda: 1000
         ).run()
+        for row in baseline.candidates:
+            self.assertIn("token_risk_not_assessed", row["screening"].reasons)
+            self.assertFalse(row["screening"].eligible_for_paper)
 
         def evidence(snapshot):
             return {
@@ -272,23 +275,18 @@ class MemecoinResearchCycleTests(unittest.TestCase):
                 "top10_holder_pct": 10,
             }
 
-        annotated = MemecoinResearchCycle(
+        flagged = MemecoinResearchCycle(
             FakeMarketData(), FakeRSS(), clock=lambda: 1000,
             token_risk_provider=evidence,
         ).run()
-        self.assertEqual(
-            [row["screening"].reasons for row in annotated.candidates],
-            [row["screening"].reasons for row in baseline.candidates],
-        )
-        self.assertEqual(annotated.eligible_for_paper_count,
-                         baseline.eligible_for_paper_count)
-        self.assertEqual(annotated.eligible_for_paper_count, 0)
-        for row in annotated.candidates:
+        for row in flagged.candidates:
             self.assertEqual(row["token_risk"]["status"], "flagged")
             self.assertIn("mint_authority_enabled", row["token_risk"]["findings"])
             self.assertIn("trusted_verifier", row["token_risk"]["unknown_fields"])
+            self.assertIn("token_risk_flagged", row["screening"].reasons)
             self.assertFalse(row["token_risk"]["evidence_valid"])
             self.assertFalse(row["token_risk"]["order_authorized"])
+            self.assertFalse(row["screening"].eligible_for_paper)
             self.assertFalse(row["screening"].order_authorized)
 
     def test_token_risk_annotation_survives_cli_json_serialization(self):
@@ -315,6 +313,36 @@ class MemecoinResearchCycleTests(unittest.TestCase):
             )
             self.assertFalse(candidate["token_risk"]["order_authorized"])
             self.assertFalse(candidate["screening"]["order_authorized"])
+
+    def test_verified_no_flags_token_risk_does_not_clear_other_paper_gates(self):
+        def evidence(snapshot):
+            return {
+                "token_code": snapshot["symbol"].split("_", 1)[0],
+                "source_verified": True,
+                "source_url": "https://example.org/token-evidence",
+                "evidence_timestamp": 995,
+                "mint_authority": False,
+                "freeze_authority": False,
+                "blacklist_control": False,
+                "pause_control": False,
+                "upgradeable": False,
+                "owner_control": False,
+                "top_holder_pct": 1,
+                "top10_holder_pct": 10,
+            }
+
+        report = MemecoinResearchCycle(
+            FakeMarketData(), FakeRSS(), clock=lambda: 1000,
+            token_risk_provider=evidence,
+            token_risk_verifier=lambda item: True,
+        ).run()
+        for row in report.candidates:
+            self.assertEqual(row["token_risk"]["status"], "no_flags_detected")
+            self.assertTrue(row["token_risk"]["evidence_valid"])
+            self.assertNotIn("token_risk_unknown", row["screening"].reasons)
+            self.assertIn("contract_risk_unknown", row["screening"].reasons)
+            self.assertFalse(row["screening"].eligible_for_paper)
+            self.assertFalse(row["screening"].order_authorized)
 
     def test_token_risk_without_provider_is_explicitly_not_assessed(self):
         report = MemecoinResearchCycle(
