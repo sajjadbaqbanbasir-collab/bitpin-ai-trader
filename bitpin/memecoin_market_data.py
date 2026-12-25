@@ -19,6 +19,7 @@ class MarketDataUnavailable(RuntimeError):
 _QUOTE_VOLUME_KEYS = ("quote_volume_24h",)
 _TIME_KEYS = ("timestamp", "updated_at", "time")
 _MAX_ORDER_BOOK_LEVELS = 5000
+_MAX_TICKER_AGE_SECONDS = 300.0
 
 
 def _number(value):
@@ -289,6 +290,11 @@ class BitpinReadOnlyMarketData:
             raise ValueError("clock must return a positive finite non-decreasing epoch timestamp")
         if source_ts is not None and source_ts > fetched_at:
             raise MarketDataUnavailable("ticker timestamp is in the future")
+        ticker_age_seconds = fetched_at - source_ts if source_ts is not None else None
+        if ticker_age_seconds is None or ticker_age_seconds > _MAX_TICKER_AGE_SECONDS:
+            # The order book is freshly fetched, but stale/untimestamped turnover
+            # cannot qualify a market for liquidity screening.
+            quote_volume = None
 
         spread_bps = ((ask - bid) / mid) * Decimal(10000)
         if not _representable(mid) or not _representable(spread_bps):
@@ -300,7 +306,7 @@ class BitpinReadOnlyMarketData:
             "fetched_at": fetched_at,
             "timestamp_kind": "local_fetch_time",
             "ticker_observed_at": source_ts,
-            "ticker_age_seconds": (max(0.0, fetched_at - source_ts) if source_ts is not None else None),
+            "ticker_age_seconds": ticker_age_seconds,
             "spread_bps": spread_bps,
             "quote_volume_24h": quote_volume,
             "bid_depth_quote": bid_depth, "ask_depth_quote": ask_depth,
