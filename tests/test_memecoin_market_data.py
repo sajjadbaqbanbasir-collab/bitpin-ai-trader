@@ -42,7 +42,7 @@ class ReadOnlyMarketDataTests(unittest.TestCase):
         self.assertEqual(adapter.active_symbols(), ("DOGE_USDT", "PEPE_IRT"))
         self.assertEqual(client.calls, ["markets"])
 
-    def test_snapshot_collects_three_bounded_candle_timeframes(self):
+    def test_snapshot_collects_four_bounded_candle_timeframes(self):
         class CandleClient(FakePublicClient):
             def candles(self, symbol, timeframe="1h", limit=120):
                 self.calls.append(("candles", symbol, timeframe, limit))
@@ -53,14 +53,15 @@ class ReadOnlyMarketDataTests(unittest.TestCase):
         row = BitpinReadOnlyMarketData(
             client, clock=lambda: 1790000000
         ).candidate_snapshot("DOGE_USDT")
-        self.assertEqual(set(row["candles_by_timeframe"]), {"1m", "5m", "1h"})
+        self.assertEqual(set(row["candles_by_timeframe"]), {"1m", "5m", "15m", "1h"})
         self.assertEqual(row["candle_fetch_status"], {
-            "1m": "available", "5m": "available", "1h": "available"
+            "1m": "available", "5m": "available", "15m": "available", "1h": "available"
         })
         calls = [call for call in client.calls if isinstance(call, tuple) and call[0] == "candles"]
         self.assertEqual(calls, [
             ("candles", "DOGE_USDT", "1m", 120),
             ("candles", "DOGE_USDT", "5m", 120),
+            ("candles", "DOGE_USDT", "15m", 120),
             ("candles", "DOGE_USDT", "1h", 120),
         ])
 
@@ -361,6 +362,7 @@ class ReadOnlyMarketDataTests(unittest.TestCase):
         self.assertEqual(len(row["recent_trades"]), 500)
         self.assertEqual(len(row["candles_by_timeframe"]["1m"]), 120)
         self.assertEqual(len(row["candles_by_timeframe"]["5m"]), 120)
+        self.assertEqual(len(row["candles_by_timeframe"]["15m"]), 120)
         self.assertEqual(len(row["candles_by_timeframe"]["1h"]), 120)
 
     def test_unrepresentable_order_book_quote_depth_fails_closed(self):
