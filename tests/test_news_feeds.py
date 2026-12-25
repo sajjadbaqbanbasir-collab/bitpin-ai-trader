@@ -388,6 +388,10 @@ class TestConfig(unittest.TestCase):
         for bad in ({"mode": "rss"}, {"mode": None, "feeds": "https://x.com/rss"}, {"feeds": ["ftp://x.com/rss"]},
                     {"feeds": ["http://news.example.com/rss"]}, {"feeds": ["https://news.example.com:8443/rss"]},
                     {"feeds": ["https://news.example.com:444/rss"]}, {"feeds": ["https://127.0.0.1/rss"]},
+                    {"feeds": ["https://router.local/rss"]}, {"feeds": ["https://service.internal/rss"]},
+                    {"feeds": ["https://host.test/rss"]}, {"feeds": ["https://host.example/rss"]},
+                    {"feeds": ["https://host.invalid/rss"]}, {"feeds": ["https://hidden.onion/rss"]},
+                    {"feeds": ["https://device.home.arpa/rss"]},
                     {"feeds": ["https://user:pw@x.com/rss"]},
                     {"feeds": ["https://x.com/a b"]}, {"feeds": ["https://x.com/" + "a" * 400]},
                     {"feeds": ["https://x.com/%d" % i for i in range(31)]}, {"feeds": [5]}):
