@@ -401,6 +401,16 @@ class PortfolioReplayTests(unittest.TestCase):
         self.assertAlmostEqual(bbb["turnover_quote"], 20.1)
         self.assertAlmostEqual(bbb["filled_base_bought"], 1.0)
         self.assertAlmostEqual(bbb["filled_base_sold"], 0.0)
+        self.assertAlmostEqual(result["gross_exposure_quote"], 32.0)
+        self.assertAlmostEqual(result["exposure_by_symbol_quote"]["AAA_USDT"], 12.0)
+        self.assertAlmostEqual(result["exposure_by_symbol_quote"]["BBB_USDT"], 20.0)
+        self.assertAlmostEqual(result["exposure_pct_by_symbol"]["AAA_USDT"], 12.0 / result["final_equity"])
+        self.assertAlmostEqual(result["exposure_pct_by_symbol"]["BBB_USDT"], 20.0 / result["final_equity"])
+        self.assertAlmostEqual(result["cash_pct_of_equity"], result["cash"] / result["final_equity"])
+        self.assertAlmostEqual(result["invested_pct_of_equity"], 32.0 / result["final_equity"])
+        self.assertAlmostEqual(result["max_symbol_exposure_pct"], 20.0 / result["final_equity"])
+        self.assertAlmostEqual(result["exposure_hhi"], (12.0 / result["final_equity"]) ** 2 + (20.0 / result["final_equity"]) ** 2)
+        self.assertIn("last replay-observed marks", result["exposure_measurement_policy"])
         self.assertIn("last replay-observed mark only",
                       result["symbol_performance_policy"])
 
