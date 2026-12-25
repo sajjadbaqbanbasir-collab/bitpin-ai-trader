@@ -114,7 +114,7 @@ def screen_candidate(candidate: Dict[str, Any],
 
     if spread > config.max_spread_bps:
         reasons.append("spread_too_wide")
-    if volume < config.min_quote_volume_24h:
+    if volume <= 0 or volume < config.min_quote_volume_24h:
         reasons.append("insufficient_24h_quote_volume")
     if bid_depth < config.min_bid_depth_quote:
         reasons.append("insufficient_bid_depth")
@@ -135,7 +135,7 @@ def screen_candidate(candidate: Dict[str, Any],
         score -= 25
     if spread > config.max_spread_bps:
         score -= 25
-    if volume < config.min_quote_volume_24h:
+    if volume <= 0 or volume < config.min_quote_volume_24h:
         score -= 15
     if bid_depth < config.min_bid_depth_quote or ask_depth < config.min_ask_depth_quote:
         score -= 15
