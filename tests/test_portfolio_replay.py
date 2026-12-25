@@ -501,7 +501,7 @@ class PortfolioReplayTests(unittest.TestCase):
         self.assertEqual(rows[1]["total_pnl"], "")
         self.assertEqual(rows[1]["pnl_status"], "partial")
         self.assertEqual(rows[2]["decision_id"],
-                         ''=HYPERLINK("https://example.invalid")')
+                         "'" + '=HYPERLINK("https://example.invalid")')
         self.assertEqual(rows[2]["filled_base"], "2.0")
 
     def test_portfolio_report_csv_rejects_non_paper_report(self):
