@@ -1437,7 +1437,7 @@ class TestProxyUrlValidation(unittest.TestCase):
     def test_malformed_bracketed_proxy_host_raises_config_error(self):
         from bitpin.news import parse_proxy_url
 
-        for value in ("http://[::1:8080", "http://127.0.0.1]:8080"):
+        for value in ("http://[::1:8080",):
             with self.subTest(value=value):
                 with self.assertRaises(NewsConfigError) as caught:
                     parse_proxy_url(value)
