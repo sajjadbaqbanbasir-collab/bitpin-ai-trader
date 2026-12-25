@@ -354,6 +354,48 @@ class PortfolioReplayTests(unittest.TestCase):
         self.assertEqual(result["current_drawdown_quote"], 0.0)
         self.assertEqual(result["drawdown_curve"][0]["equity"], 250)
 
+    def test_symbol_performance_compares_realized_and_marked_pnl(self):
+        events = [
+            book("AAA_USDT", 101, bid=9.9, ask=10.1),
+            book("BBB_USDT", 102, bid=19.9, ask=20.1),
+            book("AAA_USDT", 103, bid=11.9, ask=12.1),
+        ]
+        decisions = [
+            {"decision_received_at": 100, "symbol": "AAA_USDT",
+             "side": "buy", "quantity": 2},
+            {"decision_received_at": 101.5, "symbol": "BBB_USDT",
+             "side": "buy", "quantity": 1},
+            {"decision_received_at": 102.5, "symbol": "AAA_USDT",
+             "side": "sell", "quantity": 1},
+        ]
+        result = simulate_portfolio_replay(
+            events, decisions, 200, fee=0, latency_seconds=0,
+            max_book_age_seconds=5,
+        )
+        aaa = result["symbol_performance"]["AAA_USDT"]
+        bbb = result["symbol_performance"]["BBB_USDT"]
+        self.assertAlmostEqual(aaa["realized_pnl"], 1.8)
+        self.assertAlmostEqual(aaa["base_inventory"], 1.0)
+        self.assertAlmostEqual(aaa["average_cost_per_base"], 10.1)
+        self.assertAlmostEqual(aaa["last_observed_mark"], 12.0)
+        self.assertAlmostEqual(aaa["unrealized_pnl"], 1.9)
+        self.assertEqual(aaa["pnl_status"], "complete")
+        self.assertAlmostEqual(bbb["realized_pnl"], 0.0)
+        self.assertAlmostEqual(bbb["base_inventory"], 1.0)
+        self.assertAlmostEqual(bbb["unrealized_pnl"], -0.1)
+        self.assertEqual(bbb["mark_status"], "available")
+        self.assertIn("last replay-observed mark only",
+                      result["symbol_performance_policy"])
+
+    def test_symbol_performance_marks_missing_data_as_partial(self):
+        events = []
+        decisions = [{"decision_received_at": 100, "symbol": "AAA_USDT",
+                      "side": "buy", "quantity": 1}]
+        result = simulate_portfolio_replay(events, decisions, 100, fee=0)
+        self.assertEqual(result["symbol_performance"], {})
+        self.assertIn("missing mark yields partial pnl",
+                      result["symbol_performance_policy"])
+
     def test_open_position_reports_remaining_average_cost_and_unrealized_pnl(self):
         events = [book("AAA_USDT", 101, bid=10.9, ask=11.1)]
         decisions = [{"decision_received_at": 100, "symbol": "AAA_USDT",
