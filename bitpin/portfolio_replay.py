@@ -200,6 +200,7 @@ def simulate_portfolio_replay(events, decisions, initial_cash,
     fees_paid = 0.0
     turnover_quote = 0.0
     realized_pnl = 0.0
+    realized_pnl_by_symbol = {}
     sell_fill_count = 0
     winning_sell_fills = 0
     losing_sell_fills = 0
@@ -282,11 +283,18 @@ def simulate_portfolio_replay(events, decisions, initial_cash,
             marks[symbol] = mark
         consumed_snapshot_at[symbol] = execution["book_received_at"]
 
+        fill_accounting = {}
         if side == "buy":
             cash -= execution["net_quote"]
             holdings[symbol] = holdings.get(symbol, 0.0) + execution["filled_base"]
             # Average-cost basis includes acquisition fees (net quote paid).
             cost_basis[symbol] = cost_basis.get(symbol, 0.0) + execution["net_quote"]
+            fill_accounting = {
+                "acquisition_cost_basis": execution["net_quote"],
+                "average_cost_per_base_after_fill": (
+                    cost_basis[symbol] / holdings[symbol]
+                ),
+            }
         else:
             cash += execution["net_quote"]
             previous_inventory = holdings.get(symbol, 0.0)
@@ -295,7 +303,18 @@ def simulate_portfolio_replay(events, decisions, initial_cash,
                 raise PortfolioReplayError("sell fill has no matching inventory")
             allocated_basis = previous_basis * (
                 execution["filled_base"] / previous_inventory)
-            realized_pnl += execution["net_quote"] - allocated_basis
+            fill_realized_pnl = execution["net_quote"] - allocated_basis
+            realized_pnl += fill_realized_pnl
+            realized_pnl_by_symbol[symbol] = (
+                realized_pnl_by_symbol.get(symbol, 0.0) + fill_realized_pnl
+            )
+            fill_accounting = {
+                "allocated_cost_basis": allocated_basis,
+                "realized_pnl": fill_realized_pnl,
+                "average_cost_per_base_before_fill": (
+                    previous_basis / previous_inventory
+                ),
+            }
             cost_basis[symbol] = max(0.0, previous_basis - allocated_basis)
             holdings[symbol] = max(
                 0.0, previous_inventory - execution["filled_base"])
@@ -313,6 +332,7 @@ def simulate_portfolio_replay(events, decisions, initial_cash,
         fill["decision_id"] = decision["decision_id"]
         fill["cash_after"] = cash
         fill["base_inventory_after"] = holdings.get(symbol, 0.0)
+        fill.update(fill_accounting)
         fills.append(fill)
 
         value = portfolio_value()
@@ -348,6 +368,7 @@ def simulate_portfolio_replay(events, decisions, initial_cash,
         "fees_paid": fees_paid,
         "turnover_quote": turnover_quote,
         "realized_pnl": realized_pnl,
+        "realized_pnl_by_symbol": dict(realized_pnl_by_symbol),
         "unrealized_pnl": unrealized_pnl,
         "total_pnl": final_equity - float(initial_cash),
         "cost_basis_by_symbol": dict(cost_basis),
