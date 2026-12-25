@@ -10,7 +10,7 @@ import ssl
 import time
 import urllib.parse
 
-from .egress_policy import validate_public_egress_addresses
+from .egress_policy import EgressPolicyError, validate_public_egress_addresses
 
 
 class PinnedHTTPSError(ValueError):
@@ -62,7 +62,7 @@ def make_pinned_https_transport(resolver=None, connection_factory=None):
                     raise PinnedHTTPSError("DNS answer is malformed")
                 raw_ips.append(sockaddr[0])
             pinned_ips = validate_public_egress_addresses(raw_ips)
-        except PinnedHTTPSError:
+        except (PinnedHTTPSError, EgressPolicyError):
             raise
         except Exception as exc:
             raise PinnedHTTPSError("DNS resolution failed (%s)" % type(exc).__name__)
