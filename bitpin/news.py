@@ -1555,9 +1555,9 @@ def check_feed_urls(value, name="news.feeds", error=None):
         normalized_host = normalize_source(host) if host else None
         # These special-use namespaces are not public feed destinations, even though several
         # satisfy the syntactic domain-name check above.
-        reserved_suffixes = ("localhost", "local", "internal", "test", "example", "invalid", "onion")
+        reserved_suffixes = ("localhost", "local", "internal", "test", "example", "invalid", "onion", "home.arpa")
         reserved_host = bool(normalized_host) and (
-            normalized_host in reserved_suffixes or normalized_host.endswith(".home.arpa")
+            normalized_host in reserved_suffixes
             or any(normalized_host.endswith("." + suffix) for suffix in reserved_suffixes)
         )
         if (scheme != "https" or not host or normalized_host is None or reserved_host
