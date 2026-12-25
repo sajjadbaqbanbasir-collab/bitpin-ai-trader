@@ -172,7 +172,7 @@ def key_fingerprint(api_key):
     # this HMAC is only a private token-cache identity, never password verification/storage.
     return hmac.new(
         b"bitpin-bot-cache-fingerprint-v1",
-        (api_key or "").encode("utf-8"), hashlib.sha256
+        (api_key or "").encode("utf-8"), hashlib.sha3_256
     ).hexdigest()[:16]
 
 
