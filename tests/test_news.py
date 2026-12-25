@@ -1434,6 +1434,22 @@ class TestProxyUrlValidation(unittest.TestCase):
                 self.assertNotIn("alice", message)
                 self.assertNotIn("s3cr3t", message)
 
+    def test_proxy_credentials_require_https_transport(self):
+        from bitpin.news import parse_proxy_url
+
+        with self.assertRaises(NewsConfigError) as caught:
+            parse_proxy_url("http://alice:s3cr3t@proxy.example.net:8080")
+        message = str(caught.exception)
+        self.assertIn("must use an https:// proxy URL", message)
+        self.assertNotIn("alice", message)
+        self.assertNotIn("s3cr3t", message)
+
+    def test_https_proxy_credentials_are_accepted(self):
+        from bitpin.news import parse_proxy_url
+
+        value = "https://alice:s3cr3t@proxy.example.net:8443"
+        self.assertEqual(parse_proxy_url(value), value)
+
     def test_malformed_bracketed_proxy_host_raises_config_error(self):
         from bitpin.news import parse_proxy_url
 
