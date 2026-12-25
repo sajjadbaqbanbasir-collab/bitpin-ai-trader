@@ -7,7 +7,7 @@ class CandleAnalysisTests(unittest.TestCase):
     NOW = 1790000000.0
 
     def candles(self, timeframe, count=60, trend=1.0):
-        seconds = {"1m": 60, "5m": 300, "1h": 3600}[timeframe]
+        seconds = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600}[timeframe]
         rows = []
         for index in range(count):
             close = 100.0 + index * trend
@@ -20,7 +20,7 @@ class CandleAnalysisTests(unittest.TestCase):
         return rows
 
     def test_multi_timeframe_ema_rsi_atr_and_trend_features(self):
-        data = {tf: self.candles(tf) for tf in ("1m", "5m", "1h")}
+        data = {tf: self.candles(tf) for tf in ("1m", "5m", "15m", "1h")}
         result = analyze_multi_timeframe_candles(data, self.NOW)
         self.assertEqual(result["status"], "available")
         self.assertEqual(result["trend_alignment"], "aligned")
@@ -37,6 +37,8 @@ class CandleAnalysisTests(unittest.TestCase):
             self.assertIsNotNone(item["ema50"])
             self.assertIsNotNone(item["rsi14"])
             self.assertIsNotNone(item["atr14_percent"])
+        self.assertIsNotNone(result["technical_opportunity"]["score"])
+        self.assertEqual(result["technical_opportunity"]["confidence_pct"], 100)
         self.assertFalse(result["order_authorized"])
 
     def test_missing_timeframe_is_explicitly_unavailable(self):
