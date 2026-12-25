@@ -23,15 +23,20 @@ _BOOK_TYPES = frozenset((
 
 
 def _finite(value, name, minimum=None):
-    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal, str)):
         raise PortfolioReplayError("%s must be numeric" % name)
     try:
-        value = float(value)
-    except (OverflowError, TypeError, ValueError):
+        decimal_value = Decimal(str(value).strip())
+        if not decimal_value.is_finite():
+            raise InvalidOperation
+        converted = float(decimal_value)
+    except (InvalidOperation, OverflowError, TypeError, ValueError):
         raise PortfolioReplayError("%s is invalid" % name)
-    if not math.isfinite(value) or (minimum is not None and value < minimum):
+    if (not math.isfinite(converted)
+            or (decimal_value != 0 and converted == 0.0)
+            or (minimum is not None and converted < minimum)):
         raise PortfolioReplayError("%s is invalid" % name)
-    return value
+    return converted
 
 
 def _mid_price(event):
