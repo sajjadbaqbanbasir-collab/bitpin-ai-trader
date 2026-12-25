@@ -2,6 +2,8 @@ name: Bitpin memecoin research (manual, read-only)
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "*/15 * * * *"
   push:
     branches:
       - feature/memecoin-intelligence-paper-first
@@ -51,7 +53,7 @@ jobs:
       - name: Run zero-credential research CLI
         id: research
         run: |
-          if python scripts/memecoin_research.py --quote USDT --depth-levels 10 --max-symbols 12 > memecoin-research-report.json; then
+          if python scripts/memecoin_research.py --quote IRT --quote USDT --depth-levels 10 --max-symbols 12 > memecoin-research-report.json; then
             rc=0
           else
             rc=$?

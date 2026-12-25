@@ -82,6 +82,19 @@ def _safe_count(value):
     return value
 
 
+def _rotating_symbol_window(symbols, max_symbols, now, interval_seconds):
+    """Select a deterministic, bounded slice that advances across time windows."""
+    catalogue = tuple(symbols)
+    if len(catalogue) <= max_symbols:
+        return catalogue
+    window = int(float(now) // interval_seconds)
+    offset = (window * max_symbols) % len(catalogue)
+    return tuple(
+        catalogue[(offset + index) % len(catalogue)]
+        for index in range(max_symbols)
+    )
+
+
 class MemecoinResearchCycle:
     """One read-only research pass over active Bitpin USDT markets by default."""
 
@@ -89,7 +102,7 @@ class MemecoinResearchCycle:
                  quote_assets=("USDT",), screening_config=None,
                  contract_risk_provider=None, max_symbols=None, candidate_bases=None,
                  contract_evidence_verifier=None, token_risk_provider=None,
-                 token_risk_verifier=None):
+                 token_risk_verifier=None, rotation_interval_seconds=None):
         if market_data is None or rss_researcher is None:
             raise ValueError("market_data and rss_researcher are required")
         if (not isinstance(quote_assets, (list, tuple, set, frozenset))
@@ -110,6 +123,13 @@ class MemecoinResearchCycle:
         if max_symbols is not None and (isinstance(max_symbols, bool) or not isinstance(max_symbols, int) or max_symbols < 1):
             raise ValueError("max_symbols must be a positive integer or None")
         self.max_symbols = max_symbols
+        if rotation_interval_seconds is not None:
+            if (isinstance(rotation_interval_seconds, bool)
+                    or not isinstance(rotation_interval_seconds, (int, float))
+                    or not math.isfinite(float(rotation_interval_seconds))
+                    or rotation_interval_seconds <= 0):
+                raise ValueError("rotation_interval_seconds must be positive and finite")
+        self.rotation_interval_seconds = rotation_interval_seconds
         if candidate_bases is not None:
             if (not isinstance(candidate_bases, (list, tuple, set, frozenset))
                     or not candidate_bases
@@ -192,9 +212,17 @@ class MemecoinResearchCycle:
                 for quote in sorted(self.quote_assets)
                 if f"{base}_{quote}" in active_set
             )
-        # Bound public REST calls per run; active_symbols still records the full catalogue.
+        # Bound public REST calls per run; when enabled, advance through the full
+        # active catalogue on each time window instead of starving later symbols.
         if self.max_symbols is not None:
-            selected = selected[:self.max_symbols]
+            if (self.candidate_bases is None
+                    and self.rotation_interval_seconds is not None):
+                selected = _rotating_symbol_window(
+                    selected, self.max_symbols, stamp,
+                    float(self.rotation_interval_seconds),
+                )
+            else:
+                selected = selected[:self.max_symbols]
         try:
             news = self.rss_researcher.research(now=stamp)
             news_risk = evaluate_rss_only_brief(news, stamp)

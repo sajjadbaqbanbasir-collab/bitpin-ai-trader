@@ -482,7 +482,8 @@ def collect_public_rest_poll(client, selected_symbols, rounds=PUBLIC_REST_POLL_R
 
 def build_report(client, rss_researcher, quote_assets=("USDT",), depth_levels=10, now=None,
                  max_symbols=12, candidate_bases=MEMECOIN_BASES,
-                 trade_stream_provider=None, trade_rest_poll_provider=None):
+                 trade_stream_provider=None, trade_rest_poll_provider=None,
+                 rotation_interval_seconds=None):
     """Build a report using injected public-data dependencies (no credentials)."""
     market_data = BitpinReadOnlyMarketData(
         client, depth_levels=depth_levels,
@@ -492,7 +493,8 @@ def build_report(client, rss_researcher, quote_assets=("USDT",), depth_levels=10
     )
     cycle = MemecoinResearchCycle(
         market_data, rss_researcher, quote_assets=quote_assets,
-        max_symbols=max_symbols, candidate_bases=candidate_bases
+        max_symbols=max_symbols, candidate_bases=candidate_bases,
+        rotation_interval_seconds=rotation_interval_seconds,
     )
     return cycle.run(now=now)
 
@@ -540,6 +542,7 @@ def main(argv=None):
             max_symbols=args.max_symbols, candidate_bases=None,
             trade_stream_provider=stream_provider,
             trade_rest_poll_provider=rest_poll_provider,
+            rotation_interval_seconds=15 * 60,
         )
         payload = asdict(report)
         payload["collection_selection"] = {
@@ -551,6 +554,8 @@ def main(argv=None):
             "collection_sample_limit": min(args.max_symbols, 12),
             "research_scan_universe": "all_active_bitpin_markets_in_selected_quote_assets",
             "research_scan_limit": args.max_symbols,
+            "research_rotation_interval_seconds": 15 * 60,
+            "research_rotation_strategy": "15_minute_epoch_window",
             "max_symbols": args.max_symbols,
             # Ranking uses 15m only to prioritize data collection; market-integrity
             # analysis independently applies its stricter 5m freshness threshold.
