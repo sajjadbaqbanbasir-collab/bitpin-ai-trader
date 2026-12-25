@@ -1434,6 +1434,16 @@ class TestProxyUrlValidation(unittest.TestCase):
                 self.assertNotIn("alice", message)
                 self.assertNotIn("s3cr3t", message)
 
+    def test_malformed_bracketed_proxy_host_raises_config_error(self):
+        from bitpin.news import parse_proxy_url
+
+        for value in ("http://[::1:8080", "http://127.0.0.1]:8080"):
+            with self.subTest(value=value):
+                with self.assertRaises(NewsConfigError) as caught:
+                    parse_proxy_url(value)
+                self.assertIn("not a valid proxy URL", str(caught.exception))
+                self.assertNotIn(value, str(caught.exception))
+
     def test_proxy_urls_reject_whitespace_controls_and_backslashes(self):
         from bitpin.news import parse_proxy_url
 
