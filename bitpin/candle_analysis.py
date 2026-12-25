@@ -267,7 +267,9 @@ def analyze_multi_timeframe_candles(candles_by_timeframe, now):
         "trend_alignment": "aligned" if aligned else "mixed_or_incomplete",
         "technical_opportunity": {
             "score": technical_score,
-            "confidence_pct": round(100 * len(usable) / len(core)),
+            # This is data coverage, not confidence in a future return or trend outcome.
+            "data_coverage_pct": round(100 * len(usable) / len(core)),
+            "confidence_pct": round(100 * len(usable) / len(core)),  # legacy alias; use data_coverage_pct
             "weighting": {"1m": 1, "5m": 2, "15m": 3},
             "meaning": "heuristic trend-consistency ranking only; not a return probability or trade signal",
         },
