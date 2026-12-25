@@ -229,6 +229,28 @@ class ReadOnlyMarketDataTests(unittest.TestCase):
         self.assertEqual(row["matches_rest_poll_status"], "no_new_trades")
         self.assertEqual(row["source"], "bitpin_public_rest")
 
+
+    def test_single_symbol_rest_poll_marks_other_markets_not_selected(self):
+        class MatchesClient(FakePublicClient):
+            def matches(self, symbol):
+                return []
+
+        calls = []
+        def poll(symbol):
+            calls.append(symbol)
+            return [{"id": "m1", "time": 1789999990}]
+
+        poll.selected_symbol = "DOGE_USDT"
+        row = BitpinReadOnlyMarketData(
+            MatchesClient(), clock=lambda: 1790000000,
+            trade_rest_poll_provider=poll,
+        ).candidate_snapshot("PEPE_IRT")
+        self.assertEqual(row["matches_rest_poll_status"], "not_selected")
+        self.assertEqual(row["matches_rest_poll_count"], 0)
+        self.assertEqual(row["matches_rest_poll_new_count"], 0)
+        self.assertEqual(calls, [])
+        self.assertEqual(row["source"], "bitpin_public_rest")
+
     def test_depth_levels_are_bounded(self):
         with self.assertRaises(ValueError):
             BitpinReadOnlyMarketData(FakePublicClient(), depth_levels=51)
