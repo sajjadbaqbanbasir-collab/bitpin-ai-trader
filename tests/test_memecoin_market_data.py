@@ -284,6 +284,26 @@ class ReadOnlyMarketDataTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             adapter.candidate_snapshot("DOGE_USDT")
 
+    def test_provider_trade_and_candle_responses_are_capped(self):
+        class OversizedClient(FakePublicClient):
+            def candles(self, symbol, timeframe="1h", limit=120):
+                return [{"ts": i, "open": "1", "high": "2", "low": "0.5",
+                         "close": "1.5", "volume": "10"} for i in range(750)]
+
+        trades = [{"id": "poll-%d" % i, "time": 1789999000 + i,
+                   "price": "1", "base_amount": "1", "side": "buy"}
+                  for i in range(750)]
+        row = BitpinReadOnlyMarketData(
+            OversizedClient(), clock=lambda: 1790000000,
+            trade_rest_poll_provider=lambda symbol: trades,
+        ).candidate_snapshot("DOGE_USDT")
+        self.assertEqual(row["matches_rest_poll_count"], 500)
+        self.assertEqual(row["matches_rest_poll_new_count"], 500)
+        self.assertEqual(len(row["recent_trades"]), 500)
+        self.assertEqual(len(row["candles_by_timeframe"]["1m"]), 120)
+        self.assertEqual(len(row["candles_by_timeframe"]["5m"]), 120)
+        self.assertEqual(len(row["candles_by_timeframe"]["1h"]), 120)
+
     def test_depth_levels_are_bounded(self):
         with self.assertRaises(ValueError):
             BitpinReadOnlyMarketData(FakePublicClient(), depth_levels=51)
