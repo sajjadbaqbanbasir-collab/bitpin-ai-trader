@@ -309,6 +309,27 @@ class MemecoinResearchCycle:
                     "news_risk": news_risk,
                     "market_integrity": integrity,
                     "technical_analysis": technical,
+                    # Surface the new diagnostics in the candidate report so downstream
+                    # dashboards need not reinterpret raw indicator fields. These are
+                    # descriptive only and never participate in paper eligibility.
+                    "technical_diagnostics": {
+                        "momentum_alignment": technical.get("momentum_context", {}).get(
+                            "alignment", "unavailable"
+                        ),
+                        "hourly_trend": technical.get("higher_timeframe_context", {}).get(
+                            "trend", "unknown"
+                        ),
+                        "hourly_confirms_intraday_direction": technical.get(
+                            "higher_timeframe_context", {}
+                        ).get("confirms_intraday_direction"),
+                        "volatility_by_timeframe": technical.get(
+                            "volatility_context", {}
+                        ).get("timeframes", {}),
+                        "meaning": (
+                            "descriptive RSI, hourly context, and ATR diagnostics; "
+                            "not a trade signal and do not alter paper eligibility"
+                        ),
+                    },
                     "research_priority_rank": None,
                 })
             except Exception as exc:
