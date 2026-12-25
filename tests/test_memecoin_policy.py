@@ -51,6 +51,13 @@ class MemecoinScreeningTests(unittest.TestCase):
             self.assertFalse(result.eligible_for_paper)
             self.assertIn(expected, result.reasons)
 
+    def test_zero_24h_quote_turnover_is_rejected_even_with_zero_configured_minimum(self):
+        result = screen_candidate(self.candidate(quote_volume_24h="0"),
+                                  {"DOGE_USDT"}, 1000)
+        self.assertFalse(result.eligible_for_paper)
+        self.assertIn("insufficient_24h_quote_volume", result.reasons)
+        self.assertLess(result.score, 100)
+
     def test_market_quality_limits_are_enforced(self):
         cfg = ScreeningConfig(max_spread_bps=Decimal("50"),
                               min_quote_volume_24h=Decimal("1000"),
