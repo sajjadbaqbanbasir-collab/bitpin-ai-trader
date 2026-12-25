@@ -604,10 +604,20 @@ def render(data, currency='IRT', period='holdout'):
             _t('بازده کل', 'Total return'), _number(paper.get('total_return') * 100 if _num(paper.get('total_return')) is not None else None, 2, '%'),
             _t('افت سرمایهٔ ثبت‌شده', 'Observed drawdown'), _number(paper.get('max_drawdown') * 100 if _num(paper.get('max_drawdown')) is not None else None, 2, '%'))
         paper_summary += '<p>%s: %s · %s: %s · %s: %s · %s: %s</p>' % (
-            _t('سود و زیان', 'Total PnL'), _number(paper.get('total_pnl')),
-            _t('کارمزد', 'Fees'), _number(paper.get('fees_paid')),
+            _t('سود و زیان کل', 'Total PnL'), _number(paper.get('total_pnl')),
+            _t('سود و زیان تحقق‌یافته', 'Realized PnL'), _number(paper.get('realized_pnl')),
+            _t('سود و زیان تحقق‌نیافته', 'Unrealized PnL'), _number(paper.get('unrealized_pnl')),
+            _t('کارمزد', 'Fees'), _number(paper.get('fees_paid')))
+        paper_summary += '<p>%s: %s · %s: %s · %s: %s · %s: %s</p>' % (
+            _t('گردش معاملات', 'Turnover'), _number(paper.get('turnover_quote')),
+            _t('نرخ برد فروش‌ها', 'Profitable sell-fill rate'), _number(paper.get('win_rate') * 100 if _num(paper.get('win_rate')) is not None else None, 2, '%'),
             _t('تعداد فروش', 'Sell fills'), _number(paper.get('sell_fill_count'), 0),
             _t('تصمیم‌های ردشده', 'Rejected decisions'), _number(paper.get('rejected_decision_count'), 0))
+        paper_summary += '<p>%s: %s · %s: %s · %s: %s · %s: %s</p>' % (
+            _t('وجه نقد از ارزش پرتفوی', 'Cash / equity'), _number(paper.get('cash_pct_of_equity') * 100 if _num(paper.get('cash_pct_of_equity')) is not None else None, 2, '%'),
+            _t('سرمایه‌گذاری‌شده', 'Invested / equity'), _number(paper.get('invested_pct_of_equity') * 100 if _num(paper.get('invested_pct_of_equity')) is not None else None, 2, '%'),
+            _t('بیشترین وزن یک نماد', 'Largest symbol exposure'), _number(paper.get('max_symbol_exposure_pct') * 100 if _num(paper.get('max_symbol_exposure_pct')) is not None else None, 2, '%'),
+            _t('تمرکز پرتفوی (HHI)', 'Portfolio concentration (HHI)'), _number(paper.get('exposure_hhi'), 4))
         paper_summary += _table([_t('نماد', 'Symbol'), _t('سود و زیان', 'PnL'), _t('تعداد پرشدن', 'Fills'), _t('کامل‌بودن ارزش‌گذاری', 'Mark quality')], paper_rows) if paper_rows else '<p class="research-empty">%s</p>' % _t('ردیف نمادی ثبت نشده است.', 'No symbol rows recorded.')
         paper_note = _t('این فقط گزارش ذخیره‌شدهٔ بازپخش تاریخی است؛ صف سفارش، پیوستگی دفتر سفارش و مسیر افت درون معامله مدل نشده‌اند. این بخش فقط‌خواندنی است و هیچ سفارشی مجاز نمی‌کند.',
                         'Saved historical replay only. Queue position, book continuity and intratrade drawdown are not modelled. This view is read-only and authorizes no orders.')
