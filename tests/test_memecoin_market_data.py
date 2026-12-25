@@ -314,6 +314,40 @@ class ReadOnlyMarketDataTests(unittest.TestCase):
         with self.assertRaises(MarketDataUnavailable):
             adapter.candidate_snapshot("DOGE_USDT")
 
+
+    def test_out_of_range_quote_volume_is_reported_as_unknown(self):
+        for value in ("1e10000", "1e-10000"):
+            with self.subTest(value=value):
+                client = FakePublicClient()
+                client.ticker_rows[0]["quote_volume_24h"] = value
+                row = BitpinReadOnlyMarketData(
+                    client, clock=lambda: 1790000000
+                ).candidate_snapshot("DOGE_USDT")
+                self.assertIsNone(row["quote_volume_24h"])
+                self.assertEqual(row["volume_status"], "unknown")
+
+    def test_unrepresentable_derived_spread_fails_closed(self):
+        client = FakePublicClient()
+        client.books["DOGE_USDT"] = {
+            "bids": [["1e-300", "1"]],
+            "asks": [["1e308", "1"]],
+        }
+        with self.assertRaises(MarketDataUnavailable):
+            BitpinReadOnlyMarketData(
+                client, clock=lambda: 1790000000
+            ).candidate_snapshot("DOGE_USDT")
+
+    def test_oversized_order_book_level_arrays_fail_closed_before_sorting(self):
+        client = FakePublicClient()
+        client.books["DOGE_USDT"] = {
+            "bids": [["0.1", "1"]] * 5001,
+            "asks": [["0.2", "1"]],
+        }
+        with self.assertRaises(MarketDataUnavailable):
+            BitpinReadOnlyMarketData(
+                client, clock=lambda: 1790000000
+            ).candidate_snapshot("DOGE_USDT")
+
     def test_depth_levels_are_bounded(self):
         with self.assertRaises(ValueError):
             BitpinReadOnlyMarketData(FakePublicClient(), depth_levels=51)
