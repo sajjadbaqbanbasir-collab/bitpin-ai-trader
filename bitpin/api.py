@@ -37,6 +37,7 @@ Safety properties (this module is the only code that talks to the authenticated 
 """
 import base64
 import hashlib
+import hmac
 import http.client
 import json
 import logging
@@ -167,7 +168,10 @@ def mask(secret):
 
 def key_fingerprint(api_key):
     """Short one-way fingerprint so cached tokens are not reused with different keys."""
-    return hashlib.sha256(("bitpin-bot:" + (api_key or "")).encode("utf-8")).hexdigest()[:16]
+    return hmac.new(
+        b"bitpin-bot-cache-fingerprint-v1",
+        (api_key or "").encode("utf-8"), hashlib.sha256
+    ).hexdigest()[:16]
 
 
 def jwt_claims(token):
