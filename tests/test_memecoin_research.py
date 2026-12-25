@@ -187,6 +187,16 @@ class MemecoinResearchCycleTests(unittest.TestCase):
             sorted(row["research_priority_rank"] for row in with_candles.candidates),
             [1, 2],
         )
+        summary = with_candles.research_priority_summary
+        self.assertEqual(summary["scored_candidate_count"], 2)
+        self.assertIsNotNone(summary["score_min"])
+        self.assertEqual(summary["score_min"], summary["score_max"])
+        self.assertEqual(summary["momentum_alignment_counts"], {"positive": 2})
+        self.assertEqual(summary["hourly_confirmation_counts"]["confirmed"], 2)
+        self.assertEqual(summary["top_ranked_symbols"], [
+            row["symbol"] for row in with_candles.candidates[:2]
+        ])
+        self.assertIn("not a return forecast", summary["meaning"])
         for row in with_candles.candidates:
             priority = row["research_priority"]
             self.assertEqual(priority["rank"], row["research_priority_rank"])
