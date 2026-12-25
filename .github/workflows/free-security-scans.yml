@@ -56,8 +56,29 @@ jobs:
           go-version: "1.23"
       - name: Install Gitleaks
         run: go install github.com/zricethezav/gitleaks/v8@v8.24.2
-      - name: Run Gitleaks
-        run: '$(go env GOPATH)/bin/gitleaks detect --source . --redact --no-banner'
+      - name: Run Gitleaks (write redacted report)
+        run: >-
+          $(go env GOPATH)/bin/gitleaks detect --source . --redact --no-banner
+          --report-format json --report-path gitleaks-report.json --exit-code 0
+      - name: Summarize Gitleaks findings without exposing values
+        if: always()
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          report = Path("gitleaks-report.json")
+          findings = json.loads(report.read_text(encoding="utf-8")) if report.exists() else []
+          print(f"Gitleaks findings: {len(findings)}")
+          for item in findings:
+              rule = str(item.get("RuleID", "unknown"))
+              path = str(item.get("File", "unknown"))
+              line = item.get("StartLine", "?")
+              commit = str(item.get("Commit", ""))[:12]
+              print(f"- rule={rule} file={path} line={line} commit={commit}")
+          if findings:
+              raise SystemExit(1)
+          PY
       - name: Run Trivy
         uses: aquasecurity/trivy-action@v0.36.0
         with:
