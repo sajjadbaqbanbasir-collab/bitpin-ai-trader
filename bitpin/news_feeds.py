@@ -322,11 +322,15 @@ def clean_link(value, limit=LINK_CHARS):
 FeedResult = namedtuple("FeedResult", "feed ok status error entries seconds route")
 
 
-def _read_one(feed, fetch, has_proxy, t_end, clock):
-    """FeedResult of one feed: its own route first, the other one once after a network error (not after an HTTP
-    answer), each request cut to the time left."""
-    first = feed.route if (feed.route == "direct" or has_proxy) else "direct"
-    routes = [first] + ([r for r in ROUTES if r != first] if has_proxy else [])
+def _read_one(feed, fetch, has_proxy, t_end, clock, require_proxy=False):
+    """Read one feed. In strict mode, require the configured proxy and never fall back to DIRECT."""
+    if require_proxy and not has_proxy:
+        return FeedResult(feed, False, None, "required feed proxy is not configured", [], 0.0, "proxy")
+    if require_proxy:
+        routes = ["proxy"]
+    else:
+        first = feed.route if (feed.route == "direct" or has_proxy) else "direct"
+        routes = [first] + ([r for r in ROUTES if r != first] if has_proxy else [])
     t0 = clock()
     err, status = "not tried", None
     for route in routes:
@@ -349,16 +353,15 @@ def _read_one(feed, fetch, has_proxy, t_end, clock):
     return FeedResult(feed, False, status, err, [], clock() - t0, routes[-1] if routes else feed.route)
 
 
-def fetch_feeds(feeds, fetch, has_proxy, deadline=FEED_DEADLINE, workers=FEED_WORKERS, clock=time.monotonic):
-    """[FeedResult] of all feeds, read in parallel within `deadline` seconds. fetch(url, route, timeout) ->
-    (status, body bytes); it raises on network errors. A feed still running at the deadline is reported as
-    "no answer in time" (its thread ends at its own request time limit)."""
+def fetch_feeds(feeds, fetch, has_proxy, deadline=FEED_DEADLINE, workers=FEED_WORKERS, clock=time.monotonic,
+                require_proxy=False):
+    """[FeedResult] of all feeds. require_proxy=True fails closed without a proxy and never tries DIRECT."""
     if not feeds:
         return []
     t_end = clock() + float(deadline)
     ex = concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(int(workers), len(feeds))))
     try:
-        futs = [ex.submit(_read_one, f, fetch, has_proxy, t_end, clock) for f in feeds]
+        futs = [ex.submit(_read_one, f, fetch, has_proxy, t_end, clock, require_proxy) for f in feeds]
         concurrent.futures.wait(futs, timeout=max(0.1, t_end - clock() + 1.0))
         out = []
         for f, fut in zip(feeds, futs):
