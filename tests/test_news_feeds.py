@@ -121,6 +121,19 @@ class TestParsing(unittest.TestCase):
         # an external DOCTYPE without an internal subset is harmless (expat never fetches it)
         self.assertEqual(len(nf.parse_feed(b'<!DOCTYPE rss SYSTEM "http://x/rss.dtd">' + RSS_COINDESK[38:])), 2)
 
+    def test_non_utf8_xml_is_refused_before_entity_scanning(self):
+        bomb = ('<?xml version="1.0"?><!DOCTYPE lolz [<!ENTITY lol "lol">]>'
+                '<rss><channel><item><title>&lol;</title></item></channel></rss>')
+        for encoding, bom in (("utf-16-le", b"\\xff\\xfe"), ("utf-16-be", b"\\xfe\\xff"),
+                              ("utf-32-le", b"\\xff\\xfe\\x00\\x00"),
+                              ("utf-32-be", b"\\x00\\x00\\xfe\\xff")):
+            with self.subTest(encoding=encoding):
+                encoded = bomb.encode(encoding)
+                for body in (bom + encoded, encoded):
+                    with self.assertRaises(nf.FeedError) as cm:
+                        nf.parse_feed(body)
+                    self.assertIn("non-UTF-8", str(cm.exception))
+
     def test_text_cleaning_keeps_persian_joiners_and_drops_overrides(self):
         t = nf.clean_feed_text(u"<b>بانک‌ها</b> ‮evil‬  x\x00y", 100)
         self.assertEqual(t, u"بانک‌ها evil xy")
