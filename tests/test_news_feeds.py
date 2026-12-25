@@ -391,7 +391,7 @@ class TestConfig(unittest.TestCase):
                     {"feeds": ["https://router.local/rss"]}, {"feeds": ["https://service.internal/rss"]},
                     {"feeds": ["https://host.test/rss"]}, {"feeds": ["https://host.example/rss"]},
                     {"feeds": ["https://host.invalid/rss"]}, {"feeds": ["https://hidden.onion/rss"]},
-                    {"feeds": ["https://device.home.arpa/rss"]},
+                    {"feeds": ["https://device.home.arpa/rss"]}, {"feeds": ["https://home.arpa/rss"]},
                     {"feeds": ["https://user:pw@x.com/rss"]},
                     {"feeds": ["https://x.com/a b"]}, {"feeds": ["https://x.com/" + "a" * 400]},
                     {"feeds": ["https://x.com/%d" % i for i in range(31)]}, {"feeds": [5]}):
