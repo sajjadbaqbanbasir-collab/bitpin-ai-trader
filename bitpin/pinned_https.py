@@ -5,8 +5,10 @@ TCP destination is replaced with an IP from the validated A/AAAA answer set.
 Redirects are returned to the caller and are never followed here.
 """
 import http.client
+import queue
 import socket
 import ssl
+import threading
 import time
 import urllib.parse
 
@@ -29,13 +31,47 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
         return socket.create_connection((self._pinned_ip, self.port), timeout, source_address)
 
 
+def _resolve_before_deadline(resolve, host, port, deadline):
+    """Run a potentially blocking system resolver behind a bounded caller wait.
+
+    The daemon worker may outlive a timeout if the platform resolver itself
+    hangs; it cannot open sockets or affect the pinned connection.
+    """
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise socket.timeout("pinned HTTPS DNS deadline exceeded")
+
+    result_queue = queue.Queue(maxsize=1)
+
+    def run_resolver():
+        try:
+            result_queue.put((True, resolve(host, port, type=socket.SOCK_STREAM)))
+        except Exception as exc:
+            result_queue.put((False, exc))
+
+    worker = threading.Thread(
+        target=run_resolver,
+        name="bitpin-rss-dns",
+        daemon=True,
+    )
+    worker.start()
+    try:
+        succeeded, result = result_queue.get(timeout=remaining)
+    except queue.Empty:
+        raise socket.timeout("pinned HTTPS DNS deadline exceeded")
+    if not succeeded:
+        raise result
+    return result
+
+
 def make_pinned_https_transport(resolver=None, connection_factory=None):
     """Return a transport(method,url,headers,body,timeout,max_bytes)->(status,body).
 
     Every A/AAAA answer is checked; one unsafe answer rejects the whole hostname.
     Each attempt connects to the exact checked IP while TLS verification and SNI
     continue to use the original hostname. Only HTTPS on standard port 443 is
-    accepted. No proxy is used by this transport.
+    accepted. No proxy is used by this transport. DNS waiting is bounded by the
+    same monotonic request deadline; a stuck platform resolver worker is daemonized.
     """
     resolve = resolver or socket.getaddrinfo
     factory = connection_factory or _PinnedHTTPSConnection
@@ -54,7 +90,7 @@ def make_pinned_https_transport(resolver=None, connection_factory=None):
 
         deadline = time.monotonic() + max(0.1, float(timeout))
         try:
-            answers = resolve(host, port, type=socket.SOCK_STREAM)
+            answers = _resolve_before_deadline(resolve, host, port, deadline)
             raw_ips = []
             for answer in answers:
                 sockaddr = answer[4]
@@ -62,7 +98,7 @@ def make_pinned_https_transport(resolver=None, connection_factory=None):
                     raise PinnedHTTPSError("DNS answer is malformed")
                 raw_ips.append(sockaddr[0])
             pinned_ips = validate_public_egress_addresses(raw_ips)
-        except (PinnedHTTPSError, EgressPolicyError):
+        except (PinnedHTTPSError, EgressPolicyError, socket.timeout):
             raise
         except Exception as exc:
             raise PinnedHTTPSError("DNS resolution failed (%s)" % type(exc).__name__)
