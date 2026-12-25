@@ -13,6 +13,8 @@ on:
       - "bitpin/candle_analysis.py"
       - "bitpin/memecoin_*.py"
       - "bitpin/news_*.py"
+      - "bitpin/news.py"
+      - "bitpin/pinned_https.py"
 
 permissions:
   contents: read
