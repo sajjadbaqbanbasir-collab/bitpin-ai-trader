@@ -14,11 +14,39 @@ permissions:
   contents: read
 
 jobs:
-  workflow-validation:
-    name: Validate Actions runner and workflow parsing
+  security-scans:
+    name: Free security scanners
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - name: Confirm workflow was parsed and runner started
-        run: |
-          echo "GitHub Actions parsed this workflow and started a job."
-          python --version
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Semgrep, Bandit and Ruff
+        run: python -m pip install --disable-pip-version-check semgrep bandit ruff
+      - name: Run Semgrep Community Edition
+        run: semgrep scan --metrics=off --config auto .
+      - name: Run Bandit
+        run: bandit -r bitpin scripts -f txt
+      - name: Run Ruff
+        run: ruff check bitpin scripts tests
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+      - name: Install Gitleaks
+        run: go install github.com/zricethezav/gitleaks/v8@v8.24.2
+      - name: Run Gitleaks
+        run: "$(go env GOPATH)/bin/gitleaks" detect --source . --redact --no-banner
+      - name: Run Trivy
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,misconfig,secret
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
