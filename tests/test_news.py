@@ -780,7 +780,7 @@ class TestProxyAndSecrets(unittest.TestCase):
                 NewsResearcher({"mode": "search"}, state_dir=None, env=dict(ENV, KIMI_HTTPS_PROXY=bad))
 
     def test_key_and_proxy_credentials_never_logged(self):
-        proxy = "http://tunneluser:tunnelPW-98765@127.0.0.1:1081"
+        proxy = "https://tunneluser:tunnelPW-98765@proxy.example.net:1081"
         clock = Clock()
         leak = "failed via %s with header Bearer %s" % (proxy, KEY)
         script = [urllib.error.URLError(leak), ConnectionResetError(leak), socket.timeout(leak),
@@ -797,7 +797,7 @@ class TestProxyAndSecrets(unittest.TestCase):
         for secret in (KEY, "tunnelPW-98765", "tunneluser"):
             self.assertNotIn(secret, text)
         self.assertIn("<redacted>", text)
-        self.assertEqual(r.proxy_display, "http://***@127.0.0.1:1081")
+        self.assertEqual(r.proxy_display, "https://***@proxy.example.net:1081")
 
     def test_no_secret_in_state_files(self):
         d = tempfile.mkdtemp(prefix="newstest_")
@@ -1231,7 +1231,7 @@ class TestAbort(NewsTestBase):
 
 
 class TestRedactionBoundary(unittest.TestCase):
-    PROXY = "http://tunneluser:tunnelPW-98765@127.0.0.1:1081"
+    PROXY = "https://tunneluser:tunnelPW-98765@proxy.example.net:1081"
 
     def test_secrets_straddling_the_truncation_point_never_leak(self):
         pw = "tunnelPW-98765"
