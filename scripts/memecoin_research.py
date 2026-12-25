@@ -460,8 +460,8 @@ def collect_public_rest_poll(client, selected_symbols, rounds=PUBLIC_REST_POLL_R
     return provider
 
 
-def build_report(client, rss_researcher, quote_assets=("IRT", "USDT"), depth_levels=10, now=None,
-                 max_symbols=100, candidate_bases=None,
+def build_report(client, rss_researcher, quote_assets=("USDT",), depth_levels=10, now=None,
+                 max_symbols=12, candidate_bases=MEMECOIN_BASES,
                  trade_stream_provider=None, trade_rest_poll_provider=None):
     """Build a report using injected public-data dependencies (no credentials)."""
     market_data = BitpinReadOnlyMarketData(
