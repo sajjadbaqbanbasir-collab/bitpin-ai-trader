@@ -1,6 +1,7 @@
 import socket
+import ssl
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from bitpin.egress_policy import EgressPolicyError
 from bitpin.pinned_https import (
@@ -111,22 +112,17 @@ class PinnedHTTPSTests(unittest.TestCase):
             transport("GET", "https://feeds.example.net/rss", {}, None, 5, 3)
 
     def test_tcp_destination_is_pinned_but_tls_hostname_is_preserved(self):
-        raw_socket = object()
-        wrapped = object()
-
-        class Context:
-            def __init__(self):
-                self.calls = []
-            def wrap_socket(self, sock, server_hostname=None):
-                self.calls.append((sock, server_hostname))
-                return wrapped
-
-        context = Context()
+        raw_socket = Mock()
+        wrapped = Mock()
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
         conn = _PinnedHTTPSConnection("feeds.example.net", 443, "1.1.1.1", 5, context)
         with patch("bitpin.pinned_https.socket.create_connection", return_value=raw_socket) as create:
-            conn.connect()
+            with patch.object(ssl.SSLContext, "wrap_socket", return_value=wrapped) as wrap:
+                conn.connect()
         create.assert_called_once_with(("1.1.1.1", 443), 5, None)
-        self.assertEqual(context.calls, [(raw_socket, "feeds.example.net")])
+        wrap.assert_called_once_with(raw_socket, server_hostname="feeds.example.net")
         self.assertIs(conn.sock, wrapped)
 
 
