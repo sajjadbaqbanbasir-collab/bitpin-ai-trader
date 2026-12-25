@@ -15,6 +15,9 @@ import urllib.parse
 from .egress_policy import EgressPolicyError, validate_public_egress_addresses
 
 
+_DNS_WORKER_SLOTS = threading.BoundedSemaphore(8)
+
+
 class PinnedHTTPSError(ValueError):
     """The URL, DNS answer set, or response violates the pinned HTTPS policy."""
 
@@ -41,20 +44,30 @@ def _resolve_before_deadline(resolve, host, port, deadline):
     if remaining <= 0:
         raise socket.timeout("pinned HTTPS DNS deadline exceeded")
 
+    if not _DNS_WORKER_SLOTS.acquire(timeout=remaining):
+        raise socket.timeout("pinned HTTPS DNS worker capacity exhausted")
+
     result_queue = queue.Queue(maxsize=1)
 
     def run_resolver():
         try:
-            result_queue.put((True, resolve(host, port, type=socket.SOCK_STREAM)))
-        except Exception as exc:
-            result_queue.put((False, exc))
+            try:
+                result_queue.put((True, resolve(host, port, type=socket.SOCK_STREAM)))
+            except Exception as exc:
+                result_queue.put((False, exc))
+        finally:
+            _DNS_WORKER_SLOTS.release()
 
     worker = threading.Thread(
         target=run_resolver,
         name="bitpin-rss-dns",
         daemon=True,
     )
-    worker.start()
+    try:
+        worker.start()
+    except Exception:
+        _DNS_WORKER_SLOTS.release()
+        raise
     try:
         succeeded, result = result_queue.get(timeout=remaining)
     except queue.Empty:
