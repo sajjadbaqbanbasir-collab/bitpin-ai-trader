@@ -1552,7 +1552,15 @@ def check_feed_urls(value, name="news.feeds", error=None):
                 port = parsed.port
             except ValueError:
                 host, scheme, port = "", "", None
-        if (scheme != "https" or not host or normalize_source(host) is None
+        normalized_host = normalize_source(host) if host else None
+        # These special-use namespaces are not public feed destinations, even though several
+        # satisfy the syntactic domain-name check above.
+        reserved_suffixes = ("localhost", "local", "internal", "test", "example", "invalid", "onion")
+        reserved_host = bool(normalized_host) and (
+            normalized_host in reserved_suffixes or normalized_host.endswith(".home.arpa")
+            or any(normalized_host.endswith("." + suffix) for suffix in reserved_suffixes)
+        )
+        if (scheme != "https" or not host or normalized_host is None or reserved_host
                 or re.match(r"^[0-9.]+$", host) or ":" in host or port not in (None, 443)):
             raise error("%s: %r is not an HTTPS feed URL of a public site on the standard port 443"
                         % (name, str(v)[:80]))
