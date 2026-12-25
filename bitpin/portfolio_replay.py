@@ -765,3 +765,58 @@ def portfolio_replay_report_to_csv(report):
             safe[key] = value
         writer.writerow(safe)
     return output.getvalue()
+
+
+def run_portfolio_replay_stress_suite(events, decisions, initial_cash, scenarios,
+                                     latency_seconds=0, max_book_age_seconds=5,
+                                     fee=0.0035):
+    """Compare independent paper replays under explicit execution-cost scenarios."""
+    if not isinstance(scenarios, (list, tuple)) or not scenarios:
+        raise PortfolioReplayError("at least one stress scenario is required")
+    names, results = set(), []
+    allowed = {"name", "fee", "latency_seconds", "max_book_age_seconds"}
+    for index, scenario in enumerate(scenarios):
+        if not isinstance(scenario, dict):
+            raise PortfolioReplayError("scenario %d must be a mapping" % index)
+        name = scenario.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise PortfolioReplayError("scenario %d requires a non-empty name" % index)
+        name = name.strip()
+        if name in names:
+            raise PortfolioReplayError("scenario names must be unique")
+        names.add(name)
+        unknown = set(scenario) - allowed
+        if unknown:
+            raise PortfolioReplayError("unsupported scenario overrides: %s" % sorted(unknown))
+        options = {
+            "fee": scenario.get("fee", fee),
+            "latency_seconds": scenario.get("latency_seconds", latency_seconds),
+            "max_book_age_seconds": scenario.get("max_book_age_seconds", max_book_age_seconds),
+        }
+        replay = simulate_portfolio_replay(
+            events, decisions, initial_cash,
+            latency_seconds=options["latency_seconds"],
+            max_book_age_seconds=options["max_book_age_seconds"], fee=options["fee"],
+        )
+        report = build_portfolio_replay_report(replay)
+        results.append({
+            "name": name, "overrides": options,
+            "final_equity": report["final_equity"],
+            "total_return": report["total_return"], "total_pnl": report["total_pnl"],
+            "fees_paid": report["fees_paid"], "max_drawdown": report["max_drawdown"],
+            "fill_count": len(report["fill_rows"]),
+            "rejected_decision_count": report["rejected_decision_count"],
+            "report": report,
+        })
+    return {
+        "status": "completed_paper_replay_stress_suite",
+        "scenario_count": len(results), "scenarios": results,
+        "aggregation": "independent_replays_from_identical_initial_state; not compounded",
+        "execution_mode": "paper_only", "order_authorized": False,
+        "limitations": [
+            "Sensitivity analysis only; scenarios are not probability-weighted forecasts.",
+            "All scenarios reuse the same recorded events and decisions; missing history is not repaired.",
+            "Queue position, book continuity, hidden liquidity and intratrade price paths are not modelled.",
+            "Do not select parameters using the same sample used for final performance claims.",
+        ],
+    }
