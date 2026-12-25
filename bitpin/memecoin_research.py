@@ -46,6 +46,7 @@ class MemecoinResearchReport:
     rejection_reason_counts: Dict[str, int] = field(default_factory=dict)
     market_integrity_status_counts: Dict[str, int] = field(default_factory=dict)
     technical_timeframe_status_counts: Dict[str, Dict[str, int]] = field(default_factory=dict)
+    research_priority_summary: Dict[str, Any] = field(default_factory=dict)
     execution_mode: str = "paper_only"
     order_authorized: bool = False
 
@@ -398,6 +399,50 @@ class MemecoinResearchCycle:
                     )
                     counts[status_key] = counts.get(status_key, 0) + 1
 
+        priority_scores = []
+        momentum_alignment_counts = {}
+        hourly_confirmation_counts = {
+            "confirmed": 0, "not_confirmed": 0, "unknown": 0
+        }
+        for row in results:
+            technical = row["technical_analysis"]
+            opportunity = technical.get("technical_opportunity", {})
+            score = opportunity.get("score")
+            if isinstance(score, (int, float)) and not isinstance(score, bool) and math.isfinite(float(score)):
+                priority_scores.append(float(score))
+            alignment = row.get("technical_diagnostics", {}).get(
+                "momentum_alignment", "unavailable"
+            )
+            momentum_alignment_counts[alignment] = (
+                momentum_alignment_counts.get(alignment, 0) + 1
+            )
+            confirmation = row.get("technical_diagnostics", {}).get(
+                "hourly_confirms_intraday_direction"
+            )
+            confirmation_key = (
+                "confirmed" if confirmation is True else
+                "not_confirmed" if confirmation is False else "unknown"
+            )
+            hourly_confirmation_counts[confirmation_key] += 1
+        research_priority_summary = {
+            "scored_candidate_count": len(priority_scores),
+            "score_min": min(priority_scores) if priority_scores else None,
+            "score_max": max(priority_scores) if priority_scores else None,
+            "score_mean": (
+                round(sum(priority_scores) / len(priority_scores), 2)
+                if priority_scores else None
+            ),
+            "momentum_alignment_counts": momentum_alignment_counts,
+            "hourly_confirmation_counts": hourly_confirmation_counts,
+            "top_ranked_symbols": [
+                row["symbol"] for row in results[:5]
+            ],
+            "meaning": (
+                "descriptive summary of research ranking; not a return forecast, "
+                "trade signal, or paper-eligibility decision"
+            ),
+        }
+
         return MemecoinResearchReport(
             generated_at=max(float(stamp), float(self.clock())),
             status=status,
@@ -441,4 +486,5 @@ class MemecoinResearchCycle:
             rejection_reason_counts=rejection_reason_counts,
             market_integrity_status_counts=market_integrity_status_counts,
             technical_timeframe_status_counts=technical_timeframe_status_counts,
+            research_priority_summary=research_priority_summary,
         )
