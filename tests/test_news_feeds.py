@@ -402,6 +402,11 @@ class TestConfig(unittest.TestCase):
                     {"feeds": ["https://host.test/rss"]}, {"feeds": ["https://host.example/rss"]},
                     {"feeds": ["https://host.invalid/rss"]}, {"feeds": ["https://hidden.onion/rss"]},
                     {"feeds": ["https://device.home.arpa/rss"]}, {"feeds": ["https://home.arpa/rss"]},
+                    # A trailing DNS root dot must not bypass reserved-domain checks.
+                    {"feeds": ["https://router.local./rss"]}, {"feeds": ["https://service.internal./rss"]},
+                    {"feeds": ["https://host.example./rss"]}, {"feeds": ["https://localhost./rss"]},
+                    # IPv6 literals, including loopback, are not public feed hostnames.
+                    {"feeds": ["https://[::1]/rss"]}, {"feeds": ["https://[::ffff:127.0.0.1]/rss"]},
                     {"feeds": ["https://user:pw@x.com/rss"]},
                     {"feeds": ["https://x.com/a b"]}, {"feeds": ["https://x.com/" + "a" * 400]},
                     {"feeds": ["https://x.com/%d" % i for i in range(31)]}, {"feeds": [5]}):
