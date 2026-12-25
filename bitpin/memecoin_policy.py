@@ -44,7 +44,6 @@ class ScreeningConfig:
     min_quote_volume_24h: Decimal = Decimal("0")
     min_bid_depth_quote: Decimal = Decimal("0")
     min_ask_depth_quote: Decimal = Decimal("0")
-    reject_unknown_contract_risk: bool = True
 
     def __post_init__(self) -> None:
         if (isinstance(self.max_data_age_seconds, bool)
@@ -126,7 +125,7 @@ def screen_candidate(candidate: Dict[str, Any],
         reasons.append("invalid_contract_risk_status")
     elif risk_status == "flagged":
         reasons.append("contract_risk_flagged")
-    elif risk_status in ("unknown", "unavailable") and config.reject_unknown_contract_risk:
+    elif risk_status in ("unknown", "unavailable"):
         reasons.append("contract_risk_unknown")
 
     # A transparent research-quality score, not a return probability.
