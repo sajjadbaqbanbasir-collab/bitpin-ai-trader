@@ -1530,9 +1530,9 @@ def validate_news_config(config):
 
 
 def check_feed_urls(value, name="news.feeds", error=None):
-    """v3.7: the extra feed URLs (news.feeds): null, or a list of at most news_feeds.MAX_EXTRA_FEEDS http(s) URLs of
-    a site domain (no IP address, no user:password@, no white space or quotes, at most FEED_URL_CHARS characters),
-    duplicates dropped. Their headlines still count only when the article is on news.sources. Raises `error`."""
+    """v3.7: extra feed URLs must be HTTPS URLs of a public site domain (no IP address, credentials, whitespace,
+    quotes or oversized URL). HTTPS is required so an on-path network cannot silently rewrite the feed before its
+    headlines enter research. Their article links still count only when the article is on news.sources."""
     error = error or NewsConfigError
     if value is None:
         return None
@@ -1549,8 +1549,13 @@ def check_feed_urls(value, name="news.feeds", error=None):
                 host = urllib.parse.urlsplit(u).hostname or ""
             except ValueError:
                 host = ""
-        if not host or normalize_source(host) is None or re.match(r"^[0-9.]+$", host) or ":" in host:
-            raise error("%s: %r is not an http(s) feed URL of a site (like https://www.example.com/rss)"
+        try:
+            scheme = urllib.parse.urlsplit(u).scheme.lower() if u else ""
+        except ValueError:
+            scheme = ""
+        if (scheme != "https" or not host or normalize_source(host) is None
+                or re.match(r"^[0-9.]+$", host) or ":" in host):
+            raise error("%s: %r is not an HTTPS feed URL of a site (like https://www.example.com/rss)"
                         % (name, str(v)[:80]))
         if u not in out:
             out.append(u)
