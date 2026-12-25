@@ -101,3 +101,10 @@ python scripts/run_portfolio_replay.py market.jsonl decisions.json \
 حسابداری آفلاین را اجرا می‌کند. هیچ اتصال شبکه‌ای به Bitpin، کلید API،
 سفارش واقعی یا مجوز اجرای زنده ندارد. پیوستگی داده همچنان
 `unknown` باقی می‌ماند و خروجی فقط برای ارزیابی paper است.
+
+
+## تحلیل حساسیت هزینه و تأخیر اجرای Paper
+
+تابع `run_portfolio_replay_stress_suite(events, decisions, initial_cash, scenarios)` چند replay مستقل را با داده‌ها و تصمیم‌های یکسان اجرا می‌کند. هر سناریو می‌تواند `fee`، `latency_seconds` و `max_book_age_seconds` را تغییر دهد. خروجی هر سناریو equity، بازده، PnL، کارمزد، drawdown، تعداد fill و تصمیم‌های ردشده را همراه گزارش کامل ارائه می‌کند.
+
+سناریوها از موجودی اولیهٔ یکسان شروع می‌شوند و با هم ترکیب یا مرکب نمی‌شوند. این قابلیت فقط تحلیل حساسیت تاریخی است؛ پیش‌بینی بازده نیست و هیچ سفارشی ارسال نمی‌کند. همهٔ خروجی‌ها `execution_mode=paper_only` و `order_authorized=false` دارند.
