@@ -118,8 +118,9 @@ class TestParsing(unittest.TestCase):
             with self.assertRaises(nf.FeedError) as cm:
                 nf.parse_feed(body)
             self.assertIn(why, str(cm.exception), body[:40])
-        # an external DOCTYPE without an internal subset is harmless (expat never fetches it)
-        self.assertEqual(len(nf.parse_feed(b'<!DOCTYPE rss SYSTEM "http://x/rss.dtd">' + RSS_COINDESK[38:])), 2)
+        # External DTDs are rejected too: no remote or local DTD declarations are accepted.
+        with self.assertRaises(nf.FeedError):
+            nf.parse_feed(b'<!DOCTYPE rss SYSTEM "http://x/rss.dtd">' + RSS_COINDESK[38:])
 
     def test_non_utf8_xml_is_refused_before_entity_scanning(self):
         bomb = ('<?xml version="1.0"?><!DOCTYPE lolz [<!ENTITY lol "lol">]>'
