@@ -304,6 +304,16 @@ class ReadOnlyMarketDataTests(unittest.TestCase):
         self.assertEqual(len(row["candles_by_timeframe"]["5m"]), 120)
         self.assertEqual(len(row["candles_by_timeframe"]["1h"]), 120)
 
+    def test_unrepresentable_order_book_quote_depth_fails_closed(self):
+        client = FakePublicClient()
+        client.books["DOGE_USDT"] = {
+            "bids": [["1e308", "1e308"]],
+            "asks": [["1.01e308", "1e308"]],
+        }
+        adapter = BitpinReadOnlyMarketData(client, clock=lambda: 1790000000)
+        with self.assertRaises(MarketDataUnavailable):
+            adapter.candidate_snapshot("DOGE_USDT")
+
     def test_depth_levels_are_bounded(self):
         with self.assertRaises(ValueError):
             BitpinReadOnlyMarketData(FakePublicClient(), depth_levels=51)
