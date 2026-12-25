@@ -115,3 +115,15 @@ python scripts/run_portfolio_replay.py market.jsonl decisions.json \
 تابع `run_research_report_portfolio_stress_suite(report, events, quote_asset, quote_cash, scenarios)` گزارش تحقیق را مستقیماً به تحلیل حساسیت replay متصل می‌کند. ابتدا shortlist و تصمیم‌های Paper فقط یک بار با کنترل‌های مستقل eligibility ساخته می‌شوند؛ سپس همان تصمیم‌ها در تمام سناریوهای کارمزد، تأخیر و تازگی دفتر سفارش بازپخش می‌شوند. ثابت ماندن تصمیم‌ها باعث می‌شود اختلاف نتایج فقط از فرض‌های اجرای هر سناریو ناشی شود، نه از تغییر فهرست یا اندازهٔ موقعیت‌ها.
 
 خروجی شامل تصمیم‌های paper استفاده‌شده، quote asset و گزارش کامل هر سناریو است. اگر هیچ نامزد مستقلاً واجد شرایط نباشد، suite با فهرست تصمیم خالی تکمیل می‌شود و هیچ نامزدی را ارتقا نمی‌دهد. وضعیت تمام خروجی‌ها همچنان `paper_only` و `order_authorized=false` است.
+
+
+## اجرای خط فرمان تحلیل حساسیت مبتنی بر گزارش تحقیق
+
+برای اجرای آفلاین، سه ورودی لازم است: ژورنال JSONL بازار، گزارش تحقیق JSON و آرایهٔ سناریوهای JSON. نمونه:
+
+```bash
+python scripts/run_research_portfolio_stress.py market.jsonl research.json scenarios.json \
+  --quote USDT --initial-cash 1000 --fee 0.0035 --output stress-report.json
+```
+
+هر سناریو باید نام یکتا داشته باشد و می‌تواند `fee`، `latency_seconds` و `max_book_age_seconds` را override کند. تصمیم‌های paper از shortlist و screening گزارش ساخته می‌شوند و در همهٔ سناریوها ثابت می‌مانند. فایل‌های ورودی حداکثر ۴ MiB هستند؛ خروجی به‌صورت پیش‌فرض stdout است و برای جایگزینی فایل موجود باید `--overwrite` مشخص شود. گزارش ژورنال همچنان continuity را unknown نگه می‌دارد. این فرمان هیچ درخواست شبکه، کلید API یا مسیر سفارش ندارد.
