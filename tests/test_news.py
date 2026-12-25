@@ -1423,16 +1423,16 @@ class TestProxyUrlValidation(unittest.TestCase):
         from bitpin.news import parse_proxy_url
 
         for value in (
-                "http://username@127.0.0.1:8080",
-                "http://:password@127.0.0.1:8080",
-                "http://username:@127.0.0.1:8080"):
+                "http://alice@127.0.0.1:8080",
+                "http://:s3cr3t@127.0.0.1:8080",
+                "http://alice:@127.0.0.1:8080"):
             with self.subTest(value=value):
                 with self.assertRaises(NewsConfigError) as caught:
                     parse_proxy_url(value)
                 message = str(caught.exception)
                 self.assertIn("both proxy username and password", message)
-                self.assertNotIn("username", message)
-                self.assertNotIn("password", message)
+                self.assertNotIn("alice", message)
+                self.assertNotIn("s3cr3t", message)
 
 
 class TestConfigNewKeys(unittest.TestCase):
