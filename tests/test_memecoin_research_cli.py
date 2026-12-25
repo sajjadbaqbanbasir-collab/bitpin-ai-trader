@@ -338,7 +338,8 @@ class MemecoinResearchCLITests(unittest.TestCase):
     def test_cli_defaults_to_all_markets_in_irt_and_usdt(self, client_factory, rss_factory,
             stream_factory, poll_factory, report_factory, _asdict, _print):
         stream_factory.return_value = SimpleNamespace(
-            selected_symbols=("DOGE_USDT",), selection_diagnostics=()
+            selected_symbols=("DOGE_USDT", "DOGE_IRT", "BTC_IRT"),
+            selection_diagnostics=(),
         )
         poll_factory.return_value = SimpleNamespace(diagnostics={})
         report_factory.return_value = SimpleNamespace(status="completed_with_candidates")
@@ -347,6 +348,11 @@ class MemecoinResearchCLITests(unittest.TestCase):
         self.assertEqual(kwargs["quote_assets"], ("IRT", "USDT"))
         self.assertEqual(kwargs["max_symbols"], 100)
         self.assertIsNone(kwargs["candidate_bases"])
+        selection = _asdict.return_value["collection_selection"]
+        self.assertEqual(
+            selection["selected_symbols"], ["DOGE_USDT", "DOGE_IRT", "BTC_IRT"]
+        )
+        self.assertEqual(selection["selected_base_assets"], ["DOGE", "BTC"])
 
     @mock.patch.dict(os.environ, {"KIMI_HTTPS_PROXY": "http://127.0.0.1:8080"})
     @mock.patch("scripts.memecoin_research.print")
