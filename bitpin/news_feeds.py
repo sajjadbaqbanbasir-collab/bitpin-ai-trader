@@ -263,8 +263,8 @@ def parse_feed(data):
     # The entity/DOCTYPE guards below scan ASCII-compatible XML bytes. Expat also
     # accepts UTF-16/32, where those declarations contain NUL bytes and evade the
     # guards; reject those encodings rather than parsing an unchecked DTD.
-    head = bytes(data[:8])
-    # Reject UTF-16/32 BOMs and their standard no-BOM XML byte signatures.
+    # Reject UTF-16/32 BOMs and any NUL byte. NUL is not valid in UTF-8 XML,
+    # and catching it also covers no-BOM feeds without an XML declaration.
     non_utf8_xml = (
         bytes(data).startswith((bytes((0xff, 0xfe)), bytes((0xfe, 0xff)),
                                 bytes((0xff, 0xfe, 0x00, 0x00)),
