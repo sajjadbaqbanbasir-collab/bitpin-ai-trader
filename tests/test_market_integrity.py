@@ -87,6 +87,17 @@ class MarketIntegrityTests(unittest.TestCase):
         result = analyze_market_integrity([trade(i) for i in range(10)], [], [], 1000, max_trades=5)
         self.assertEqual(result["raw_trade_count"], 5)
 
+    def test_out_of_range_market_values_are_rejected_without_decimal_overflow(self):
+        rows = [trade(1, price="1e10000", amount="1", stamp=999),
+                trade(2, price="10", amount="1e10000", stamp=999),
+                trade(3, price="1e200", amount="1e200", stamp=999)]
+        result = analyze_market_integrity(rows, [["1e10000", "1"], ["10", "2"]],
+                                          [["11", "1"]], 1000)
+        self.assertEqual(result["trade_count"], 0)
+        self.assertEqual(result["invalid_trade_count"], 3)
+        self.assertEqual(result["status"], "insufficient_recent_trade_data")
+        self.assertEqual(result["bid_depth_quote"], Decimal("20"))
+
 
 if __name__ == "__main__":
     unittest.main()
