@@ -35,6 +35,9 @@ class PortfolioReplayTests(unittest.TestCase):
         self.assertAlmostEqual(report["final_equity"], replay["final_equity"])
         self.assertEqual(report["symbol_rows"][0]["symbol"], "AAA_USDT")
         self.assertEqual(report["symbol_rows"][0]["pnl_status"], "complete")
+        self.assertEqual(len(report["fill_rows"]), 1)
+        self.assertEqual(report["fill_rows"][0]["symbol"], "AAA_USDT")
+        self.assertAlmostEqual(report["fill_rows"][0]["signed_slippage_bps"], 100.0)
         self.assertTrue(any("not a live trading result" in item for item in report["warnings"]))
         with self.assertRaises(PortfolioReplayError):
             build_portfolio_replay_report(dict(replay, order_authorized=True))
