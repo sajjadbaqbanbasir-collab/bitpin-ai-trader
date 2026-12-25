@@ -5,6 +5,7 @@ deltas, queue position, cancellations, hidden liquidity, or subsequent fills.
 """
 import math
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 
 
 class SnapshotExecutionError(ValueError):
@@ -12,12 +13,20 @@ class SnapshotExecutionError(ValueError):
 
 
 def _number(value, name, minimum=None):
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal, str)):
         raise SnapshotExecutionError("%s must be numeric" % name)
-    value = float(value)
-    if not math.isfinite(value) or (minimum is not None and value < minimum):
+    try:
+        decimal_value = Decimal(str(value).strip())
+        if not decimal_value.is_finite():
+            raise InvalidOperation
+        converted = float(decimal_value)
+    except (InvalidOperation, OverflowError, TypeError, ValueError):
         raise SnapshotExecutionError("%s is invalid" % name)
-    return value
+    if (not math.isfinite(converted)
+            or (decimal_value != 0 and converted == 0.0)
+            or (minimum is not None and converted < minimum)):
+        raise SnapshotExecutionError("%s is invalid" % name)
+    return converted
 
 
 def _timestamp(value, name):
