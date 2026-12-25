@@ -40,7 +40,7 @@ from bitpin.runner import (BRAIN_RUNNER_LOG, BRAIN_SCHEDULE_SLACK, MIN_ORDER_HEA
 logging.getLogger("bitpin").addHandler(logging.NullHandler())
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-KEY = "sk-INTEGRATIONTESTKEY0123456789"
+KEY = "sk-INTEGRATIONTESTKEY0123456789"  # gitleaks:allow -- synthetic test fixture; no production credential
 LAST_CLOSED = 1790065800          # a real Bitpin 1h bar open (hh:30 UTC)
 NOW = LAST_CLOSED + 3600 + 90     # 90 s after that bar closed
 SYMS = ["USDT_IRT", "BTC_IRT", "ETH_IRT"]
@@ -1310,7 +1310,7 @@ class CliTest(unittest.TestCase):
     def run_main(self, argv, stdin=None, inputs=None):
         out, err = io.StringIO(), io.StringIO()
         code = None
-        env = {"BITPIN_API_KEY": "DUMMYAPIKEY123", "BITPIN_SECRET_KEY": "DUMMYSECRET456",
+        env = {"BITPIN_API_KEY": "DUMMYAPIKEY123", "BITPIN_SECRET_KEY": "DUMMYSECRET456",  # gitleaks:allow -- synthetic test fixture; no production credential
                "BITPIN_BOT_LOCK_DIR": self.lockdir, "KIMI_API_KEY": KEY}
         with mock.patch.dict(os.environ, env), mock.patch("sys.stdin", stdin or io.StringIO()), \
                 mock.patch("builtins.input", side_effect=list(inputs or [])), \
