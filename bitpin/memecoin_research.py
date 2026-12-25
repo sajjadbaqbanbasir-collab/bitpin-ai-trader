@@ -116,7 +116,7 @@ class MemecoinResearchCycle:
                     or any(not isinstance(x, str) or not x.strip()
                            or not x.strip().isalnum() for x in candidate_bases)):
                 raise ValueError("candidate_bases must be a non-empty finite collection of asset codes")
-            self.candidate_bases = tuple(sorted({x.strip().upper() for x in candidate_bases}))
+            self.candidate_bases = tuple(dict.fromkeys(x.strip().upper() for x in candidate_bases))
         else:
             self.candidate_bases = None
 
