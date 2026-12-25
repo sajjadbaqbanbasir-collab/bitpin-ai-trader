@@ -107,6 +107,18 @@ class ReadOnlyMarketDataTests(unittest.TestCase):
         self.assertEqual(row["observed_at"], 1790000000.0)
         self.assertEqual(row["ticker_observed_at"], 1789999000.0)
         self.assertEqual(row["ticker_age_seconds"], 1000.0)
+        self.assertIsNone(row["quote_volume_24h"])
+        self.assertEqual(row["volume_status"], "unknown")
+
+    def test_untimestamped_quote_volume_is_reported_as_unknown(self):
+        client = FakePublicClient()
+        client.ticker_rows[0].pop("timestamp")
+        row = BitpinReadOnlyMarketData(
+            client, clock=lambda: 1790000000
+        ).candidate_snapshot("DOGE_USDT")
+        self.assertIsNone(row["quote_volume_24h"])
+        self.assertEqual(row["volume_status"], "unknown")
+        self.assertIsNone(row["ticker_age_seconds"])
 
     def test_base_volume_is_not_misrepresented_as_quote_volume(self):
         row = BitpinReadOnlyMarketData(FakePublicClient(), clock=lambda: 1790000000).candidate_snapshot("PEPE_IRT")
