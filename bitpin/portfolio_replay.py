@@ -201,6 +201,7 @@ def simulate_portfolio_replay(events, decisions, initial_cash,
     turnover_quote = 0.0
     realized_pnl = 0.0
     realized_pnl_by_symbol = {}
+    symbol_activity = {}
     sell_fill_count = 0
     winning_sell_fills = 0
     losing_sell_fills = 0
@@ -328,6 +329,18 @@ def simulate_portfolio_replay(events, decisions, initial_cash,
                 losing_sell_fills += 1
         fees_paid += execution["fee_quote"]
         turnover_quote += execution["gross_quote"]
+        activity = symbol_activity.setdefault(symbol, {
+            "fill_count": 0, "buy_fill_count": 0, "sell_fill_count": 0,
+            "fees_paid": 0.0, "turnover_quote": 0.0,
+            "gross_buy_quote": 0.0, "gross_sell_quote": 0.0,
+            "filled_base_bought": 0.0, "filled_base_sold": 0.0,
+        })
+        activity["fill_count"] += 1
+        activity["buy_fill_count" if side == "buy" else "sell_fill_count"] += 1
+        activity["fees_paid"] += execution["fee_quote"]
+        activity["turnover_quote"] += execution["gross_quote"]
+        activity["gross_buy_quote" if side == "buy" else "gross_sell_quote"] += execution["gross_quote"]
+        activity["filled_base_bought" if side == "buy" else "filled_base_sold"] += execution["filled_base"]
         fill = dict(execution)
         fill["decision_id"] = decision["decision_id"]
         fill["cash_after"] = cash
@@ -359,7 +372,7 @@ def simulate_portfolio_replay(events, decisions, initial_cash,
     # this replay. Missing marks remain explicitly unavailable, never zero.
     symbol_performance = {}
     all_symbols = sorted(
-        set(holdings) | set(cost_basis) | set(realized_pnl_by_symbol) | set(marks)
+        set(holdings) | set(cost_basis) | set(realized_pnl_by_symbol) | set(marks) | set(symbol_activity)
     )
     for symbol in all_symbols:
         inventory = holdings.get(symbol, 0.0)
@@ -368,7 +381,17 @@ def simulate_portfolio_replay(events, decisions, initial_cash,
         market_value = inventory * mark if mark is not None else None
         unrealized = market_value - basis if market_value is not None else None
         realized = realized_pnl_by_symbol.get(symbol, 0.0)
+        activity = symbol_activity.get(symbol, {})
         symbol_performance[symbol] = {
+            "fill_count": activity.get("fill_count", 0),
+            "buy_fill_count": activity.get("buy_fill_count", 0),
+            "sell_fill_count": activity.get("sell_fill_count", 0),
+            "fees_paid": activity.get("fees_paid", 0.0),
+            "turnover_quote": activity.get("turnover_quote", 0.0),
+            "gross_buy_quote": activity.get("gross_buy_quote", 0.0),
+            "gross_sell_quote": activity.get("gross_sell_quote", 0.0),
+            "filled_base_bought": activity.get("filled_base_bought", 0.0),
+            "filled_base_sold": activity.get("filled_base_sold", 0.0),
             "realized_pnl": realized,
             "unrealized_pnl": unrealized,
             "total_pnl": realized + unrealized if unrealized is not None else None,
