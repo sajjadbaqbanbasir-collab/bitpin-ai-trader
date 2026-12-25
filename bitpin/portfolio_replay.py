@@ -355,6 +355,36 @@ def simulate_portfolio_replay(events, decisions, initial_cash,
     win_rate = (
         winning_sell_fills / sell_fill_count if sell_fill_count else None
     )
+    # Include initial cash as the first equity observation so drawdown is
+    # measured from the true starting peak, including runs with no fills.
+    equity_observations = [float(initial_cash)] + list(equity_curve)
+    drawdown_curve = []
+    running_peak = float(initial_cash)
+    max_drawdown_quote = 0.0
+    max_drawdown_peak_index = 0
+    max_drawdown_trough_index = 0
+    for observation_index, equity in enumerate(equity_observations):
+        running_peak = max(running_peak, equity)
+        drawdown_quote = max(0.0, running_peak - equity)
+        drawdown_pct = drawdown_quote / running_peak if running_peak > 0 else 0.0
+        drawdown_curve.append({
+            "observation_index": observation_index,
+            "equity": equity,
+            "peak_equity": running_peak,
+            "drawdown_quote": drawdown_quote,
+            "drawdown_pct": drawdown_pct,
+        })
+        if drawdown_quote > max_drawdown_quote:
+            max_drawdown_quote = drawdown_quote
+            max_drawdown_peak_index = max(
+                i for i, item in enumerate(drawdown_curve[:observation_index + 1])
+                if item["equity"] == running_peak
+            )
+            max_drawdown_trough_index = observation_index
+    max_drawdown = max(
+        (item["drawdown_pct"] for item in drawdown_curve), default=0.0
+    )
+    current_drawdown = drawdown_curve[-1]
     return {
         "status": "completed",
         "initial_cash": _finite(initial_cash, "initial_cash", 0.000000000001),
@@ -365,6 +395,15 @@ def simulate_portfolio_replay(events, decisions, initial_cash,
         "final_equity": final_equity,
         "total_return": final_equity / float(initial_cash) - 1.0,
         "max_drawdown": max_drawdown,
+        "max_drawdown_quote": max_drawdown_quote,
+        "max_drawdown_peak_index": max_drawdown_peak_index,
+        "max_drawdown_trough_index": max_drawdown_trough_index,
+        "current_drawdown_quote": current_drawdown["drawdown_quote"],
+        "current_drawdown_pct": current_drawdown["drawdown_pct"],
+        "drawdown_curve": drawdown_curve,
+        "drawdown_observation_policy": (
+            "initial_cash_then_each_decision_mark; intrade_path_not_observed"
+        ),
         "fees_paid": fees_paid,
         "turnover_quote": turnover_quote,
         "realized_pnl": realized_pnl,
