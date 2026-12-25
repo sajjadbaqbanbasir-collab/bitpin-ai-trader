@@ -9,7 +9,7 @@ from typing import Any, Callable, Dict, Optional, Tuple
 import time
 
 from . import news_feeds
-from .news import make_news_transport
+from .news import make_news_transport, parse_proxy_url
 
 
 @dataclass(frozen=True)
@@ -35,15 +35,23 @@ class RSSOnlyResearcher:
     """
 
     def __init__(self, fetch: Optional[Callable] = None, clock=time.time,
-                 deadline: float = news_feeds.FEED_DEADLINE):
+                 deadline: float = news_feeds.FEED_DEADLINE, proxy: Optional[str] = None,
+                 require_proxy: bool = False):
         self.clock = clock
         self.deadline = max(5.0, min(float(deadline), news_feeds.FEED_DEADLINE))
+        if not isinstance(require_proxy, bool):
+            raise ValueError("require_proxy must be a boolean")
+        self.proxy = parse_proxy_url(proxy, "RSS-only proxy") if proxy else None
+        self.require_proxy = require_proxy
+        if self.require_proxy and not self.proxy:
+            # Keep construction possible for offline/degraded operation; research fails closed.
+            self._transport = None
+        else:
+            self._transport = make_news_transport(self.proxy, max_bytes=news_feeds.FEED_MAX_BYTES)
         self._allowed = {url for _, url, _ in news_feeds.FEED_TABLE}
-        self._transport = make_news_transport(None, max_bytes=news_feeds.FEED_MAX_BYTES)
         self._fetch_impl = fetch or self._default_fetch
-        # RSS-only mode has no configured proxy: use direct transport for every built-in HTTPS feed.
-        # The exact URL allowlist remains unchanged; only the transport route is normalized here.
-        self._routes = {url: "direct" for _, url, _ in news_feeds.FEED_TABLE}
+        route = "proxy" if self.require_proxy else "direct"
+        self._routes = {url: route for _, url, _ in news_feeds.FEED_TABLE}
 
     def _fetch_allowed(self, url, route, timeout):
         # Validate before invoking even an injected fetcher: dependency injection
@@ -57,7 +65,9 @@ class RSSOnlyResearcher:
         if url not in self._allowed or self._routes.get(url) != route:
             raise ValueError("feed URL or route is not in the built-in trusted allowlist")
         # The transport's opener rejects redirects; only HTTPS URLs from FEED_TABLE
-        # can reach this point. No environment proxy or user-provided host is used.
+        # can reach this point. Strict mode routes only through the explicitly supplied proxy.
+        if self._transport is None:
+            raise RuntimeError("required RSS proxy is not configured")
         return self._transport(
             "GET", url,
             {"User-Agent": news_feeds.FEED_USER_AGENT, "Accept": news_feeds.FEED_ACCEPT},
@@ -75,7 +85,10 @@ class RSSOnlyResearcher:
             return RSSOnlyBrief(False, True, "unavailable", float(stamp), (), {},
                                  "no built-in trusted feeds are configured")
         try:
-            results = news_feeds.fetch_feeds(feeds, self._fetch_allowed, False, deadline=self.deadline)
+            results = news_feeds.fetch_feeds(
+                feeds, self._fetch_allowed, bool(self.proxy), deadline=self.deadline,
+                require_proxy=self.require_proxy,
+            )
             headlines = news_feeds.select_headlines(results, [], float(stamp))
             stats = news_feeds.feed_stats(results, headlines)
             items = tuple({
