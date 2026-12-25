@@ -596,3 +596,75 @@ def simulate_research_report_portfolio_replay(
     result["order_authorized"] = False
     return result
 
+
+
+def build_portfolio_replay_report(replay_result):
+    """Build a compact, presentation-ready summary from a completed paper replay.
+
+    The report is derived only from replay output. It does not infer missing marks,
+    convert unknown values to zero, or authorize exchange execution.
+    """
+    if not isinstance(replay_result, dict):
+        raise PortfolioReplayError("replay_result must be a mapping")
+    if (replay_result.get("status") != "completed"
+            or replay_result.get("execution_mode") != "paper_only"
+            or replay_result.get("order_authorized") is not False):
+        raise PortfolioReplayError("report requires a completed paper-only replay")
+    symbols = replay_result.get("symbol_performance", {})
+    if not isinstance(symbols, dict):
+        raise PortfolioReplayError("symbol_performance must be a mapping")
+    symbol_rows = []
+    for symbol in sorted(symbols):
+        row = symbols[symbol]
+        if not isinstance(symbol, str) or not isinstance(row, dict):
+            raise PortfolioReplayError("malformed symbol performance row")
+        symbol_rows.append({
+            "symbol": symbol,
+            "realized_pnl": row.get("realized_pnl"),
+            "unrealized_pnl": row.get("unrealized_pnl"),
+            "total_pnl": row.get("total_pnl"),
+            "base_inventory": row.get("base_inventory"),
+            "average_cost_per_base": row.get("average_cost_per_base"),
+            "last_observed_mark": row.get("last_observed_mark"),
+            "mark_status": row.get("mark_status", "unavailable"),
+            "pnl_status": row.get("pnl_status", "partial"),
+            "fill_count": row.get("fill_count", 0),
+            "fees_paid": row.get("fees_paid", 0.0),
+            "turnover_quote": row.get("turnover_quote", 0.0),
+            "average_signed_slippage_bps": row.get("average_signed_slippage_bps"),
+            "adverse_slippage_quote": row.get("adverse_slippage_quote", 0.0),
+        })
+    warnings = [
+        "Replay is a historical accounting simulation, not a live trading result.",
+        "Queue position and order-book continuity are not modelled.",
+        "Drawdown observations do not include the intratrade price path.",
+    ]
+    if any(row["pnl_status"] != "complete" for row in symbol_rows):
+        warnings.append("At least one symbol has incomplete marked PnL because a usable mark is missing.")
+    return {
+        "schema_version": 1,
+        "status": "completed",
+        "execution_mode": "paper_only",
+        "order_authorized": False,
+        "quote_asset": replay_result.get("quote_asset"),
+        "initial_cash": replay_result.get("initial_cash"),
+        "final_equity": replay_result.get("final_equity"),
+        "total_return": replay_result.get("total_return"),
+        "total_pnl": replay_result.get("total_pnl"),
+        "realized_pnl": replay_result.get("realized_pnl"),
+        "unrealized_pnl": replay_result.get("unrealized_pnl"),
+        "fees_paid": replay_result.get("fees_paid"),
+        "turnover_quote": replay_result.get("turnover_quote"),
+        "win_rate": replay_result.get("win_rate"),
+        "sell_fill_count": replay_result.get("sell_fill_count", 0),
+        "max_drawdown": replay_result.get("max_drawdown"),
+        "max_drawdown_quote": replay_result.get("max_drawdown_quote"),
+        "current_drawdown_pct": replay_result.get("current_drawdown_pct"),
+        "cash_pct_of_equity": replay_result.get("cash_pct_of_equity"),
+        "invested_pct_of_equity": replay_result.get("invested_pct_of_equity"),
+        "max_symbol_exposure_pct": replay_result.get("max_symbol_exposure_pct"),
+        "exposure_hhi": replay_result.get("exposure_hhi"),
+        "rejected_decision_count": len(replay_result.get("rejected_decisions", ())),
+        "symbol_rows": symbol_rows,
+        "warnings": warnings,
+    }
