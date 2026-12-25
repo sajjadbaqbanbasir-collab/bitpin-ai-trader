@@ -265,11 +265,12 @@ def parse_feed(data):
     # guards; reject those encodings rather than parsing an unchecked DTD.
     head = bytes(data[:4])
     non_utf8_xml = (
-        bytes(data).startswith((b"\\xff\\xfe", b"\\xfe\\xff", b"\\xff\\xfe\\x00\\x00",
-                                b"\\x00\\x00\\xfe\\xff"))
+        bytes(data).startswith((b"\xff\xfe", b"\xfe\xff", b"\xff\xfe\x00\x00",
+                                b"\x00\x00\xfe\xff"))
         or len(head) == 4 and (
-            head[:2] == b"\\x00<" or head[0] == 0x3c and head[1] == 0
-            or head[:3] == b"\\x00\\x00<" or head[:3] == b"<\\x00\\x00"
+            head[:2] == b"\x00<" or head[0] == 0x3c and head[1] == 0
+            or head[:3] == b"\x00\x00\x00" and head[3] == 0x3c
+            or head[:3] == b"<\x00\x00" and head[3] == 0x00
         )
     )
     if non_utf8_xml:
