@@ -266,6 +266,7 @@ DEFAULT_NEWS_CONFIG = {
     "enabled": True,
     "mode": "feeds",                 # v3.7: "feeds" (the sources' feeds, the default) | "search" (the model's search)
     "feeds": None,                   # v3.7: extra feed URLs read in feeds mode besides the built-in ones (null = none)
+    "feeds_require_proxy": False,    # strict RSS mode: require configured proxy; never use DIRECT fallback
     "base_url": DEFAULT_BASE_URL,
     "provider": "auto",              # "auto" (by the base_url host) | "moonshot" | "openrouter" | "openai"
     "api_key_env": API_KEY_ENV,      # the variable holding the key: KIMI_* / MOONSHOT_*, OPENROUTER_* for OpenRouter
@@ -1487,7 +1488,7 @@ def validate_news_config(config):
             raise NewsConfigError("unknown news config key %r (known: %s)" % (k, sorted(DEFAULT_NEWS_CONFIG)))
         if v is not None or k in _NULLABLE:
             cfg[k] = v
-    for k in ("enabled", "stream", "after_hold_only"):
+    for k in ("enabled", "stream", "after_hold_only", "feeds_require_proxy"):
         if not isinstance(cfg[k], bool):
             raise NewsConfigError("news.%s must be true or false (without quotes)" % k)
     for k in ("price_in_per_m", "price_out_per_m", "price_cached_in_per_m"):
@@ -3280,8 +3281,11 @@ class NewsResearcher:
         if reason:
             raise _CallError("news research stopped: %s" % reason, kind="news_abort")
         left = deadline - self._mono() - 30.0         # the model's request needs the rest
-        results = news_feeds.fetch_feeds(feeds, self._feed_fetch, bool(self.proxy),
-                                         deadline=max(5.0, min(news_feeds.FEED_DEADLINE, left)))
+        results = news_feeds.fetch_feeds(
+            feeds, self._feed_fetch, bool(self.proxy),
+            deadline=max(5.0, min(news_feeds.FEED_DEADLINE, left)),
+            require_proxy=self.cfg["feeds_require_proxy"],
+        )
         self._note_feed_health(results, now)
         headlines = news_feeds.select_headlines(results, sources, now)
         fs = stats["feeds"] = news_feeds.feed_stats(results, headlines)
