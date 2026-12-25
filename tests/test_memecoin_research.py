@@ -62,6 +62,20 @@ class FakeRSS:
 
 
 class MemecoinResearchCycleTests(unittest.TestCase):
+    def test_constructor_rejects_unbounded_or_malformed_asset_filters(self):
+        for quote_assets in ("USDT", None, (), ("USDT", 1), ("USDT", "")):
+            with self.subTest(quote_assets=repr(quote_assets)):
+                with self.assertRaises(ValueError):
+                    MemecoinResearchCycle(
+                        FakeMarketData(), FakeRSS(), quote_assets=quote_assets
+                    )
+        for candidate_bases in ("DOGE", (), (None,), ("",)):
+            with self.subTest(candidate_bases=repr(candidate_bases)):
+                with self.assertRaises(ValueError):
+                    MemecoinResearchCycle(
+                        FakeMarketData(), FakeRSS(), candidate_bases=candidate_bases
+                    )
+
     def test_run_rejects_non_positive_non_finite_and_non_numeric_timestamps(self):
         cycle = MemecoinResearchCycle(FakeMarketData(), FakeRSS(), clock=lambda: 1000)
         for invalid in (True, False, 0, -1, float("nan"), float("inf"),
