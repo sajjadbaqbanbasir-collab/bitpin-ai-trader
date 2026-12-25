@@ -1235,6 +1235,12 @@ def parse_proxy_url(value, source="news.proxy"):
     if not u.hostname or not port:
         raise NewsConfigError("%s must look like http://127.0.0.1:1081 (host and port), got %s"
                               % (source, mask_proxy_url(p)))
+    # Basic proxy authentication is supported only as a complete username/password pair.
+    # urllib's proxy handler must never silently discard partial userinfo.
+    if (u.username is None) != (u.password is None) or (u.username is not None and
+            (not u.username or not u.password)):
+        raise NewsConfigError("%s must provide both proxy username and password, or neither (got %s)"
+                              % (source, mask_proxy_url(p)))
     if (u.path or "") not in ("", "/") or u.query or u.fragment:
         raise NewsConfigError("%s must be just scheme://host:port, got %s" % (source, mask_proxy_url(p)))
     return p.rstrip("/")
