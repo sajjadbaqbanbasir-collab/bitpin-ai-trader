@@ -119,6 +119,35 @@ class MemecoinResearchCLITests(unittest.TestCase):
         self.assertEqual(by_symbol["FLOKI_USDT"]["request_status"], "not_listed")
         self.assertEqual(by_symbol["SHIB_USDT"]["request_status"], "ok")
 
+    def test_generic_market_ranking_includes_non_meme_assets(self):
+        class GenericActivityClient(PublicOnlyClient):
+            def markets(self):
+                return [
+                    {"symbol": "BTC_IRT", "tradable": True},
+                    {"symbol": "DOGE_USDT", "tradable": True},
+                    {"symbol": "ETH_USDT", "tradable": True},
+                ]
+            def matches(self, symbol):
+                rows = {
+                    "BTC_IRT": [{"time": 9999}, {"time": 9998}],
+                    "DOGE_USDT": [{"time": 9999}],
+                    "ETH_USDT": [],
+                }
+                return rows.get(symbol, [])
+
+        diagnostics = []
+        ranked = rank_active_memecoin_symbols(
+            GenericActivityClient(), quote_assets=("IRT", "USDT"),
+            now=10000, max_symbols=3, candidate_bases=None,
+            diagnostics_out=diagnostics,
+        )
+        self.assertEqual(ranked, ("BTC_IRT", "DOGE_USDT", "ETH_USDT"))
+        self.assertEqual(len(diagnostics), 3)
+        self.assertEqual(
+            {row["symbol"] for row in diagnostics},
+            {"BTC_IRT", "DOGE_USDT", "ETH_USDT"},
+        )
+
     def test_public_trade_ranking_caps_rows_and_reports_truncation(self):
         class OversizedActivityClient(PublicOnlyClient):
             def markets(self):
