@@ -100,7 +100,15 @@ python scripts/run_portfolio_replay.py market.jsonl decisions.json \
 تمام نمادهای تصمیم باید دقیقاً به quote انتخاب‌شده ختم شوند؛ تصمیم‌های
 ترکیب‌شدهٔ IRT و USDT در یک cash pool رد می‌شوند. گزارش به‌صورت پیش‌فرض
 روی stdout چاپ می‌شود و با `--output` در فایل ذخیره می‌شود؛ فایل موجود
-فقط با `--overwrite` جایگزین می‌شود.
+فقط با `--overwrite` جایگزین می‌شود. برای ذخیرهٔ هم‌زمان گزارش سازگار با داشبورد در مسیر ثابت پنل، گزینهٔ `--panel-report` را اضافه کنید:
+
+```bash
+python scripts/run_portfolio_replay.py market.jsonl decisions.json \\
+  --quote USDT --initial-cash 1000 \\
+  --panel-report /var/lib/bitpin-bot/paper-portfolio-replay-report.json
+```
+
+این گزینه همان گزارش نسخهٔ ۱ و paper-only را صادر می‌کند. مسیر مقصد باید از قبل وجود داشته و برای کاربر اجراکننده قابل‌نوشتن باشد؛ فایل موجود فقط با `--overwrite` جایگزین می‌شود. مسیر گزارش پنل نمی‌تواند با فایل ورودی یا مقصد `--output` یکسان باشد. پس از نوشتن موفق، صفحهٔ فقط‌خواندنی `/research` آن را در درخواست بعدی می‌خواند. این گزینه هیچ درخواست شبکه یا سفارش ایجاد نمی‌کند.
 
 این فرمان فقط journal را با `JournalReplayReader` اعتبارسنجی و replay
 حسابداری آفلاین را اجرا می‌کند. هیچ اتصال شبکه‌ای به Bitpin، کلید API،
