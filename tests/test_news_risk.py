@@ -62,6 +62,15 @@ class NewsRiskTests(unittest.TestCase):
         with self.assertRaises(NewsRiskValidationError):
             evaluate_news_risk([{"headline": "Exchange hacked"}], 1000)
 
+    def test_non_finite_news_timestamps_are_rejected(self):
+        for invalid in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(now_ts=invalid):
+                with self.assertRaises(NewsRiskValidationError):
+                    evaluate_news_risk([], invalid)
+            with self.subTest(published_at=invalid):
+                with self.assertRaises(NewsRiskValidationError):
+                    evaluate_news_risk([{"headline": "Exchange hacked", "published_at": invalid}], 1000)
+
 
 
 
