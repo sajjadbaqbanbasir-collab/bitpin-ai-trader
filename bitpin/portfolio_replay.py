@@ -200,9 +200,9 @@ def simulate_portfolio_replay(events, decisions, initial_cash,
     fees_paid = 0.0
     turnover_quote = 0.0
     realized_pnl = 0.0
-    closed_trade_count = 0
-    winning_trades = 0
-    losing_trades = 0
+    sell_fill_count = 0
+    winning_sell_fills = 0
+    losing_sell_fills = 0
     peak = cash
     max_drawdown = 0.0
 
@@ -302,11 +302,11 @@ def simulate_portfolio_replay(events, decisions, initial_cash,
             if holdings[symbol] <= 1e-12:
                 holdings[symbol] = 0.0
                 cost_basis[symbol] = 0.0
-            closed_trade_count += 1
+            sell_fill_count += 1
             if execution["net_quote"] - allocated_basis > 1e-12:
-                winning_trades += 1
+                winning_sell_fills += 1
             elif execution["net_quote"] - allocated_basis < -1e-12:
-                losing_trades += 1
+                losing_sell_fills += 1
         fees_paid += execution["fee_quote"]
         turnover_quote += execution["gross_quote"]
         fill = dict(execution)
@@ -333,7 +333,7 @@ def simulate_portfolio_replay(events, decisions, initial_cash,
         if amount > 0 and cost_basis.get(symbol, 0.0) > 0
     }
     win_rate = (
-        winning_trades / closed_trade_count if closed_trade_count else None
+        winning_sell_fills / sell_fill_count if sell_fill_count else None
     )
     return {
         "status": "completed",
@@ -352,12 +352,12 @@ def simulate_portfolio_replay(events, decisions, initial_cash,
         "total_pnl": final_equity - float(initial_cash),
         "cost_basis_by_symbol": dict(cost_basis),
         "average_cost_by_symbol": average_cost_by_symbol,
-        "closed_trade_count": closed_trade_count,
-        "winning_trades": winning_trades,
-        "losing_trades": losing_trades,
+        "sell_fill_count": sell_fill_count,
+        "winning_sell_fills": winning_sell_fills,
+        "losing_sell_fills": losing_sell_fills,
         "win_rate": win_rate,
         "pnl_accounting_method": "average_cost_including_buy_fees",
-        "win_rate_unit": "profitable_sell_fills_not_independent_round_trips",
+        "win_rate_unit": "profitable_sell_fills_divided_by_sell_fills",
         "fills": fills,
         "rejected_decisions": rejected,
         "execution_mode": "paper_only",
