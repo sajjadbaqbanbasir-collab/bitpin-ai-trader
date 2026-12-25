@@ -263,6 +263,27 @@ class ReadOnlyMarketDataTests(unittest.TestCase):
                 self.assertIsNone(row["ticker_age_seconds"])
                 self.assertEqual(row["observed_at"], 1790000000.0)
 
+    def test_invalid_injected_clock_values_fail_closed_without_overflow(self):
+        invalid_values = (
+            10 ** 10000, Decimal("1e10000"), True,
+            float("nan"), float("inf"), float("-inf"), 0, -1,
+        )
+        for value in invalid_values:
+            with self.subTest(value=repr(value)[:80]):
+                adapter = BitpinReadOnlyMarketData(
+                    FakePublicClient(), clock=lambda value=value: value
+                )
+                with self.assertRaises(ValueError):
+                    adapter.candidate_snapshot("DOGE_USDT")
+
+    def test_invalid_second_clock_sample_fails_closed_without_overflow(self):
+        values = iter((1790000000, 10 ** 10000))
+        adapter = BitpinReadOnlyMarketData(
+            FakePublicClient(), clock=lambda: next(values)
+        )
+        with self.assertRaises(ValueError):
+            adapter.candidate_snapshot("DOGE_USDT")
+
     def test_depth_levels_are_bounded(self):
         with self.assertRaises(ValueError):
             BitpinReadOnlyMarketData(FakePublicClient(), depth_levels=51)
