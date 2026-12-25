@@ -532,9 +532,11 @@ def main(argv=None):
             max_symbols=min(args.max_symbols, 12), candidate_bases=None,
         )
         selected_symbols = tuple(getattr(stream_provider, "selected_symbols", ()))
-        ranked_bases = tuple(
-            symbol.rsplit("_", 1)[0] for symbol in selected_symbols
-        ) or MEMECOIN_BASES
+        selected_base_assets = tuple(dict.fromkeys(
+            symbol.rsplit("_", 1)[0]
+            for symbol in selected_symbols
+            if isinstance(symbol, str) and "_" in symbol
+        ))
         rest_poll_provider = collect_public_rest_poll(client, selected_symbols)
         report = build_report(
             client, researcher, quote_assets=quotes,
@@ -547,7 +549,9 @@ def main(argv=None):
         payload = asdict(report)
         payload["collection_selection"] = {
             "method": "recent_public_trade_activity",
-            "selected_symbols": list(ranked_bases),
+            # Preserve quote-pair identity (e.g. DOGE_IRT vs DOGE_USDT).
+            "selected_symbols": list(selected_symbols),
+            "selected_base_assets": list(selected_base_assets),
             "candidate_symbols_considered": len(
                 getattr(stream_provider, "selection_diagnostics", ())
             ),
