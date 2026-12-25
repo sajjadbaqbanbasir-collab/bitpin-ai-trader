@@ -229,6 +229,32 @@ class MemecoinResearchCLITests(unittest.TestCase):
         ))
         self.assertEqual(provider("PEPE_USDT"), ())
 
+    def test_public_rest_poll_caps_oversized_responses_each_round(self):
+        class OversizedPollClient(PublicOnlyClient):
+            def matches(self, symbol):
+                return [{"id": str(i), "time": 9999} for i in range(750)]
+
+        provider = collect_public_rest_poll(
+            OversizedPollClient(), ("DOGE_USDT",), rounds=3, interval=1,
+            sleep=lambda seconds: None,
+        )
+        self.assertEqual(provider.diagnostics["raw_row_counts"], [750, 750, 750])
+        self.assertEqual(provider.diagnostics["truncated_rounds"], [True, True, True])
+        self.assertEqual(provider.diagnostics["unique_trade_count"], 500)
+        self.assertEqual(len(provider("DOGE_USDT")), 500)
+
+    def test_public_rest_poll_marks_malformed_response(self):
+        class InvalidPollClient(PublicOnlyClient):
+            def matches(self, symbol):
+                return {"results": "not-a-row-list"}
+
+        provider = collect_public_rest_poll(
+            InvalidPollClient(), ("DOGE_USDT",), rounds=1, interval=1,
+            sleep=lambda seconds: None,
+        )
+        self.assertEqual(provider.diagnostics["round_statuses"], ["invalid_response"])
+        self.assertEqual(provider.diagnostics["rounds_ok"], 0)
+        self.assertEqual(provider("DOGE_USDT"), ())
     def test_default_candidate_universe_is_curated_meme_assets(self):
         self.assertIn("DOGE", MEMECOIN_BASES)
         self.assertIn("PEPE", MEMECOIN_BASES)
