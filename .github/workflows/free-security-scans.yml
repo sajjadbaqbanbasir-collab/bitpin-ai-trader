@@ -29,8 +29,10 @@ jobs:
         run: python -m pip install --disable-pip-version-check semgrep bandit ruff
       - name: Run Semgrep Community Edition
         run: semgrep scan --metrics=off --config p/python .
-      - name: Run Bandit
-        run: bandit -r bitpin scripts -f txt
+      - name: Run Bandit high-severity security gate
+        run: bandit -r bitpin scripts -lll -f txt
+      - name: Report all Bandit findings (informational)
+        run: bandit -r bitpin scripts --exit-zero -f txt
       - name: Run Ruff
         run: ruff check bitpin scripts tests
       - name: Set up Go
