@@ -396,11 +396,14 @@ class TestFeedsResearch(FeedsTestBase):
 class TestFeedTransportSecurity(unittest.TestCase):
     def test_feed_redirects_are_never_followed_automatically(self):
         handler = news_mod._NoRedirect()
-        # A redirect to a different host must be surfaced as an HTTP response,
-        # not silently followed by urllib.
-        self.assertIsNone(handler.redirect_request(
-            object(), object(), 302, "Found", {}, "https://internal.example/private"
-        ))
+        # Every standard redirect class must be surfaced as an HTTP response,
+        # not silently followed by urllib (including method-preserving redirects).
+        for status, reason in ((301, "Moved Permanently"), (302, "Found"), (303, "See Other"),
+                               (307, "Temporary Redirect"), (308, "Permanent Redirect")):
+            with self.subTest(status=status):
+                self.assertIsNone(handler.redirect_request(
+                    object(), object(), status, reason, {}, "https://internal.example/private"
+                ))
 
 
 class TestConfig(unittest.TestCase):
