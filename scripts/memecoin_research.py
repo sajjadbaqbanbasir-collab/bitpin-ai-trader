@@ -149,10 +149,20 @@ def rank_active_memecoin_symbols(client, quote_assets=("USDT",), now=None,
     diagnostics = []
     if candidate_bases is None:
         # Generic all-market mode; request volume remains bounded by max_symbols.
-        candidates = tuple(sorted(
+        catalogue = tuple(sorted(
             symbol for symbol in active_set
             if symbol.rsplit("_", 1)[-1].upper() in quotes
-        ))[:max_symbols]
+        ))
+        # Rotate the bounded sample every 15 minutes so a fixed alphabetical
+        # prefix does not permanently starve later symbols in a large catalogue.
+        if len(catalogue) > max_symbols:
+            offset = (int(stamp // (15 * 60)) * max_symbols) % len(catalogue)
+            candidates = tuple(
+                catalogue[(offset + index) % len(catalogue)]
+                for index in range(max_symbols)
+            )
+        else:
+            candidates = catalogue
     else:
         candidates = tuple(
             f"{base}_{quote}" for base in candidate_bases for quote in quotes
