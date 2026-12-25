@@ -208,8 +208,8 @@ def evaluate_rss_only_brief(rss_brief: Any, now_ts: Any,
     always 'unknown' because RSS headline coverage is incomplete and has no semantic
     verification; it cannot automatically clear a candidate for Paper review.
     """
-    if isinstance(now_ts, bool) or not isinstance(now_ts, (int, float)):
-        raise NewsRiskValidationError("now_ts must be a Unix timestamp")
+    if not _finite_timestamp(now_ts):
+        raise NewsRiskValidationError("now_ts must be a finite Unix timestamp")
     if (isinstance(max_brief_age_seconds, bool)
             or not isinstance(max_brief_age_seconds, int)
             or max_brief_age_seconds <= 0):
