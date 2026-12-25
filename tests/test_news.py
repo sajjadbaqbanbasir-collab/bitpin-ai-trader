@@ -34,7 +34,7 @@ except ImportError:  # pragma: no cover
 logging.getLogger("bitpin").addHandler(logging.NullHandler())
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-KEY = "sk-NEWSTESTKEY1234567890abcdef"
+KEY = "sk-NEWSTESTKEY1234567890abcdef"  # gitleaks:allow -- synthetic test fixture; no production credential
 ENV = {"KIMI_API_KEY": KEY}
 T0 = 1790074800.0          # 2026-09-22 11:00 UTC = 14:30 Tehran
 MIN = 60.0
@@ -794,7 +794,7 @@ class TestProxyAndSecrets(unittest.TestCase):
             b2 = r.research(T0, force=True)
         text = "\n".join(logs.output) + b1.error + b2.error + repr(r) + json.dumps(r.status(T0))
         self.assertFalse(b1.ok or b2.ok)
-        for secret in (KEY, "tunnelPW-98765", "tunneluser"):
+        for secret in (KEY, "tunnelPW-98765", "tunneluser"):  # gitleaks:allow -- synthetic test fixture; no production credential
             self.assertNotIn(secret, text)
         self.assertIn("<redacted>", text)
         self.assertEqual(r.proxy_display, "https://***@proxy.example.net:1081")
@@ -1246,7 +1246,7 @@ class TestRedactionBoundary(unittest.TestCase):
                 self.assertNotIn(frag, b.error, "pad %d leaks %r: %r" % (pad, frag, b.error))
 
     def test_a_secret_already_cut_short_is_still_redacted(self):
-        secrets = [KEY, "tunnelPW-98765", "tunneluser"]
+        secrets = [KEY, "tunnelPW-98765", "tunneluser"]  # gitleaks:allow -- synthetic test fixture; no production credential
         for text in ("error at http://tunneluser:tunnelPW-987...", "key sk-NEWSTES...", "header Bearer sk-NEWSTESTK",
                      "partial " + KEY[:12]):
             out = redact(text, secrets)
