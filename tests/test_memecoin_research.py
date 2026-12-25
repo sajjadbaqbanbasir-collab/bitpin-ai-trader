@@ -103,6 +103,10 @@ class MemecoinResearchCycleTests(unittest.TestCase):
         self.assertEqual(report.active_symbols, ("DOGE_USDT", "PEPE_USDT", "BTC_IRT"))
         self.assertEqual(report.scanned_symbols, ("DOGE_USDT",))
         self.assertEqual(tuple(market.snapshots), ("DOGE_USDT",))
+        self.assertEqual(report.catalogue_symbol_count, 2)
+        self.assertEqual(report.scanned_symbol_count, 1)
+        self.assertEqual(report.unscanned_symbol_count, 1)
+        self.assertEqual(report.scan_coverage_pct, 50.0)
 
     def test_candidate_base_allowlist_prioritises_meme_assets_before_scan_cap(self):
         market = FakeMarketData()
@@ -113,6 +117,10 @@ class MemecoinResearchCycleTests(unittest.TestCase):
         self.assertEqual(report.active_symbols, ("DOGE_USDT", "PEPE_USDT", "BTC_IRT"))
         self.assertEqual(report.scanned_symbols, ("PEPE_USDT",))
         self.assertEqual(tuple(market.snapshots), ("PEPE_USDT",))
+        self.assertEqual(report.catalogue_symbol_count, 2)
+        self.assertEqual(report.scanned_symbol_count, 1)
+        self.assertEqual(report.unscanned_symbol_count, 1)
+        self.assertEqual(report.scan_coverage_pct, 50.0)
 
     def test_future_adapter_timestamps_cannot_advance_screening_clock(self):
         class FutureTimestampMarketData(FakeMarketData):
@@ -135,6 +143,10 @@ class MemecoinResearchCycleTests(unittest.TestCase):
         report = MemecoinResearchCycle(market, FakeRSS(), clock=lambda: 1000).run()
         self.assertEqual(report.scanned_symbols, ("DOGE_USDT", "PEPE_USDT"))
         self.assertEqual(tuple(market.snapshots), ("DOGE_USDT", "PEPE_USDT"))
+        self.assertEqual(report.catalogue_symbol_count, 2)
+        self.assertEqual(report.scanned_symbol_count, 2)
+        self.assertEqual(report.unscanned_symbol_count, 0)
+        self.assertEqual(report.scan_coverage_pct, 100.0)
         self.assertFalse(report.order_authorized)
         self.assertEqual(report.execution_mode, "paper_only")
         self.assertEqual(report.candidates[0]["market_integrity"]["status"], "insufficient_recent_trade_data")
