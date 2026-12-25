@@ -68,6 +68,7 @@ def _analyze_one(rows, timeframe, now):
     raw = list(rows) if isinstance(rows, (list, tuple)) else []
     valid, invalid = [], 0
     resolution_missing, resolution_mismatch = 0, 0
+    numeric_range_invalid = False
     for row in raw[:500]:
         if not isinstance(row, dict):
             invalid += 1
@@ -83,8 +84,22 @@ def _analyze_one(rows, timeframe, now):
             continue
         stamp = _timestamp(row)
         values = {key: _decimal(row.get(key)) for key in ("open", "high", "low", "close", "volume")}
-        if (stamp is None or any(value is None for value in values.values())
-                or any(values[key] <= 0 for key in ("open", "high", "low", "close"))
+        if stamp is None or any(value is None for value in values.values()):
+            invalid += 1
+            continue
+        # Reject finite Decimals that cannot be represented safely by the
+        # float-based indicator calculations. Do this before OHLC comparisons:
+        # otherwise an overflowing close may be silently discarded as malformed
+        # OHLC while the remaining candles make the timeframe look available.
+        try:
+            numeric_values = [float(value) for value in values.values()]
+        except (OverflowError, TypeError, ValueError):
+            numeric_range_invalid = True
+            break
+        if not all(math.isfinite(value) for value in numeric_values):
+            numeric_range_invalid = True
+            break
+        if (any(values[key] <= 0 for key in ("open", "high", "low", "close"))
                 or values["volume"] < 0
                 or values["high"] < max(values["open"], values["close"], values["low"])
                 or values["low"] > min(values["open"], values["close"], values["high"])):
@@ -96,6 +111,17 @@ def _analyze_one(rows, timeframe, now):
         if stamp + seconds > now:
             continue
         valid.append((stamp, values))
+    if numeric_range_invalid:
+        return {
+            "status": "invalid_numeric_range", "timeframe": timeframe,
+            "raw_count": len(raw), "closed_candle_count": 0,
+            "invalid_count": invalid + 1,
+            "duplicate_timestamp_count": 0,
+            "resolution_missing_count": resolution_missing,
+            "resolution_mismatch_count": resolution_mismatch,
+            "quality_flags": ["candle_numeric_out_of_range"],
+            "latest_candle_age_seconds": None,
+        }
     valid.sort(key=lambda item: item[0])
     unique, seen = [], set()
     duplicate_count = 0
