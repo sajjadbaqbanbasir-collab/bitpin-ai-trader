@@ -6,6 +6,7 @@ from bitpin.portfolio_replay import (
     PortfolioReplayError, simulate_portfolio_replay,
     simulate_portfolio_journal_replay,
     simulate_research_report_portfolio_replay,
+    build_portfolio_replay_report,
 )
 
 
@@ -22,6 +23,24 @@ def book(symbol, received, bid=9.9, ask=10.1, bid_size=10, ask_size=10):
 
 
 class PortfolioReplayTests(unittest.TestCase):
+    def test_presentation_report_preserves_unknowns_and_paper_only_boundary(self):
+        events = [book("AAA_USDT", 101, bid=9.9, ask=10.1)]
+        decisions = [{"decision_received_at": 100, "symbol": "AAA_USDT",
+                      "side": "buy", "quantity": 1}]
+        replay = simulate_portfolio_replay(events, decisions, 100, fee=0)
+        report = build_portfolio_replay_report(replay)
+        self.assertEqual(report["schema_version"], 1)
+        self.assertEqual(report["execution_mode"], "paper_only")
+        self.assertIs(report["order_authorized"], False)
+        self.assertAlmostEqual(report["final_equity"], replay["final_equity"])
+        self.assertEqual(report["symbol_rows"][0]["symbol"], "AAA_USDT")
+        self.assertEqual(report["symbol_rows"][0]["pnl_status"], "complete")
+        self.assertTrue(any("not a live trading result" in item for item in report["warnings"]))
+        with self.assertRaises(PortfolioReplayError):
+            build_portfolio_replay_report(dict(replay, order_authorized=True))
+        with self.assertRaises(PortfolioReplayError):
+            build_portfolio_replay_report(dict(replay, symbol_performance=[]))
+
     def test_multi_asset_buys_and_sells_update_shared_cash(self):
         events = [
             book("AAA_USDT", 101), book("BBB_USDT", 102),
