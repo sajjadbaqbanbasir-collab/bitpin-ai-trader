@@ -1,0 +1,135 @@
+import socket
+import unittest
+from unittest.mock import patch
+
+from bitpin.egress_policy import EgressPolicyError
+from bitpin.pinned_https import (
+    PinnedHTTPSError,
+    _PinnedHTTPSConnection,
+    make_pinned_https_transport,
+)
+
+
+class _Response:
+    status = 200
+
+    def __init__(self, chunks):
+        self.chunks = list(chunks)
+
+    def read(self, _size):
+        return self.chunks.pop(0) if self.chunks else b""
+
+
+class _Connection:
+    def __init__(self, host, port, ip, timeout):
+        self.host, self.port, self.ip, self.timeout = host, port, ip, timeout
+        self.sock = None
+        self.closed = False
+        self.request_args = None
+
+    def request(self, method, target, body=None, headers=None):
+        self.request_args = (method, target, body, headers)
+
+    def getresponse(self):
+        return _Response([b"feed", b"-body", b""])
+
+    def close(self):
+        self.closed = True
+
+
+class PinnedHTTPSTests(unittest.TestCase):
+    def setUp(self):
+        self.answers = [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("1.1.1.1", 443)),
+            (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("2606:4700:4700::1111", 443, 0, 0)),
+        ]
+
+    def test_resolves_all_answers_and_connects_only_to_validated_ip(self):
+        made = []
+        def factory(host, port, ip, timeout):
+            conn = _Connection(host, port, ip, timeout)
+            made.append(conn)
+            return conn
+
+        transport = make_pinned_https_transport(
+            resolver=lambda host, port, type: self.answers,
+            connection_factory=factory,
+        )
+        status, body = transport(
+            "GET", "https://feeds.example.net/rss?q=1",
+            {"Accept": "application/rss+xml"}, None, 5, 1024,
+        )
+        self.assertEqual((status, body), (200, b"feed-body"))
+        self.assertEqual(made[0].host, "feeds.example.net")
+        self.assertEqual(made[0].ip, "1.1.1.1")
+        self.assertEqual(made[0].request_args, (
+            "GET", "/rss?q=1", None, {"Accept": "application/rss+xml"}
+        ))
+        self.assertTrue(made[0].closed)
+
+    def test_mixed_public_and_private_dns_answers_reject_before_connect(self):
+        answers = self.answers + [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 443))
+        ]
+        calls = []
+        transport = make_pinned_https_transport(
+            resolver=lambda host, port, type: answers,
+            connection_factory=lambda *args: calls.append(args),
+        )
+        with self.assertRaises(EgressPolicyError):
+            transport("GET", "https://feeds.example.net/rss", {}, None, 5)
+        self.assertEqual(calls, [])
+
+    def test_empty_dns_answer_set_fails_closed(self):
+        transport = make_pinned_https_transport(
+            resolver=lambda host, port, type: [],
+            connection_factory=lambda *args: self.fail("must not connect"),
+        )
+        with self.assertRaises(EgressPolicyError):
+            transport("GET", "https://feeds.example.net/rss", {}, None, 5)
+
+    def test_rejects_non_https_credentials_nonstandard_port_and_fragment(self):
+        transport = make_pinned_https_transport(
+            resolver=lambda *args, **kwargs: self.answers,
+            connection_factory=lambda *args: self.fail("must not connect"),
+        )
+        for url in (
+            "http://feeds.example.net/rss",
+            "https://user:pass@feeds.example.net/rss",
+            "https://feeds.example.net:8443/rss",
+            "https://feeds.example.net/rss#fragment",
+        ):
+            with self.subTest(url=url), self.assertRaises(PinnedHTTPSError):
+                transport("GET", url, {}, None, 5)
+
+    def test_response_size_limit_is_enforced(self):
+        transport = make_pinned_https_transport(
+            resolver=lambda host, port, type: self.answers[:1],
+            connection_factory=lambda *args: _Connection(*args),
+        )
+        with self.assertRaises(PinnedHTTPSError):
+            transport("GET", "https://feeds.example.net/rss", {}, None, 5, 3)
+
+    def test_tcp_destination_is_pinned_but_tls_hostname_is_preserved(self):
+        raw_socket = object()
+        wrapped = object()
+
+        class Context:
+            def __init__(self):
+                self.calls = []
+            def wrap_socket(self, sock, server_hostname=None):
+                self.calls.append((sock, server_hostname))
+                return wrapped
+
+        context = Context()
+        conn = _PinnedHTTPSConnection("feeds.example.net", 443, "1.1.1.1", 5, context)
+        with patch("bitpin.pinned_https.socket.create_connection", return_value=raw_socket) as create:
+            conn.connect()
+        create.assert_called_once_with(("1.1.1.1", 443), 5, None)
+        self.assertEqual(context.calls, [(raw_socket, "feeds.example.net")])
+        self.assertIs(conn.sock, wrapped)
+        conn.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
