@@ -40,6 +40,22 @@ class CandleAnalysisTests(unittest.TestCase):
         self.assertIsNotNone(result["technical_opportunity"]["score"])
         self.assertEqual(result["technical_opportunity"]["data_coverage_pct"], 100)
         self.assertEqual(result["technical_opportunity"]["confidence_pct"], 100)
+        opportunity = result["technical_opportunity"]
+        self.assertEqual(opportunity["weighted_trend_total"], 6)
+        self.assertEqual(opportunity["available_trend_weight"], 6)
+        self.assertEqual(opportunity["intraday_direction"], "bullish")
+        self.assertEqual(
+            opportunity["trend_components"]["1m"]["weighted_contribution"], 1
+        )
+        self.assertEqual(
+            opportunity["trend_components"]["5m"]["weighted_contribution"], 2
+        )
+        self.assertEqual(
+            opportunity["trend_components"]["15m"]["weighted_contribution"], 3
+        )
+        self.assertEqual(
+            opportunity["trend_components"]["1h"]["weighted_contribution"], None
+        )
         self.assertFalse(result["order_authorized"])
 
     def test_hourly_context_reports_confirmation_without_changing_intraday_score(self):
