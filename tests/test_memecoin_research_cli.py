@@ -65,6 +65,14 @@ class MemecoinResearchCLITests(unittest.TestCase):
         with self.assertRaises(ValueError):
             _PublicMarketClient(Credentialed())
 
+    def test_explicit_all_market_scan_includes_multiple_quote_assets(self):
+        report = build_report(
+            PublicOnlyClient(), QuietRSS(), now=1000,
+            quote_assets=("IRT", "USDT"), max_symbols=100, candidate_bases=None,
+        )
+        self.assertEqual(report.scanned_symbols, ("DOGE_USDT", "BTC_IRT"))
+        self.assertFalse(report.order_authorized)
+
     def test_build_report_uses_public_market_methods_only_and_never_authorizes_orders(self):
         client = PublicOnlyClient()
         report = build_report(client, QuietRSS(), now=1000)
@@ -267,6 +275,27 @@ class MemecoinResearchCLITests(unittest.TestCase):
         self.assertFalse(row["screening"].eligible_for_paper)
         self.assertFalse(row["screening"].order_authorized)
 
+
+    @mock.patch.dict(os.environ, {}, clear=True)
+    @mock.patch("scripts.memecoin_research.print")
+    @mock.patch("scripts.memecoin_research.asdict", return_value={"status": "completed_with_candidates"})
+    @mock.patch("scripts.memecoin_research.build_report")
+    @mock.patch("scripts.memecoin_research.collect_public_rest_poll")
+    @mock.patch("scripts.memecoin_research.collect_public_trade_stream")
+    @mock.patch("scripts.memecoin_research.RSSOnlyResearcher")
+    @mock.patch("scripts.memecoin_research.create_public_market_client")
+    def test_cli_defaults_to_all_markets_in_irt_and_usdt(self, client_factory, rss_factory,
+            stream_factory, poll_factory, report_factory, _asdict, _print):
+        stream_factory.return_value = SimpleNamespace(
+            selected_symbols=("DOGE_USDT",), selection_diagnostics=()
+        )
+        poll_factory.return_value = SimpleNamespace(diagnostics={})
+        report_factory.return_value = SimpleNamespace(status="completed_with_candidates")
+        self.assertEqual(main([]), 0)
+        kwargs = report_factory.call_args.kwargs
+        self.assertEqual(kwargs["quote_assets"], ("IRT", "USDT"))
+        self.assertEqual(kwargs["max_symbols"], 100)
+        self.assertIsNone(kwargs["candidate_bases"])
 
     @mock.patch.dict(os.environ, {"KIMI_HTTPS_PROXY": "http://127.0.0.1:8080"})
     @mock.patch("scripts.memecoin_research.print")
