@@ -10,6 +10,7 @@ import time
 
 from . import news_feeds
 from .news import make_news_transport, parse_proxy_url
+from .pinned_https import make_pinned_https_transport
 
 
 @dataclass(frozen=True)
@@ -46,8 +47,11 @@ class RSSOnlyResearcher:
         if self.require_proxy and not self.proxy:
             # Keep construction possible for offline/degraded operation; research fails closed.
             self._transport = None
-        else:
+        elif self.proxy:
             self._transport = make_news_transport(self.proxy, max_bytes=news_feeds.FEED_MAX_BYTES)
+        else:
+            # Direct RSS-only requests use DNS validation plus a pinned TCP destination.
+            self._transport = make_pinned_https_transport()
         self._allowed = {url for _, url, _ in news_feeds.FEED_TABLE}
         self._fetch_impl = fetch or self._default_fetch
         route = "proxy" if self.require_proxy else "direct"
