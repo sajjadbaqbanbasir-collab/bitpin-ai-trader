@@ -114,7 +114,7 @@ class MemecoinResearchCycleTests(unittest.TestCase):
                 return ("DOGE_USDT", "PEPE_USDT", "BTC_IRT", "ETH_IRT")
 
         report = MemecoinResearchCycle(
-            MultiQuoteMarketData(), FakeRSS(), clock=lambda: 1000,
+            MultiQuoteMarketData(), FakeRSS(), clock=lambda: 899,
             quote_assets=("IRT", "USDT"), max_symbols=2,
         ).run()
         self.assertEqual(report.quote_scan_coverage, {
