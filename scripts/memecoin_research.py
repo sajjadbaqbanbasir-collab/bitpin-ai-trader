@@ -499,6 +499,47 @@ def build_report(client, rss_researcher, quote_assets=("USDT",), depth_levels=10
     return cycle.run(now=now)
 
 
+def _render_human_summary(payload):
+    """Render a concise, explicitly descriptive CLI summary from a report payload."""
+    lines = [
+        "Bitpin read-only market research",
+        f"Status: {payload.get('status', 'unknown')}",
+        f"Execution: {payload.get('execution_mode', 'paper_only')} "
+        f"(orders authorized: {bool(payload.get('order_authorized', False))})",
+        "",
+        "Quote coverage (selected scan window; not full-market completion):",
+    ]
+    coverage = payload.get("quote_scan_coverage", {})
+    if isinstance(coverage, dict) and coverage:
+        for quote, row in sorted(coverage.items()):
+            if not isinstance(row, dict):
+                continue
+            total = row.get("catalogue_symbol_count", 0)
+            selected = row.get("scanned_symbol_count", 0)
+            success = row.get("snapshot_success_count", 0)
+            errors = row.get("snapshot_fetch_error_count", 0)
+            remaining = row.get("unscanned_symbol_count", 0)
+            pct = row.get("scan_coverage_pct")
+            pct_text = f"{pct:.2f}%" if isinstance(pct, (int, float)) else "n/a"
+            lines.append(
+                f"  {quote}: selected {selected}/{total} ({pct_text}); "
+                f"snapshots succeeded {success}; fetch errors {errors}; "
+                f"not selected {remaining}"
+            )
+    else:
+        lines.append("  unavailable")
+    lines.extend(["", "Research shortlist (ranking is not a trade signal):"])
+    shortlist = payload.get("research_priority_summary", {})
+    symbols = shortlist.get("top_ranked_symbols", []) if isinstance(shortlist, dict) else []
+    lines.append("  " + (", ".join(str(x) for x in symbols) if symbols else "none"))
+    lines.append(f"Paper-eligible candidates: {payload.get('eligible_for_paper_count', 'unknown')}")
+    lines.append(
+        "Note: selected scan coverage measures this run's bounded window; "
+        "successful snapshots are counted separately."
+    )
+    return "\\n".join(lines)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--quote", action="append", dest="quotes",
@@ -507,7 +548,7 @@ def main(argv=None):
                         help="maximum active markets to snapshot per run (default: 100; hard cap: 100)")
     parser.add_argument("--depth-levels", type=int, default=10,
                         help="public order-book levels per side (1..50)")
-    parser.add_argument("--require-rss-proxy", action="store_true",
+    parser.add_argument("--format", choices=("json", "text"), default="json",\n                        help="output format (default: json; text prints a concise human-readable summary)")\n    parser.add_argument("--require-rss-proxy", action="store_true",
                         help="require RSS through KIMI_HTTPS_PROXY; fail closed if it is missing")
     args = parser.parse_args(argv)
     if args.max_symbols < 1 or args.max_symbols > 100:
@@ -570,7 +611,7 @@ def main(argv=None):
             ),
             "rest_polling": getattr(rest_poll_provider, "diagnostics", None),
         }
-        print(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
+        if args.format == "text":\n            print(_render_human_summary(payload))\n        else:\n            print(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
         return 0 if report.status == "completed_with_candidates" else 2
     except Exception as exc:
         # Keep network/provider details out of the report; no secrets are read here.
