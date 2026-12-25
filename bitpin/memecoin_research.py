@@ -309,12 +309,12 @@ class MemecoinResearchCycle:
         for symbol in selected:
             quote = symbol.rsplit("_", 1)[-1].upper()
             snapshot_attempt_counts[quote] = snapshot_attempt_counts.get(quote, 0) + 1
-            snapshot_fetched = False
+            snapshot_received = False
             try:
                 snapshot = self.market_data.candidate_snapshot(symbol)
                 if not isinstance(snapshot, dict):
                     raise ValueError("candidate_snapshot must return a mapping")
-                snapshot_fetched = True
+                snapshot_received = True
                 snapshot_success_counts[quote] = snapshot_success_counts.get(quote, 0) + 1
                 # Use the cycle's own clock after collection. An injected adapter's
                 # fetched_at field is diagnostic data, not authority to advance time
@@ -398,6 +398,10 @@ class MemecoinResearchCycle:
                     "research_priority_rank": None,
                 })
             except Exception as exc:
+                if not snapshot_received:
+                    snapshot_fetch_error_counts[quote] = (
+                        snapshot_fetch_error_counts.get(quote, 0) + 1
+                    )
                 errors.append({"symbol": symbol, "error": type(exc).__name__})
 
         # Rank the research queue using only validated multi-timeframe trend observations.
@@ -577,6 +581,12 @@ class MemecoinResearchCycle:
                             1 for market_symbol in selected
                             if market_symbol.rsplit("_", 1)[-1].upper() == quote
                         ) / total, 2
+                    ) if total else None,
+                    "snapshot_attempt_count": snapshot_attempt_counts.get(quote, 0),
+                    "snapshot_success_count": snapshot_success_counts.get(quote, 0),
+                    "snapshot_fetch_error_count": snapshot_fetch_error_counts.get(quote, 0),
+                    "snapshot_success_coverage_pct": round(
+                        100.0 * snapshot_success_counts.get(quote, 0) / total, 2
                     ) if total else None,
                 }
                 for quote, total in sorted(catalogue_by_quote.items())
