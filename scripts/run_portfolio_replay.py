@@ -37,6 +37,8 @@ def main(argv=None):
     parser.add_argument("--fee", type=float, default=0.0035)
     parser.add_argument("-o", "--output", default="-",
                         help="JSON report destination (default: stdout)")
+    parser.add_argument("--panel-report",
+                        help="also save the dashboard-compatible report to this path")
     parser.add_argument("--overwrite", action="store_true",
                         help="allow replacing an existing output file")
     args = parser.parse_args(argv)
@@ -79,16 +81,23 @@ def main(argv=None):
 
         if args.output == "-":
             sys.stdout.write(rendered)
-            return 0
-        output_path = Path(args.output).expanduser().resolve()
-        if output_path in (journal_path, decisions_path):
-            raise ValueError("output must not overwrite an input file")
-        if output_path.exists() and not args.overwrite:
-            raise FileExistsError("output exists; pass --overwrite to replace it")
-        if not output_path.parent.is_dir():
-            raise ValueError("output directory does not exist")
-        with output_path.open("w", encoding="utf-8", newline="") as destination:
-            destination.write(rendered)
+        destinations = []
+        if args.output != "-":
+            destinations.append(Path(args.output).expanduser().resolve())
+        if args.panel_report:
+            destinations.append(Path(args.panel_report).expanduser().resolve())
+        if len(set(destinations)) != len(destinations):
+            raise ValueError("output and panel report paths must be different")
+        for output_path in destinations:
+            if output_path in (journal_path, decisions_path):
+                raise ValueError("output must not overwrite an input file")
+            if output_path.exists() and not args.overwrite:
+                raise FileExistsError("output exists; pass --overwrite to replace it")
+            if not output_path.parent.is_dir():
+                raise ValueError("output directory does not exist")
+        for output_path in destinations:
+            with output_path.open("w", encoding="utf-8", newline="") as destination:
+                destination.write(rendered)
         return 0
     except (OSError, UnicodeError, json.JSONDecodeError, ValueError,
             ReplayError, PortfolioReplayError) as exc:
