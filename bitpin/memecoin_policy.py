@@ -22,6 +22,16 @@ def _decimal(value: Any, field: str) -> Decimal:
         raise CandidateValidationError("%s must be a finite non-negative number" % field)
     if not result.is_finite() or result < 0:
         raise CandidateValidationError("%s must be a finite non-negative number" % field)
+    # Screening thresholds must not accept astronomically large values that
+    # later consumers cannot represent consistently, nor tiny positive values
+    # that silently underflow to zero in float-based integrations.
+    try:
+        converted = float(result)
+    except (OverflowError, TypeError, ValueError):
+        raise CandidateValidationError("%s is outside the supported numeric range" % field)
+    import math
+    if not math.isfinite(converted) or (result != 0 and converted == 0.0):
+        raise CandidateValidationError("%s is outside the supported numeric range" % field)
     return result
 
 
