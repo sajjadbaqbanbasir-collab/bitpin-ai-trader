@@ -18,6 +18,7 @@ class MarketDataUnavailable(RuntimeError):
 
 _QUOTE_VOLUME_KEYS = ("quote_volume_24h", "quoteVolume24h", "quote_volume", "quoteVolume", "volume_24h_quote", "volumeQuote", "volume_quote")
 _TIME_KEYS = ("timestamp", "updated_at", "time")
+_MAX_ORDER_BOOK_LEVELS = 5000
 
 
 def _number(value):
@@ -170,7 +171,14 @@ class BitpinReadOnlyMarketData:
         if ticker is None:
             raise MarketDataUnavailable("ticker is missing for Bitpin market")
 
-        book = parse_book(self.client.orderbook(symbol))
+        raw_book = self.client.orderbook(symbol)
+        if not isinstance(raw_book, dict):
+            raise MarketDataUnavailable("order book response is invalid")
+        for side_name in ("bids", "asks"):
+            levels = raw_book.get(side_name, ())
+            if not isinstance(levels, (list, tuple)) or len(levels) > _MAX_ORDER_BOOK_LEVELS:
+                raise MarketDataUnavailable("order book level count is invalid or exceeds the safety bound")
+        book = parse_book(raw_book)
         if not book["bids"] or not book["asks"]:
             raise MarketDataUnavailable("order book has no usable two-sided liquidity")
         bid, ask = book["bids"][0][0], book["asks"][0][0]
@@ -196,7 +204,8 @@ class BitpinReadOnlyMarketData:
             if key in ticker:
                 quote_volume = _number(ticker.get(key))
                 break
-        if quote_volume is not None and quote_volume < 0:
+        if quote_volume is not None and (quote_volume < 0 or not _representable(quote_volume)):
+            # An out-of-range volume is unknown, never a usable liquidity signal.
             quote_volume = None
 
         source_ts = None
@@ -279,6 +288,10 @@ class BitpinReadOnlyMarketData:
         if fetched_at is None or fetched_at < fetch_started_at:
             raise ValueError("clock must return a positive finite non-decreasing epoch timestamp")
 
+        spread_bps = ((ask - bid) / mid) * Decimal(10000)
+        if not _representable(mid) or not _representable(spread_bps):
+            raise MarketDataUnavailable("derived order-book price metric is outside the supported numeric range")
+
         return {
             "symbol": symbol, "base": base, "quote": quote,
             "observed_at": fetched_at,
@@ -286,7 +299,7 @@ class BitpinReadOnlyMarketData:
             "timestamp_kind": "local_fetch_time",
             "ticker_observed_at": source_ts,
             "ticker_age_seconds": (max(0.0, fetched_at - source_ts) if source_ts is not None else None),
-            "spread_bps": ((ask - bid) / mid) * Decimal(10000),
+            "spread_bps": spread_bps,
             "quote_volume_24h": quote_volume,
             "bid_depth_quote": bid_depth, "ask_depth_quote": ask_depth,
             "best_bid": bid, "best_ask": ask, "mid_price": mid,
