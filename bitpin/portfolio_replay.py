@@ -355,6 +355,33 @@ def simulate_portfolio_replay(events, decisions, initial_cash,
     win_rate = (
         winning_sell_fills / sell_fill_count if sell_fill_count else None
     )
+    # Comparable per-symbol accounting, using only marks already observed by
+    # this replay. Missing marks remain explicitly unavailable, never zero.
+    symbol_performance = {}
+    all_symbols = sorted(
+        set(holdings) | set(cost_basis) | set(realized_pnl_by_symbol) | set(marks)
+    )
+    for symbol in all_symbols:
+        inventory = holdings.get(symbol, 0.0)
+        basis = cost_basis.get(symbol, 0.0)
+        mark = marks.get(symbol)
+        market_value = inventory * mark if mark is not None else None
+        unrealized = market_value - basis if market_value is not None else None
+        realized = realized_pnl_by_symbol.get(symbol, 0.0)
+        symbol_performance[symbol] = {
+            "realized_pnl": realized,
+            "unrealized_pnl": unrealized,
+            "total_pnl": realized + unrealized if unrealized is not None else None,
+            "base_inventory": inventory,
+            "cost_basis_quote": basis,
+            "average_cost_per_base": (
+                basis / inventory if inventory > 0 else None
+            ),
+            "last_observed_mark": mark,
+            "marked_market_value_quote": market_value,
+            "mark_status": "available" if mark is not None else "unavailable",
+            "pnl_status": "complete" if unrealized is not None else "partial",
+        }
     # Include initial cash as the first equity observation so drawdown is
     # measured from the true starting peak, including runs with no fills.
     equity_observations = [float(initial_cash)] + list(equity_curve)
@@ -408,6 +435,11 @@ def simulate_portfolio_replay(events, decisions, initial_cash,
         "turnover_quote": turnover_quote,
         "realized_pnl": realized_pnl,
         "realized_pnl_by_symbol": dict(realized_pnl_by_symbol),
+        "symbol_performance": symbol_performance,
+        "symbol_performance_policy": (
+            "realized_plus_marked_unrealized; last replay-observed mark only; "
+            "missing mark yields partial pnl"
+        ),
         "unrealized_pnl": unrealized_pnl,
         "total_pnl": final_equity - float(initial_cash),
         "cost_basis_by_symbol": dict(cost_basis),
