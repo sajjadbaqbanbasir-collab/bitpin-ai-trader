@@ -261,6 +261,18 @@ def analyze_multi_timeframe_candles(candles_by_timeframe, now):
     available_weight = sum(weights[key] for key in core if results[key]["status"] == "available")
     technical_score = (round(50 + 30 * weighted_trend / available_weight)
                        if available_weight else None)
+    # Keep hourly context separate from the intraday score.
+    intraday_direction = ("bullish" if weighted_trend > 0 else
+                          "bearish" if weighted_trend < 0 else "mixed")
+    hourly = results["1h"]
+    hourly_trend = hourly.get("trend", "unknown")
+    hourly_confirms = (
+        hourly_trend == intraday_direction
+        if hourly.get("status") == "available"
+        and hourly_trend in ("bullish", "bearish")
+        and intraday_direction in ("bullish", "bearish")
+        else None
+    )
     return {
         "status": "available" if len(usable) == len(core) else "partial" if usable else "unavailable",
         "timeframes": results,
@@ -272,6 +284,15 @@ def analyze_multi_timeframe_candles(candles_by_timeframe, now):
             "confidence_pct": round(100 * len(usable) / len(core)),  # legacy alias; use data_coverage_pct
             "weighting": {"1m": 1, "5m": 2, "15m": 3},
             "meaning": "heuristic trend-consistency ranking only; not a return probability or trade signal",
+        },
+        "higher_timeframe_context": {
+            "timeframe": "1h",
+            "status": hourly.get("status", "unavailable"),
+            "trend": hourly_trend,
+            "confirms_intraday_direction": hourly_confirms,
+            "rsi14": hourly.get("rsi14"),
+            "atr14_percent": hourly.get("atr14_percent"),
+            "meaning": "hourly context only; does not alter intraday score or paper eligibility",
         },
         "interpretation": "descriptive_technical_features_not_a_trade_signal",
         "execution_mode": "paper_only", "order_authorized": False,
