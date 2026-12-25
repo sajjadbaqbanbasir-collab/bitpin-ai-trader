@@ -276,9 +276,23 @@ class MemecoinResearchCycle:
                     "news_risk": news_risk,
                     "market_integrity": integrity,
                     "technical_analysis": technical,
+                    "research_priority_rank": None,
                 })
             except Exception as exc:
                 errors.append({"symbol": symbol, "error": type(exc).__name__})
+
+        # Rank the research queue using only validated multi-timeframe trend observations.
+        # This ranking never changes the independent paper-eligibility gates.
+        results.sort(key=lambda row: (
+            row["technical_analysis"].get("technical_opportunity", {}).get("score")
+            if row["technical_analysis"].get("technical_opportunity", {}).get("score") is not None
+            else -1,
+            row["technical_analysis"].get("technical_opportunity", {}).get("confidence_pct", 0),
+            getattr(row["screening"], "score", 0),
+            row["symbol"],
+        ), reverse=True)
+        for rank, row in enumerate(results, 1):
+            row["research_priority_rank"] = rank
 
         status = "completed_with_candidates" if results else (
             "completed_no_markets" if not selected else "completed_with_errors")
