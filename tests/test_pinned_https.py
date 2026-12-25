@@ -128,7 +128,6 @@ class PinnedHTTPSTests(unittest.TestCase):
         create.assert_called_once_with(("1.1.1.1", 443), 5, None)
         self.assertEqual(context.calls, [(raw_socket, "feeds.example.net")])
         self.assertIs(conn.sock, wrapped)
-        conn.close()
 
 
 if __name__ == "__main__":
