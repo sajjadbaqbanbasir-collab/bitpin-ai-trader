@@ -86,6 +86,7 @@ def analyze_market_integrity(trades, bids, asks, now_ts, max_age_seconds=300,
     sells = sum((x["quote"] for x in valid if x["side"] == "sell"), Decimal(0))
     total = buys + sells
     largest = max((x["quote"] for x in valid), default=Decimal(0))
+    sample_window_seconds = (valid[-1]["time"] - valid[0]["time"]) if len(valid) >= 2 else 0.0
     duplicate_ids = len([ident for ident, n in Counter(x["id"] for x in valid if x["id"]).items() if n > 1])
     fingerprints = Counter((x["price"], x["base"], x["side"]) for x in valid)
     repeated_rows = sum(n for n in fingerprints.values() if n >= 3)
@@ -128,6 +129,12 @@ def analyze_market_integrity(trades, bids, asks, now_ts, max_age_seconds=300,
         "max_age_seconds": max_age_seconds,
         "flags": tuple(flags),
         "trade_count": len(valid),
+        # This is only the turnover represented by the bounded recent-print sample.
+        # It is never a substitute for complete 24-hour quote turnover.
+        "sampled_quote_turnover": total,
+        "sample_window_seconds": sample_window_seconds,
+        "sample_coverage_status": ("bounded_recent_sample" if len(valid) >= 5 else "insufficient_sample"),
+        "sample_is_complete_24h_window": False,
         "raw_trade_count": len(raw),
         "stale_trade_count": stale_count,
         "invalid_trade_count": invalid_count,
