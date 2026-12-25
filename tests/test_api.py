@@ -18,8 +18,8 @@ from bitpin.api import (AuthBudget, AuthBudgetExceeded, AuthError, BitpinAPIErro
 
 logging.getLogger("bitpin").addHandler(logging.NullHandler())  # keep test output quiet
 
-API_KEY = "APIKEY-1234567890-abcdef"
-SECRET = "SECRET-0987654321-zyxwvu"
+API_KEY = "APIKEY-1234567890-abcdef"  # gitleaks:allow -- synthetic test fixture; no production credential
+SECRET = "SECRET-0987654321-zyxwvu"  # gitleaks:allow -- synthetic test fixture; no production credential
 NOW = 1790000000.0
 
 
@@ -175,7 +175,7 @@ class AuthTest(Base):
     def test_cached_token_not_reused_with_other_keys(self):
         self.t.add("POST", AUTH, auth_ok(self.clock)).add("GET", WALLETS, (200, []))
         self.client().wallets()
-        self.client(api_key="OTHERKEY-123456").wallets()
+        self.client(api_key="OTHERKEY-123456").wallets()  # gitleaks:allow -- synthetic test fixture; no production credential
         self.assertEqual(self.t.count("POST", AUTH), 2)
 
     def test_refresh_before_expiry(self):
