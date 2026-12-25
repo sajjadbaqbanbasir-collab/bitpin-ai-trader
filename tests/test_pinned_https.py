@@ -1,6 +1,7 @@
 import socket
 import ssl
 import threading
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -86,6 +87,44 @@ class PinnedHTTPSTests(unittest.TestCase):
             transport("GET", "https://feeds.example.net/rss", {}, None, 0.1)
         self.assertTrue(started.is_set())
         self.assertEqual(connections, [])
+
+    def test_dns_worker_capacity_is_bounded(self):
+        started = threading.Event()
+        release = threading.Event()
+        errors = []
+
+        def slow_resolver(host, port, type):
+            started.set()
+            release.wait(2)
+            return self.answers[:1]
+
+        transport = make_pinned_https_transport(
+            resolver=slow_resolver,
+            connection_factory=lambda *args: _Connection(*args),
+        )
+
+        def invoke():
+            try:
+                transport("GET", "https://feeds.example.net/rss", {}, None, 1)
+            except Exception as exc:
+                errors.append(exc)
+
+        workers = [threading.Thread(target=invoke) for _ in range(8)]
+        try:
+            for worker in workers:
+                worker.start()
+            self.assertTrue(started.wait(1))
+            # Wait until all eight slots are occupied by blocking resolvers.
+            deadline = time.monotonic() + 1
+            while threading.active_count() < 10 and time.monotonic() < deadline:
+                threading.Event().wait(0.01)
+            with self.assertRaises(socket.timeout):
+                transport("GET", "https://feeds.example.net/rss", {}, None, 0.1)
+        finally:
+            release.set()
+            for worker in workers:
+                worker.join(2)
+        self.assertFalse(any(worker.is_alive() for worker in workers))
 
     def test_mixed_public_and_private_dns_answers_reject_before_connect(self):
         answers = self.answers + [
