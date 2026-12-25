@@ -44,8 +44,18 @@ def validate_public_egress_addresses(addresses: Iterable[str]) -> Tuple[str, ...
             raise EgressPolicyError("Scoped IPv6 addresses are not allowed")
         if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
             raise EgressPolicyError("IPv4-mapped IPv6 addresses are not allowed")
-        if not address.is_global:
-            raise EgressPolicyError("DNS answer contains a non-public address")
+        # is_global alone is not sufficient across Python/ipaddress versions:
+        # explicitly exclude multicast and reserved ranges as well.
+        if (
+            not address.is_global
+            or address.is_multicast
+            or address.is_reserved
+            or address.is_loopback
+            or address.is_link_local
+            or address.is_private
+            or address.is_unspecified
+        ):
+            raise EgressPolicyError("DNS answer contains a non-public or special-use address")
 
         canonical = str(address)
         if canonical not in seen:
