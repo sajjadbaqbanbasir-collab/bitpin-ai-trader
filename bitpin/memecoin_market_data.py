@@ -287,6 +287,8 @@ class BitpinReadOnlyMarketData:
         fetched_at = _clock_epoch(self.clock())
         if fetched_at is None or fetched_at < fetch_started_at:
             raise ValueError("clock must return a positive finite non-decreasing epoch timestamp")
+        if source_ts is not None and source_ts > fetched_at:
+            raise MarketDataUnavailable("ticker timestamp is in the future")
 
         spread_bps = ((ask - bid) / mid) * Decimal(10000)
         if not _representable(mid) or not _representable(spread_bps):
