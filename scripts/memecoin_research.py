@@ -1,8 +1,10 @@
-"""Run a zero-credential, read-only Bitpin memecoin research report.
+"""Run a zero-credential, read-only Bitpin market research report.
 
-Usage: python scripts/memecoin_research.py [--quote USDT] [--depth-levels 10] [--require-rss-proxy]
-This command reads public market data and trusted RSS headlines only. It never
-loads config files or API credentials and has no order/broker/runner imports.
+Usage: python scripts/memecoin_research.py [--quote IRT] [--quote USDT]
+       [--max-symbols 100] [--depth-levels 10] [--require-rss-proxy]
+This command scans active Bitpin markets across supported quote assets. It reads
+public market data and trusted RSS headlines only; it never loads credentials
+or imports an order/broker/runner path.
 """
 import argparse
 import json
@@ -458,8 +460,8 @@ def collect_public_rest_poll(client, selected_symbols, rounds=PUBLIC_REST_POLL_R
     return provider
 
 
-def build_report(client, rss_researcher, quote_assets=("USDT",), depth_levels=10, now=None,
-                 max_symbols=12, candidate_bases=MEMECOIN_BASES,
+def build_report(client, rss_researcher, quote_assets=("IRT", "USDT"), depth_levels=10, now=None,
+                 max_symbols=100, candidate_bases=None,
                  trade_stream_provider=None, trade_rest_poll_provider=None):
     """Build a report using injected public-data dependencies (no credentials)."""
     market_data = BitpinReadOnlyMarketData(
@@ -478,9 +480,9 @@ def build_report(client, rss_researcher, quote_assets=("USDT",), depth_levels=10
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--quote", action="append", dest="quotes",
-                        help="quote asset to scan; repeat to add another (default: USDT)")
-    parser.add_argument("--max-symbols", type=int, default=12,
-                        help="maximum active markets to snapshot per run (default: 12)")
+                        help="quote asset to scan; repeat to add another (defaults: IRT and USDT)")
+    parser.add_argument("--max-symbols", type=int, default=100,
+                        help="maximum active markets to snapshot per run (default: 100; hard cap: 100)")
     parser.add_argument("--depth-levels", type=int, default=10,
                         help="public order-book levels per side (1..50)")
     parser.add_argument("--require-rss-proxy", action="store_true",
@@ -500,7 +502,7 @@ def main(argv=None):
         require_proxy=args.require_rss_proxy,
     )
     try:
-        quotes = tuple(args.quotes or ("USDT",))
+        quotes = tuple(args.quotes or ("IRT", "USDT"))
         stream_provider = collect_public_trade_stream(
             client, quote_assets=quotes, max_symbols=args.max_symbols
         )
@@ -512,7 +514,7 @@ def main(argv=None):
         report = build_report(
             client, researcher, quote_assets=quotes,
             depth_levels=args.depth_levels, now=time.time(),
-            max_symbols=args.max_symbols, candidate_bases=ranked_bases,
+            max_symbols=args.max_symbols, candidate_bases=None,
             trade_stream_provider=stream_provider,
             trade_rest_poll_provider=rest_poll_provider,
         )
@@ -521,6 +523,8 @@ def main(argv=None):
             "method": "recent_public_trade_activity",
             "selected_symbols": list(ranked_bases),
             "candidate_bases_considered": len(MEMECOIN_BASES),
+            "research_scan_universe": "all_active_bitpin_markets_in_selected_quote_assets",
+            "research_scan_limit": args.max_symbols,
             "max_symbols": args.max_symbols,
             # Ranking uses 15m only to prioritize data collection; market-integrity
             # analysis independently applies its stricter 5m freshness threshold.
