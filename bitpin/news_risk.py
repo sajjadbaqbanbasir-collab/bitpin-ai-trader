@@ -148,8 +148,8 @@ def evaluate_news_brief(news_brief: Any, now_ts: Any,
     a severe fail-closed result. Existing NewsBrief items carry a date in time_hint;
     item_age_days is reused so the adapter follows the repository's date policy.
     """
-    if isinstance(now_ts, bool) or not isinstance(now_ts, (int, float)):
-        raise NewsRiskValidationError("now_ts must be a Unix timestamp")
+    if not _finite_timestamp(now_ts):
+        raise NewsRiskValidationError("now_ts must be a finite Unix timestamp")
     if (isinstance(max_brief_age_seconds, bool)
             or not isinstance(max_brief_age_seconds, int)
             or max_brief_age_seconds <= 0):
@@ -221,7 +221,7 @@ def evaluate_rss_only_brief(rss_brief: Any, now_ts: Any,
             or getattr(rss_brief, "degraded", False) is not True):
         return NewsRiskResult("severe", 100, ("rss_news_contract_invalid",), (), 0)
     fetched_at = getattr(rss_brief, "fetched_at", None)
-    if (isinstance(fetched_at, bool) or not isinstance(fetched_at, (int, float))
+    if (not _finite_timestamp(fetched_at)
             or fetched_at > now_ts or now_ts - fetched_at > max_brief_age_seconds):
         return NewsRiskResult("severe", 100, ("rss_news_stale_or_undated",), (), 0)
     items = getattr(rss_brief, "items", None)
