@@ -1,6 +1,6 @@
 """Run a zero-credential, read-only Bitpin memecoin research report.
 
-Usage: python scripts/memecoin_research.py [--quote USDT] [--depth-levels 10]
+Usage: python scripts/memecoin_research.py [--quote USDT] [--depth-levels 10] [--require-rss-proxy]
 This command reads public market data and trusted RSS headlines only. It never
 loads config files or API credentials and has no order/broker/runner imports.
 """
@@ -446,6 +446,8 @@ def main(argv=None):
                         help="maximum active markets to snapshot per run (default: 12)")
     parser.add_argument("--depth-levels", type=int, default=10,
                         help="public order-book levels per side (1..50)")
+    parser.add_argument("--require-rss-proxy", action="store_true",
+                        help="require RSS through KIMI_HTTPS_PROXY; fail closed if it is missing")
     args = parser.parse_args(argv)
     if args.max_symbols < 1 or args.max_symbols > 100:
         parser.error("--max-symbols must be between 1 and 100")
@@ -454,7 +456,12 @@ def main(argv=None):
 
     # Deliberately instantiate without api_key, secret_key, or state_dir.
     client = create_public_market_client()
-    researcher = RSSOnlyResearcher()
+    # The standalone CLI does not load Kimi config or API credentials. It can
+    # reuse only the explicit proxy environment variable; strict mode is opt-in.
+    researcher = RSSOnlyResearcher(
+        proxy=os.environ.get("KIMI_HTTPS_PROXY"),
+        require_proxy=args.require_rss_proxy,
+    )
     try:
         quotes = tuple(args.quotes or ("USDT",))
         stream_provider = collect_public_trade_stream(
