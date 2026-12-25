@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from scripts.memecoin_research import (build_report, _PublicMarketClient, MEMECOIN_BASES,
                                       rank_active_memecoin_symbols, _trade_timestamp,
                                       _install_bitpin_sdk_iso_timestamp_compat,
-                                      collect_public_rest_poll)
+                                      collect_public_rest_poll, main)
 
 
 class PublicOnlyClient:
@@ -196,6 +196,47 @@ class MemecoinResearchCLITests(unittest.TestCase):
         self.assertEqual(row["contract_risk_status"], "unknown")
         self.assertFalse(row["screening"].eligible_for_paper)
         self.assertFalse(row["screening"].order_authorized)
+
+
+    @mock.patch.dict(os.environ, {"KIMI_HTTPS_PROXY": "http://127.0.0.1:8080"})
+    @mock.patch("scripts.memecoin_research.print")
+    @mock.patch("scripts.memecoin_research.asdict", return_value={"status": "completed_with_candidates"})
+    @mock.patch("scripts.memecoin_research.build_report")
+    @mock.patch("scripts.memecoin_research.collect_public_rest_poll")
+    @mock.patch("scripts.memecoin_research.collect_public_trade_stream")
+    @mock.patch("scripts.memecoin_research.RSSOnlyResearcher")
+    @mock.patch("scripts.memecoin_research.create_public_market_client")
+    def test_cli_wires_strict_rss_proxy_to_actual_researcher(
+            self, client_factory, rss_factory, stream_factory, poll_factory,
+            report_factory, _asdict, _print):
+        stream_factory.return_value = SimpleNamespace(
+            selected_symbols=("DOGE_USDT",), selection_diagnostics=()
+        )
+        poll_factory.return_value = SimpleNamespace(diagnostics={})
+        report_factory.return_value = SimpleNamespace(status="completed_with_candidates")
+        self.assertEqual(main(["--require-rss-proxy"]), 0)
+        rss_factory.assert_called_once_with(
+            proxy="http://127.0.0.1:8080", require_proxy=True
+        )
+
+    @mock.patch.dict(os.environ, {}, clear=True)
+    @mock.patch("scripts.memecoin_research.print")
+    @mock.patch("scripts.memecoin_research.asdict", return_value={"status": "completed_with_candidates"})
+    @mock.patch("scripts.memecoin_research.build_report")
+    @mock.patch("scripts.memecoin_research.collect_public_rest_poll")
+    @mock.patch("scripts.memecoin_research.collect_public_trade_stream")
+    @mock.patch("scripts.memecoin_research.RSSOnlyResearcher")
+    @mock.patch("scripts.memecoin_research.create_public_market_client")
+    def test_cli_strict_rss_proxy_without_environment_proxy_fails_closed(
+            self, client_factory, rss_factory, stream_factory, poll_factory,
+            report_factory, _asdict, _print):
+        stream_factory.return_value = SimpleNamespace(
+            selected_symbols=("DOGE_USDT",), selection_diagnostics=()
+        )
+        poll_factory.return_value = SimpleNamespace(diagnostics={})
+        report_factory.return_value = SimpleNamespace(status="completed_with_candidates")
+        self.assertEqual(main(["--require-rss-proxy"]), 0)
+        rss_factory.assert_called_once_with(proxy=None, require_proxy=True)
 
 
 if __name__ == "__main__":
