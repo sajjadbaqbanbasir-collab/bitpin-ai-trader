@@ -23,7 +23,12 @@ def _epoch(value):
     number = _d(value)
     if number is None or number <= 0:
         return None
-    stamp = float(number)
+    try:
+        stamp = float(number)
+    except (OverflowError, TypeError, ValueError):
+        return None
+    if not math.isfinite(stamp):
+        return None
     if stamp > 100000000000:
         stamp /= 1000.0
     return stamp if math.isfinite(stamp) else None
