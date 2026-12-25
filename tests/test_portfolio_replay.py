@@ -7,6 +7,7 @@ from bitpin.portfolio_replay import (
     simulate_portfolio_journal_replay,
     simulate_research_report_portfolio_replay,
     build_portfolio_replay_report,
+    run_research_report_portfolio_stress_suite,
 )
 
 
@@ -569,6 +570,62 @@ class PortfolioReplayTests(unittest.TestCase):
             with self.subTest(scenarios=scenarios):
                 with self.assertRaises(PortfolioReplayError):
                     run_portfolio_replay_stress_suite([], [], 100, scenarios)
+
+
+    def test_research_report_portfolio_stress_suite_reuses_same_paper_decisions(self):
+        report = {
+            "generated_at": 100,
+            "paper_candidate_shortlist": [{
+                "symbol": "AAA_USDT", "paper_eligible": True,
+                "order_authorized": False,
+            }],
+            "candidates": [{
+                "symbol": "AAA_USDT",
+                "screening": {"eligible_for_paper": True, "order_authorized": False},
+                "snapshot": {
+                    "execution_mode": "paper_only", "order_authorized": False,
+                    "best_ask": 10.1,
+                },
+            }],
+        }
+        events = [book("AAA_USDT", 101, bid=9.9, ask=10.1)]
+        result = run_research_report_portfolio_stress_suite(
+            report, events, "USDT", 100,
+            [{"name": "base", "fee": 0}, {"name": "costly", "fee": 0.01}],
+            fee=0, max_book_age_seconds=5,
+        )
+        self.assertEqual(result["status"], "completed_paper_replay_stress_suite")
+        self.assertEqual(result["quote_asset"], "USDT")
+        self.assertEqual(len(result["paper_decisions"]), 1)
+        self.assertEqual(result["paper_decisions"][0]["symbol"], "AAA_USDT")
+        self.assertIn("identical paper decisions", result["decision_policy"])
+        base, costly = result["scenarios"]
+        self.assertEqual((base["fill_count"], costly["fill_count"]), (1, 1))
+        self.assertGreater(base["final_equity"], costly["final_equity"])
+        self.assertFalse(result["order_authorized"])
+        self.assertEqual(result["execution_mode"], "paper_only")
+
+    def test_research_report_portfolio_stress_suite_rejects_non_eligible_rows(self):
+        report = {
+            "generated_at": 100,
+            "paper_candidate_shortlist": [{
+                "symbol": "AAA_USDT", "paper_eligible": True,
+                "order_authorized": False,
+            }],
+            "candidates": [{
+                "symbol": "AAA_USDT",
+                "screening": {"eligible_for_paper": False, "order_authorized": False},
+                "snapshot": {
+                    "execution_mode": "paper_only", "order_authorized": False,
+                    "best_ask": 10.1,
+                },
+            }],
+        }
+        result = run_research_report_portfolio_stress_suite(
+            report, [], "USDT", 100, [{"name": "base"}], fee=0,
+        )
+        self.assertEqual(result["paper_decisions"], [])
+        self.assertEqual(result["scenarios"][0]["fill_count"], 0)
 
 
 if __name__ == "__main__":
