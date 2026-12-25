@@ -272,14 +272,14 @@ def parse_feed(data):
     )
     if non_utf8_xml:
         raise FeedError("non-UTF-8 XML encoding refused")
+    head = bytes(data[:200]).lstrip().lower()
+    if head.startswith(b"<!doctype html") or head.startswith(b"<html"):
+        raise FeedError("an HTML page, not a feed")
     if _XML_ENTITY_RE.search(data) or _DOCTYPE_RE.search(data):
         raise FeedError("the XML declares entities (refused)")
     try:
         root = ET.fromstring(bytes(data))  # nosec B314 -- all DOCTYPE and ENTITY declarations are rejected above
     except ET.ParseError as e:
-        head = bytes(data[:200]).lstrip().lower()
-        if head.startswith(b"<!doctype html") or head.startswith(b"<html"):
-            raise FeedError("an HTML page, not a feed")
         raise FeedError("not XML (%s)" % str(e)[:80])
     except (RecursionError, ValueError) as e:
         raise FeedError("not readable XML (%s)" % type(e).__name__)
