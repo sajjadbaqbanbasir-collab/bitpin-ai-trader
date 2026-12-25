@@ -16,7 +16,7 @@ class MarketDataUnavailable(RuntimeError):
     """Public market data is missing or unusable."""
 
 
-_QUOTE_VOLUME_KEYS = ("quote_volume_24h", "quoteVolume24h", "quote_volume", "quoteVolume", "volume_24h_quote", "volumeQuote", "volume_quote")
+_QUOTE_VOLUME_KEYS = ("quote_volume_24h",)
 _TIME_KEYS = ("timestamp", "updated_at", "time")
 _MAX_ORDER_BOOK_LEVELS = 5000
 
