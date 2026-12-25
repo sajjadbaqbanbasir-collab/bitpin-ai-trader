@@ -99,6 +99,10 @@ class ResearchTests(unittest.TestCase):
             self.assertIn('Paper portfolio replay performance', page)
             self.assertIn('BTC_IRT', page)
             self.assertIn('Saved historical replay only', page)
+            self.assertIn('Realized PnL', page)
+            self.assertIn('Unrealized PnL', page)
+            self.assertIn('Turnover', page)
+            self.assertIn('Portfolio concentration (HHI)', page)
             report['order_authorized'] = True
             with open(research.PAPER_REPLAY_REPORT_PATH, 'w', encoding='utf-8') as stream:
                 json.dump(report, stream)
