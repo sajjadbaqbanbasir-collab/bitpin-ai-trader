@@ -71,12 +71,17 @@ class PinnedHTTPSTests(unittest.TestCase):
 
     def test_dns_resolution_is_bounded_by_request_deadline(self):
         started = threading.Event()
+        release = threading.Event()
+        finished = threading.Event()
         connections = []
 
         def slow_resolver(host, port, type):
             started.set()
-            threading.Event().wait(0.5)
-            return self.answers
+            try:
+                release.wait(2)
+                return self.answers
+            finally:
+                finished.set()
 
         transport = make_pinned_https_transport(
             resolver=slow_resolver,
@@ -86,6 +91,8 @@ class PinnedHTTPSTests(unittest.TestCase):
             transport("GET", "https://feeds.example.net/rss", {}, None, 0.1)
         self.assertTrue(started.is_set())
         self.assertEqual(connections, [])
+        release.set()
+        self.assertTrue(finished.wait(1))
 
     def test_dns_worker_capacity_is_bounded(self):
         started = threading.Event()
