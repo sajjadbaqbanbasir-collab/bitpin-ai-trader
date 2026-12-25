@@ -98,6 +98,22 @@ class MemecoinResearchCycleTests(unittest.TestCase):
         self.assertEqual(report.scanned_symbols, ("PEPE_USDT",))
         self.assertEqual(tuple(market.snapshots), ("PEPE_USDT",))
 
+    def test_future_adapter_timestamps_cannot_advance_screening_clock(self):
+        class FutureTimestampMarketData(FakeMarketData):
+            def candidate_snapshot(self, symbol):
+                row = super().candidate_snapshot(symbol)
+                row["observed_at"] = 2000
+                row["fetched_at"] = 2000
+                return row
+
+        report = MemecoinResearchCycle(
+            FutureTimestampMarketData(), FakeRSS(), clock=lambda: 1000
+        ).run()
+        for row in report.candidates:
+            self.assertIn("timestamp_in_future", row["screening"].reasons)
+            self.assertFalse(row["screening"].eligible_for_paper)
+            self.assertFalse(row["screening"].order_authorized)
+
     def test_scans_only_active_markets_in_configured_quote_assets(self):
         market = FakeMarketData()
         report = MemecoinResearchCycle(market, FakeRSS(), clock=lambda: 1000).run()
