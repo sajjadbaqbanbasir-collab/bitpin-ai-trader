@@ -289,9 +289,9 @@ class PortfolioReplayTests(unittest.TestCase):
         self.assertAlmostEqual(result["fees_paid"], 0.42, places=8)
         self.assertEqual(result["cost_basis_by_symbol"]["AAA_USDT"], 0.0)
         self.assertEqual(result["average_cost_by_symbol"], {})
-        self.assertEqual(result["closed_trade_count"], 2)
-        self.assertEqual(result["winning_trades"], 1)
-        self.assertEqual(result["losing_trades"], 1)
+        self.assertEqual(result["sell_fill_count"], 2)
+        self.assertEqual(result["winning_sell_fills"], 1)
+        self.assertEqual(result["losing_sell_fills"], 1)
         self.assertAlmostEqual(result["win_rate"], 0.5)
         self.assertEqual(
             result["pnl_accounting_method"],
@@ -299,7 +299,7 @@ class PortfolioReplayTests(unittest.TestCase):
         )
         self.assertEqual(
             result["win_rate_unit"],
-            "profitable_sell_fills_not_independent_round_trips",
+            "profitable_sell_fills_divided_by_sell_fills",
         )
         self.assertFalse(result["order_authorized"])
         self.assertEqual(result["execution_mode"], "paper_only")
@@ -319,7 +319,7 @@ class PortfolioReplayTests(unittest.TestCase):
             result["unrealized_pnl"], expected_mark - expected_basis)
         self.assertEqual(result["realized_pnl"], 0.0)
         self.assertIsNone(result["win_rate"])
-        self.assertEqual(result["closed_trade_count"], 0)
+        self.assertEqual(result["sell_fill_count"], 0)
 
 
 if __name__ == "__main__":
