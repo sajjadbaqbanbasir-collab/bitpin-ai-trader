@@ -36,11 +36,16 @@ jobs:
         uses: github/codeql-action/analyze@v3
         with:
           category: "/language:python"
+      - name: Stage SARIF for audit
+        if: always()
+        run: |
+          test -s ../results/python.sarif
+          cp ../results/python.sarif ./codeql-results-python.sarif
       - name: Preserve SARIF for audit
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: codeql-sarif
-          path: results/*.sarif
-          if-no-files-found: warn
+          path: codeql-results-python.sarif
+          if-no-files-found: error
           retention-days: 7
