@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from bitpin import news_feeds
 from bitpin.news_rss_only import RSSOnlyResearcher
@@ -8,6 +9,22 @@ NOW = 1798113600.0  # 2026-12-24 UTC
 
 
 class RSSOnlyTests(unittest.TestCase):
+    def test_default_direct_transport_uses_dns_pinned_https(self):
+        calls = []
+        def pinned_factory():
+            def transport(method, url, headers, body, timeout, max_bytes=0):
+                calls.append((method, url, headers, body, timeout, max_bytes))
+                return 200, b"<rss/>"
+            return transport
+
+        with patch("bitpin.news_rss_only.make_pinned_https_transport", side_effect=pinned_factory) as factory:
+            researcher = RSSOnlyResearcher()
+            feed_url = news_feeds.FEED_TABLE[0][1]
+            result = researcher._default_fetch(feed_url, "direct", 3)
+        factory.assert_called_once_with()
+        self.assertEqual(result, (200, b"<rss/>"))
+        self.assertEqual(calls[0][0:2], ("GET", feed_url))
+
     def test_collects_dated_headlines_without_model_calls(self):
         from bitpin import news_feeds
         calls = []
