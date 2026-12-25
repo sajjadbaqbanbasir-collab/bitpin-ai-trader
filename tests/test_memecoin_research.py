@@ -108,6 +108,31 @@ class MemecoinResearchCycleTests(unittest.TestCase):
         self.assertEqual(report.unscanned_symbol_count, 1)
         self.assertEqual(report.scan_coverage_pct, 50.0)
 
+    def test_quote_scan_coverage_is_reported_independently_for_each_quote_asset(self):
+        class MultiQuoteMarketData(FakeMarketData):
+            def active_symbols(self):
+                return ("DOGE_USDT", "PEPE_USDT", "BTC_IRT", "ETH_IRT")
+
+        report = MemecoinResearchCycle(
+            MultiQuoteMarketData(), FakeRSS(), clock=lambda: 1000,
+            quote_assets=("IRT", "USDT"), max_symbols=2,
+        ).run()
+        self.assertEqual(report.quote_scan_coverage, {
+            "IRT": {
+                "catalogue_symbol_count": 2,
+                "scanned_symbol_count": 0,
+                "unscanned_symbol_count": 2,
+                "scan_coverage_pct": 0.0,
+            },
+            "USDT": {
+                "catalogue_symbol_count": 2,
+                "scanned_symbol_count": 2,
+                "unscanned_symbol_count": 0,
+                "scan_coverage_pct": 100.0,
+            },
+        })
+        self.assertEqual(report.scan_coverage_pct, 50.0)
+
     def test_candidate_base_allowlist_prioritises_meme_assets_before_scan_cap(self):
         market = FakeMarketData()
         report = MemecoinResearchCycle(
