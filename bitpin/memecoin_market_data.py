@@ -5,6 +5,7 @@ The optional matches() method captures a bounded sample of recent public trades 
 the installed client exposes it; missing support is reported as unavailable.
 """
 from decimal import Decimal, InvalidOperation
+from itertools import islice
 import math
 import time
 
@@ -83,6 +84,8 @@ class BitpinReadOnlyMarketData:
             info = row.get("info")
             if isinstance(info, dict) and all(k in info for k in ("price", "base_amount", "side", "time")):
                 out.append(dict(info))
+                if len(out) >= 500:
+                    break
                 continue
             stamp = row.get("timestamp")
             if stamp is None:
@@ -92,23 +95,27 @@ class BitpinReadOnlyMarketData:
                 "base_amount": row.get("amount"), "quote_amount": row.get("cost"),
                 "side": row.get("side"), "time": stamp,
             })
+            if len(out) >= 500:
+                break
         return tuple(out)
 
     @staticmethod
     def _merge_trade_rows(rest_rows, stream_rows, limit=500):
         """Merge REST and stream prints without duplicating identified trades."""
         merged, seen = [], set()
-        for row in tuple(rest_rows or ()) + tuple(stream_rows or ()):
-            if not isinstance(row, dict):
-                continue
-            ident = row.get("id")
-            key = ("id", str(ident)) if ident not in (None, "") else (
-                "row", str(row.get("time", row.get("timestamp"))), str(row.get("price")),
-                str(row.get("base_amount")), str(row.get("side")))
-            if key in seen:
-                continue
-            seen.add(key)
-            merged.append(row)
+        # Bound work per provider and avoid materializing untrusted responses.
+        for rows in (rest_rows, stream_rows):
+            for row in islice(rows or (), limit):
+                if not isinstance(row, dict):
+                    continue
+                ident = row.get("id")
+                key = ("id", str(ident)) if ident not in (None, "") else (
+                    "row", str(row.get("time", row.get("timestamp"))), str(row.get("price")),
+                    str(row.get("base_amount")), str(row.get("side")))
+                if key in seen:
+                    continue
+                seen.add(key)
+                merged.append(row)
         return tuple(merged[-limit:])
 
     def active_symbols(self):
@@ -202,7 +209,7 @@ class BitpinReadOnlyMarketData:
                     polled = self.trade_rest_poll_provider(symbol)
                     if isinstance(polled, dict):
                         polled = polled.get("results", polled.get("matches", ()))
-                    rest_poll_trades = tuple(polled or ()) if isinstance(polled, (list, tuple)) else ()
+                    rest_poll_trades = tuple(islice(polled, 500)) if isinstance(polled, (list, tuple)) else ()
                     baseline_unique = self._merge_trade_rows((), matches)
                     combined_unique = self._merge_trade_rows(baseline_unique, rest_poll_trades)
                     rest_poll_new_count = max(0, len(combined_unique) - len(baseline_unique))
@@ -234,7 +241,7 @@ class BitpinReadOnlyMarketData:
                     if isinstance(raw_candles, dict):
                         raw_candles = raw_candles.get("results", raw_candles.get("candles", ()))
                     if isinstance(raw_candles, (list, tuple)):
-                        candles_by_timeframe[timeframe] = tuple(raw_candles)
+                        candles_by_timeframe[timeframe] = tuple(raw_candles[:120])
                         candle_status[timeframe] = "available" if raw_candles else "empty"
                     else:
                         candle_status[timeframe] = "invalid_response"
