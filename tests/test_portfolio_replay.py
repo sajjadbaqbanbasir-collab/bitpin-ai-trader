@@ -123,5 +123,80 @@ class PortfolioReplayTests(unittest.TestCase):
             simulate_portfolio_replay([], [], float("nan"))
 
 
+    def test_research_shortlist_builds_quote_isolated_paper_intents(self):
+        def candidate(symbol, ask, eligible=True):
+            return {
+                "symbol": symbol,
+                "screening": SimpleNamespace(
+                    eligible_for_paper=eligible, order_authorized=False),
+                "snapshot": {
+                    "best_ask": ask, "execution_mode": "paper_only",
+                    "order_authorized": False,
+                },
+            }
+        report = {
+            "generated_at": 1234,
+            "paper_candidate_shortlist": [
+                {"symbol": "AAA_USDT", "paper_eligible": True,
+                 "order_authorized": False},
+                {"symbol": "BBB_IRT", "paper_eligible": True,
+                 "order_authorized": False},
+                {"symbol": "CCC_USDT", "paper_eligible": True,
+                 "order_authorized": False},
+            ],
+            "candidates": [
+                candidate("AAA_USDT", 10),
+                candidate("BBB_IRT", 100),
+                candidate("CCC_USDT", 5, eligible=False),
+            ],
+        }
+        from bitpin.portfolio_replay import build_paper_buy_decisions
+        decisions = build_paper_buy_decisions(
+            report, "USDT", 1000, max_positions=5,
+            allocation_pct=0.10, fee=0.01)
+        self.assertEqual(len(decisions), 1)
+        self.assertEqual(decisions[0]["symbol"], "AAA_USDT")
+        self.assertEqual(decisions[0]["side"], "buy")
+        self.assertEqual(decisions[0]["decision_received_at"], 1234)
+        self.assertAlmostEqual(decisions[0]["budget_quote"], 100)
+        self.assertAlmostEqual(decisions[0]["quantity"], 100 / 10.1)
+        self.assertEqual(decisions[0]["execution_mode"], "paper_only")
+        self.assertFalse(decisions[0]["order_authorized"])
+
+    def test_research_shortlist_adapter_fails_closed_for_invalid_gates(self):
+        from bitpin.portfolio_replay import build_paper_buy_decisions
+        report = {
+            "generated_at": 1234,
+            "paper_candidate_shortlist": [
+                {"symbol": "AAA_USDT", "paper_eligible": True,
+                 "order_authorized": False},
+                {"symbol": "BBB_USDT", "paper_eligible": True,
+                 "order_authorized": False},
+            ],
+            "candidates": [
+                {
+                    "symbol": "AAA_USDT",
+                    "screening": {"eligible_for_paper": False,
+                                  "order_authorized": False},
+                    "snapshot": {"best_ask": 10, "execution_mode": "paper_only",
+                                 "order_authorized": False},
+                },
+                {
+                    "symbol": "BBB_USDT",
+                    "screening": {"eligible_for_paper": True,
+                                  "order_authorized": False},
+                    "snapshot": {"best_ask": 10, "execution_mode": "live",
+                                 "order_authorized": False},
+                },
+            ],
+        }
+        self.assertEqual(
+            build_paper_buy_decisions(report, "USDT", 1000), ())
+        with self.assertRaises(PortfolioReplayError):
+            build_paper_buy_decisions(report, "USDT", 1000, allocation_pct=1.1)
+        with self.assertRaises(PortfolioReplayError):
+            build_paper_buy_decisions(report, "USDT", 1000, max_positions=True)
+
+
 if __name__ == "__main__":
     unittest.main()
