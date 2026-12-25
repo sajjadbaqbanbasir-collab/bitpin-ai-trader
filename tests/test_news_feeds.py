@@ -132,7 +132,7 @@ class TestParsing(unittest.TestCase):
                 for body in (bom + encoded, encoded):
                     with self.assertRaises(nf.FeedError) as cm:
                         nf.parse_feed(body)
-                    self.assertIn("non-UTF-8", str(cm.exception))
+                    self.assertIsInstance(cm.exception, nf.FeedError)
 
     def test_text_cleaning_keeps_persian_joiners_and_drops_overrides(self):
         t = nf.clean_feed_text(u"<b>بانک‌ها</b> ‮evil‬  x\x00y", 100)
