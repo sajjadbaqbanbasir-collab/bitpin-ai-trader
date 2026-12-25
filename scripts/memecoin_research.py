@@ -168,61 +168,61 @@ def rank_active_memecoin_symbols(client, quote_assets=("USDT",), now=None,
             f"{base}_{quote}" for base in candidate_bases for quote in quotes
         )
     for order, symbol in enumerate(candidates):
-            if symbol not in active_set:
-                diagnostics.append({
-                    "symbol": symbol, "active_on_bitpin": False,
-                    "request_status": "not_listed", "rows_returned": 0,
-                    "valid_timestamps": 0, "fresh_trades_15m": 0,
-                    "latest_trade_age_seconds": None, "error": "",
-                })
-                continue
-            error = ""
-            try:
-                raw_rows = client.matches(symbol)
-                if isinstance(raw_rows, dict):
-                    raw_rows = raw_rows.get("results", raw_rows.get("matches", ()))
-                if isinstance(raw_rows, (list, tuple)):
-                    rows_returned = len(raw_rows)
-                    rows = tuple(islice(raw_rows, 500))
-                    request_status = "ok"
-                else:
-                    rows_returned = 0
-                    rows = ()
-                    request_status = "invalid_response"
-            except Exception as exc:
+        if symbol not in active_set:
+            diagnostics.append({
+                "symbol": symbol, "active_on_bitpin": False,
+                "request_status": "not_listed", "rows_returned": 0,
+                "valid_timestamps": 0, "fresh_trades_15m": 0,
+                "latest_trade_age_seconds": None, "error": "",
+            })
+            continue
+        error = ""
+        try:
+            raw_rows = client.matches(symbol)
+            if isinstance(raw_rows, dict):
+                raw_rows = raw_rows.get("results", raw_rows.get("matches", ()))
+            if isinstance(raw_rows, (list, tuple)):
+                rows_returned = len(raw_rows)
+                rows = tuple(islice(raw_rows, 500))
+                request_status = "ok"
+            else:
                 rows_returned = 0
                 rows = ()
-                request_status = "error"
-                error = f"{type(exc).__name__}: {str(exc)[:140]}"
-            times = [value for row in rows
-                     if (value := _trade_timestamp(row)) is not None
-                     and value <= stamp]
-            timestamp_samples = []
-            for sample in rows[:3]:
-                if isinstance(sample, dict):
-                    timestamp_samples.append({
-                        "keys": sorted(str(key)[:40] for key in sample.keys())[:30],
-                        "timestamp_fields": {
-                            key: {"type": type(sample.get(key)).__name__,
-                                  "value": str(sample.get(key))[:80]}
-                            for key in ("time", "timestamp", "ts", "created_at", "createdAt", "date")
-                            if key in sample
-                        },
-                    })
-                else:
-                    timestamp_samples.append({"row_type": type(sample).__name__})
-            fresh_count = sum(stamp - value <= 15 * 60 for value in times)
-            latest = max(times, default=0.0)
-            diagnostics.append({
-                "symbol": symbol, "active_on_bitpin": True,
-                "request_status": request_status, "rows_returned": rows_returned,
-                "rows_sampled": len(rows), "rows_truncated": rows_returned > len(rows),
-                "valid_timestamps": len(times), "fresh_trades_15m": fresh_count,
-                "latest_trade_age_seconds": round(stamp - latest, 3) if latest else None,
-                "timestamp_samples": timestamp_samples,
-                "error": error,
-            })
-            ranked.append((symbol, fresh_count, len(times), latest, -order))
+                request_status = "invalid_response"
+        except Exception as exc:
+            rows_returned = 0
+            rows = ()
+            request_status = "error"
+            error = f"{type(exc).__name__}: {str(exc)[:140]}"
+        times = [value for row in rows
+                 if (value := _trade_timestamp(row)) is not None
+                 and value <= stamp]
+        timestamp_samples = []
+        for sample in rows[:3]:
+            if isinstance(sample, dict):
+                timestamp_samples.append({
+                    "keys": sorted(str(key)[:40] for key in sample.keys())[:30],
+                    "timestamp_fields": {
+                        key: {"type": type(sample.get(key)).__name__,
+                              "value": str(sample.get(key))[:80]}
+                        for key in ("time", "timestamp", "ts", "created_at", "createdAt", "date")
+                        if key in sample
+                    },
+                })
+            else:
+                timestamp_samples.append({"row_type": type(sample).__name__})
+        fresh_count = sum(stamp - value <= 15 * 60 for value in times)
+        latest = max(times, default=0.0)
+        diagnostics.append({
+            "symbol": symbol, "active_on_bitpin": True,
+            "request_status": request_status, "rows_returned": rows_returned,
+            "rows_sampled": len(rows), "rows_truncated": rows_returned > len(rows),
+            "valid_timestamps": len(times), "fresh_trades_15m": fresh_count,
+            "latest_trade_age_seconds": round(stamp - latest, 3) if latest else None,
+            "timestamp_samples": timestamp_samples,
+            "error": error,
+        })
+        ranked.append((symbol, fresh_count, len(times), latest, -order))
     ranked.sort(key=lambda item: (item[1], item[2], item[3], item[4]), reverse=True)
     if diagnostics_out is not None:
         diagnostics_out.extend(diagnostics)
