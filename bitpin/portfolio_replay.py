@@ -191,12 +191,18 @@ def simulate_portfolio_replay(events, decisions, initial_cash,
         })
 
     holdings = {}
+    cost_basis = {}
     marks = {}
     consumed_snapshot_at = {}
     equity_curve = []
     fills = []
     rejected = []
     fees_paid = 0.0
+    turnover_quote = 0.0
+    realized_pnl = 0.0
+    closed_trade_count = 0
+    winning_trades = 0
+    losing_trades = 0
     peak = cash
     max_drawdown = 0.0
 
@@ -279,11 +285,30 @@ def simulate_portfolio_replay(events, decisions, initial_cash,
         if side == "buy":
             cash -= execution["net_quote"]
             holdings[symbol] = holdings.get(symbol, 0.0) + execution["filled_base"]
+            # Average-cost basis includes acquisition fees (net quote paid).
+            cost_basis[symbol] = cost_basis.get(symbol, 0.0) + execution["net_quote"]
         else:
             cash += execution["net_quote"]
+            previous_inventory = holdings.get(symbol, 0.0)
+            previous_basis = cost_basis.get(symbol, 0.0)
+            if previous_inventory <= 0:
+                raise PortfolioReplayError("sell fill has no matching inventory")
+            allocated_basis = previous_basis * (
+                execution["filled_base"] / previous_inventory)
+            realized_pnl += execution["net_quote"] - allocated_basis
+            cost_basis[symbol] = max(0.0, previous_basis - allocated_basis)
             holdings[symbol] = max(
-                0.0, holdings.get(symbol, 0.0) - execution["filled_base"])
+                0.0, previous_inventory - execution["filled_base"])
+            if holdings[symbol] <= 1e-12:
+                holdings[symbol] = 0.0
+                cost_basis[symbol] = 0.0
+            closed_trade_count += 1
+            if execution["net_quote"] - allocated_basis > 1e-12:
+                winning_trades += 1
+            elif execution["net_quote"] - allocated_basis < -1e-12:
+                losing_trades += 1
         fees_paid += execution["fee_quote"]
+        turnover_quote += execution["gross_quote"]
         fill = dict(execution)
         fill["decision_id"] = decision["decision_id"]
         fill["cash_after"] = cash
@@ -297,6 +322,19 @@ def simulate_portfolio_replay(events, decisions, initial_cash,
             max_drawdown = max(max_drawdown, (peak - value) / peak)
 
     final_equity = portfolio_value()
+    unrealized_pnl = sum(
+        marks[symbol] * amount - cost_basis.get(symbol, 0.0)
+        for symbol, amount in holdings.items()
+        if amount > 0 and symbol in marks
+    )
+    average_cost_by_symbol = {
+        symbol: cost_basis[symbol] / amount
+        for symbol, amount in holdings.items()
+        if amount > 0 and cost_basis.get(symbol, 0.0) > 0
+    }
+    win_rate = (
+        winning_trades / closed_trade_count if closed_trade_count else None
+    )
     return {
         "status": "completed",
         "initial_cash": _finite(initial_cash, "initial_cash", 0.000000000001),
@@ -308,6 +346,18 @@ def simulate_portfolio_replay(events, decisions, initial_cash,
         "total_return": final_equity / float(initial_cash) - 1.0,
         "max_drawdown": max_drawdown,
         "fees_paid": fees_paid,
+        "turnover_quote": turnover_quote,
+        "realized_pnl": realized_pnl,
+        "unrealized_pnl": unrealized_pnl,
+        "total_pnl": final_equity - float(initial_cash),
+        "cost_basis_by_symbol": dict(cost_basis),
+        "average_cost_by_symbol": average_cost_by_symbol,
+        "closed_trade_count": closed_trade_count,
+        "winning_trades": winning_trades,
+        "losing_trades": losing_trades,
+        "win_rate": win_rate,
+        "pnl_accounting_method": "average_cost_including_buy_fees",
+        "win_rate_unit": "profitable_sell_fills_not_independent_round_trips",
         "fills": fills,
         "rejected_decisions": rejected,
         "execution_mode": "paper_only",
