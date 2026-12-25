@@ -144,7 +144,7 @@ class MemecoinResearchCycleTests(unittest.TestCase):
             def candidate_snapshot(self, symbol):
                 row = super().candidate_snapshot(symbol)
                 rows = {}
-                for timeframe, seconds in (("1m", 60), ("5m", 300), ("1h", 3600)):
+                for timeframe, seconds in (("1m", 60), ("5m", 300), ("15m", 900), ("1h", 3600)):
                     rows[timeframe] = [
                         {"ts": 1000000 - (60 - index) * seconds, "resolution": timeframe, "open": 100 + index,
                          "high": 102 + index, "low": 99 + index,
@@ -170,6 +170,13 @@ class MemecoinResearchCycleTests(unittest.TestCase):
         self.assertFalse(any(row["screening"].order_authorized
                              for row in with_candles.candidates))
         self.assertEqual(with_candles.candidates[0]["technical_analysis"]["status"], "available")
+        self.assertEqual(with_candles.candidates[0]["technical_analysis"]["technical_opportunity"]["confidence_pct"], 100)
+        self.assertEqual(
+            sorted(row["research_priority_rank"] for row in with_candles.candidates),
+            [1, 2],
+        )
+        self.assertTrue(all(not row["screening"].eligible_for_paper
+                            for row in with_candles.candidates))
 
     def test_report_output_forces_paper_only_when_snapshot_claims_live(self):
         class UnsafeSnapshotMarketData(FakeMarketData):
