@@ -2976,7 +2976,7 @@ class Runner:
         rec = {"t": round(float(self.clock()), 3), "kind": kind, "mode": self.mode}
         rec.update({k: v for k, v in fields.items() if v is not None})
         ident = key if key is not None else json.dumps(rec, sort_keys=True, default=str)
-        rec["id"] = hashlib.sha1(("%s|%s|%s" % (self.mode, kind, ident)).encode("utf-8")).hexdigest()[:16]
+        rec["id"] = hashlib.sha1(("%s|%s|%s" % (self.mode, kind, ident)).encode("utf-8"), usedforsecurity=False).hexdigest()[:16]
         try:
             line = self._redact(json.dumps(rec, sort_keys=True, default=str, ensure_ascii=False))
             with open(os.path.join(self.state_dir, EVENTS_LOG), "a", encoding="utf-8") as f:
