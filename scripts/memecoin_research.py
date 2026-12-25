@@ -122,11 +122,11 @@ def _trade_timestamp(row):
 def rank_active_memecoin_symbols(client, quote_assets=("USDT",), now=None,
                                   max_symbols=12, candidate_bases=MEMECOIN_BASES,
                                   diagnostics_out=None):
-    """Rank Bitpin-listed meme markets by recent public-trade activity.
+    """Rank a bounded sample of Bitpin markets by recent public-trade activity.
 
-    One bounded public matches request is made per candidate market. The ranking
-    is a data-collection priority only; it is not a trade signal or eligibility
-    decision. Missing/stale trade data receives no freshness credit.
+    Pass candidate_bases=None to sample the active market catalogue across the
+    selected quote assets. The default remains the curated meme universe.
+    Ranking is collection priority only, never a trade signal or eligibility decision.
     """
     if isinstance(max_symbols, bool) or not isinstance(max_symbols, int) or max_symbols < 1:
         raise ValueError("max_symbols must be a positive integer")
@@ -147,9 +147,17 @@ def rank_active_memecoin_symbols(client, quote_assets=("USDT",), now=None,
     active_set = set(BitpinReadOnlyMarketData(client).active_symbols())
     ranked = []
     diagnostics = []
-    for order, base in enumerate(candidate_bases):
-        for quote in quotes:
-            symbol = f"{base}_{quote}"
+    if candidate_bases is None:
+        # Generic all-market mode; request volume remains bounded by max_symbols.
+        candidates = tuple(sorted(
+            symbol for symbol in active_set
+            if symbol.rsplit("_", 1)[-1].upper() in quotes
+        ))[:max_symbols]
+    else:
+        candidates = tuple(
+            f"{base}_{quote}" for base in candidate_bases for quote in quotes
+        )
+    for order, symbol in enumerate(candidates):
             if symbol not in active_set:
                 diagnostics.append({
                     "symbol": symbol, "active_on_bitpin": False,
