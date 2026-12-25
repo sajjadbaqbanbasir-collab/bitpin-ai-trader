@@ -322,15 +322,17 @@ def analyze_multi_timeframe_candles(candles_by_timeframe, now):
                 timeframe: {
                     "status": results[timeframe]["status"],
                     "trend": results[timeframe].get("trend", "unknown"),
-                    "weight": weights[timeframe],
+                    "role": "intraday_score_component" if timeframe in core else "higher_timeframe_context_only",
+                    "weight": weights.get(timeframe),
                     "weighted_contribution": (
                         weights[timeframe] * (1 if results[timeframe].get("trend") == "bullish"
                                                else -1 if results[timeframe].get("trend") == "bearish"
                                                else 0)
-                        if results[timeframe]["status"] == "available" else None
+                        if timeframe in core and results[timeframe]["status"] == "available"
+                        else None
                     ),
                 }
-                for timeframe in core
+                for timeframe in (*core, "1h")
             },
             "weighted_trend_total": weighted_trend,
             "available_trend_weight": available_weight,
