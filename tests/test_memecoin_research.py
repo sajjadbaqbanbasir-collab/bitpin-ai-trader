@@ -124,15 +124,46 @@ class MemecoinResearchCycleTests(unittest.TestCase):
                 "scanned_symbol_count": 2,
                 "unscanned_symbol_count": 0,
                 "scan_coverage_pct": 100.0,
+                "snapshot_attempt_count": 2,
+                "snapshot_success_count": 2,
+                "snapshot_fetch_error_count": 0,
+                "snapshot_success_coverage_pct": 100.0,
             },
             "USDT": {
                 "catalogue_symbol_count": 2,
                 "scanned_symbol_count": 0,
                 "unscanned_symbol_count": 2,
                 "scan_coverage_pct": 0.0,
+                "snapshot_attempt_count": 0,
+                "snapshot_success_count": 0,
+                "snapshot_fetch_error_count": 0,
+                "snapshot_success_coverage_pct": 0.0,
             },
         })
         self.assertEqual(report.scan_coverage_pct, 50.0)
+
+    def test_quote_coverage_distinguishes_snapshot_attempts_from_successes(self):
+        class PartialFailureMarketData(FakeMarketData):
+            def candidate_snapshot(self, symbol):
+                if symbol == "DOGE_USDT":
+                    self.snapshots.append(symbol)
+                    raise TimeoutError("public snapshot timed out")
+                return super().candidate_snapshot(symbol)
+
+        report = MemecoinResearchCycle(
+            PartialFailureMarketData(), FakeRSS(), clock=lambda: 1000,
+            quote_assets=("IRT", "USDT"),
+        ).run()
+        usdt = report.quote_scan_coverage["USDT"]
+        self.assertEqual(usdt["catalogue_symbol_count"], 2)
+        self.assertEqual(usdt["scanned_symbol_count"], 2)
+        self.assertEqual(usdt["snapshot_attempt_count"], 2)
+        self.assertEqual(usdt["snapshot_success_count"], 1)
+        self.assertEqual(usdt["snapshot_fetch_error_count"], 1)
+        self.assertEqual(usdt["snapshot_success_coverage_pct"], 50.0)
+        self.assertEqual(report.quote_scan_coverage["IRT"]["snapshot_success_count"], 0)
+        self.assertEqual(report.error_count, 1)
+        self.assertFalse(report.order_authorized)
 
     def test_quote_coverage_uses_curated_catalogue_before_scan_cap(self):
         class MultiQuoteMarketData(FakeMarketData):
@@ -181,12 +212,20 @@ class MemecoinResearchCycleTests(unittest.TestCase):
                 "scanned_symbol_count": 0,
                 "unscanned_symbol_count": 0,
                 "scan_coverage_pct": None,
+                "snapshot_attempt_count": 0,
+                "snapshot_success_count": 0,
+                "snapshot_fetch_error_count": 0,
+                "snapshot_success_coverage_pct": None,
             },
             "USDT": {
                 "catalogue_symbol_count": 0,
                 "scanned_symbol_count": 0,
                 "unscanned_symbol_count": 0,
                 "scan_coverage_pct": None,
+                "snapshot_attempt_count": 0,
+                "snapshot_success_count": 0,
+                "snapshot_fetch_error_count": 0,
+                "snapshot_success_coverage_pct": None,
             },
         })
 
