@@ -35,3 +35,22 @@
 `simulate_portfolio_replay(events, decisions, initial_cash, ...)` یا آداپتور سخت‌گیرانه `simulate_portfolio_journal_replay(replay_result, decisions, initial_cash, ...)` که خروجی `JournalReplayReader` را بررسی می‌کند.
 
 همواره `execution_mode=paper_only` و `order_authorized=false` برمی‌گرداند. این ماژول هیچ broker، runner، API سفارش یا credential وارد نمی‌کند.
+
+
+## گزارش خلاصهٔ قابل‌نمایش
+
+پس از اجرای موفق replay، تابع
+`build_portfolio_replay_report(replay_result)` یک دیکشنری نسخه‌دار و مناسب
+برای اتصال به داشبورد یا خروجی JSON می‌سازد. این تابع موتور replay را دوباره
+اجرا نمی‌کند و فقط داده‌های موجود در نتیجه را خلاصه می‌کند.
+
+گزارش شامل بازده و PnL کل/تحقق‌یافته/تحقق‌نیافته، کارمزد و گردش، win rate
+به‌همراه تعداد fillهای فروش، drawdown، نسبت نقد و سرمایه‌گذاری، تمرکز مواجهه،
+تعداد تصمیم‌های ردشده و ردیف عملکرد هر نماد است. مقادیر ناموجود `None`
+باقی می‌مانند و به صفر تبدیل نمی‌شوند؛ وضعیت `pnl_status` و `mark_status`
+هر نماد باید در نمایش حفظ شود.
+
+این گزارش تنها نتیجه‌ای را می‌پذیرد که `status=completed`،
+`execution_mode=paper_only` و `order_authorized=false` داشته باشد.
+هشدارهای درون گزارش یادآوری می‌کنند که replay نتیجهٔ زنده نیست، صف سفارش و
+پیوستگی دفتر بازسازی نمی‌شوند و drawdown مسیر درون‌معامله‌ای را مشاهده نمی‌کند.
