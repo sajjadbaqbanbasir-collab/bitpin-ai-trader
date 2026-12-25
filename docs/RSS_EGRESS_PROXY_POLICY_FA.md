@@ -15,6 +15,7 @@
 - ماژول `bitpin/egress_policy.py` یک primitive مستقل برای اعتبارسنجی مجموعهٔ IPهای DNS اضافه می‌کند: مجموعهٔ خالی، پاسخ malformed، هر IP غیرعمومی، IPv4-mapped IPv6 و IPv6 دارای scope رد می‌شوند؛ وجود حتی یک IP نامعتبر کل مجموعه را رد می‌کند.
 - این helper به‌تنهایی DNS را resolve نمی‌کند یا اتصال شبکه‌ای را ایمن نمی‌سازد.
 - transport مستقیم `bitpin/pinned_https.py` تمام پاسخ‌های A/AAAA را بررسی می‌کند و TCP را به IP تأییدشده pin می‌کند؛ hostname اصلی برای TLS SNI، اعتبارسنجی گواهی و Host HTTP حفظ می‌شود. فقط HTTPS روی پورت 443 پذیرفته می‌شود و redirect خودکار دنبال نمی‌شود.
+- RSS-only اکنون transport مستقیم pin‌شده و transport پروکسی را جدا نگه می‌دارد؛ feedهای دارای route=`proxy` واقعاً از proxy و feedهای دارای route=`direct` واقعاً از اتصال pin‌شده استفاده می‌کنند. در صورت شکست شبکه، fallback فقط مطابق سیاست `fetch_feeds` انجام می‌شود و فیلد `route` گزارش، مسیر واقعی هر تلاش موفق/ناموفق را ثبت می‌کند.
 - انتظار برای DNS در transport مستقیم اکنون با همان deadline یکنواخت درخواست محدود است. resolver سیستم‌عامل در worker daemon اجرا می‌شود؛ اگر resolver سیستم‌عامل گیر کند، انتظار درخواست timeout می‌شود و worker ممکن است تا بازگشت resolver در پس‌زمینه باقی بماند. این timeout، DNS را از نظر زمانی در سطح درخواست محدود می‌کند، اما resolver سیستم‌عامل را لغو نمی‌کند.
 - تضمین pinning به مسیر proxy تعمیم داده نمی‌شود؛ proxy باید تمام پاسخ‌های A/AAAA را خودش بررسی و IP مقصد را pin کند.
 
