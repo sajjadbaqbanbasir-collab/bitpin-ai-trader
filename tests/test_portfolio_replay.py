@@ -283,6 +283,14 @@ class PortfolioReplayTests(unittest.TestCase):
         )
         self.assertEqual(len(result["fills"]), 3)
         self.assertAlmostEqual(result["realized_pnl"], 1.18, places=8)
+        self.assertAlmostEqual(
+            result["realized_pnl_by_symbol"]["AAA_USDT"], 1.18, places=8)
+        self.assertAlmostEqual(
+            result["fills"][0]["acquisition_cost_basis"], 20.402, places=8)
+        self.assertAlmostEqual(
+            result["fills"][1]["allocated_cost_basis"], 10.201, places=8)
+        self.assertAlmostEqual(result["fills"][1]["realized_pnl"], 1.579, places=8)
+        self.assertAlmostEqual(result["fills"][2]["realized_pnl"], -0.399, places=8)
         self.assertAlmostEqual(result["unrealized_pnl"], 0.0, places=8)
         self.assertAlmostEqual(result["total_pnl"], 1.18, places=8)
         self.assertAlmostEqual(result["turnover_quote"], 42.0, places=8)
