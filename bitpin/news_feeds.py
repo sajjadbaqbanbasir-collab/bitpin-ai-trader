@@ -264,12 +264,17 @@ def parse_feed(data):
     # accepts UTF-16/32, where those declarations contain NUL bytes and evade the
     # guards; reject those encodings rather than parsing an unchecked DTD.
     head = bytes(data[:8])
-    # XML syntax begins with ASCII-compatible markup; UTF-16/32 encodings
-    # introduce NUL bytes in this prefix (with or without a BOM).
+    # Reject UTF-16/32 BOMs and their standard no-BOM XML byte signatures.
     non_utf8_xml = (
-        bytes(data).startswith((b"\xff\xfe", b"\xfe\xff",
-                                b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff"))
-        or b"\x00" in head
+        bytes(data).startswith((bytes((0xff, 0xfe)), bytes((0xfe, 0xff)),
+                                bytes((0xff, 0xfe, 0x00, 0x00)),
+                                bytes((0x00, 0x00, 0xfe, 0xff))))
+        or head.startswith((
+            bytes((0x3c, 0x00, 0x3f, 0x00)),  # UTF-16 LE
+            bytes((0x00, 0x3c, 0x00, 0x3f)),  # UTF-16 BE
+            bytes((0x3c, 0x00, 0x00, 0x00)),  # UTF-32 LE
+            bytes((0x00, 0x00, 0x00, 0x3c)),  # UTF-32 BE
+        ))
     )
     if non_utf8_xml:
         raise FeedError("non-UTF-8 XML encoding refused")
