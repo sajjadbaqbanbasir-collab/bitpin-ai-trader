@@ -233,6 +233,22 @@ class TestFetching(unittest.TestCase):
         self.assertFalse(res[0].ok)
         self.assertEqual([c[1] for c in fake.calls], ["direct"])
 
+    def test_proxy_required_fails_closed_when_missing(self):
+        fake = FakeFeeds(default=(200, RSS_REUTERS))
+        res = nf.fetch_feeds([nf.Feed("reuters.com", "https://r/feed", "proxy")], fake,
+                             has_proxy=False, require_proxy=True)
+        self.assertFalse(res[0].ok)
+        self.assertIn("required feed proxy", res[0].error)
+        self.assertEqual(fake.calls, [])
+
+    def test_proxy_required_never_falls_back_to_direct(self):
+        fake = FakeFeeds({("https://r/feed", "proxy"): ConnectionResetError("proxy down"),
+                          ("https://r/feed", "direct"): (200, RSS_REUTERS)})
+        res = nf.fetch_feeds([nf.Feed("reuters.com", "https://r/feed", "proxy")], fake,
+                             has_proxy=True, require_proxy=True)
+        self.assertFalse(res[0].ok)
+        self.assertEqual([call[1] for call in fake.calls], ["proxy"])
+
 
 class TestMessagesAndRefs(unittest.TestCase):
     def headlines(self):
@@ -410,6 +426,10 @@ class TestConfig(unittest.TestCase):
     def test_mode_and_feeds(self):
         self.assertEqual(validate_news_config({})["mode"], "feeds")
         self.assertIsNone(validate_news_config({})["feeds"])
+        self.assertFalse(validate_news_config({})["feeds_require_proxy"])
+        self.assertTrue(validate_news_config({"feeds_require_proxy": True})["feeds_require_proxy"])
+        with self.assertRaises(NewsConfigError):
+            validate_news_config({"feeds_require_proxy": "true"})
         self.assertEqual(validate_news_config({"mode": "search"})["mode"], "search")
         self.assertEqual(validate_news_config({"feeds": ["https://www.tasnimnews.ir/rss",
                                                          "https://www.tasnimnews.ir/rss"]})["feeds"],
