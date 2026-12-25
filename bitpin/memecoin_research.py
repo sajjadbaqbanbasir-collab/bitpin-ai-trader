@@ -52,6 +52,7 @@ class MemecoinResearchReport:
     scanned_symbol_count: int = 0
     unscanned_symbol_count: int = 0
     scan_coverage_pct: Optional[float] = None
+    quote_scan_coverage: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     execution_mode: str = "paper_only"
     order_authorized: bool = False
 
@@ -267,6 +268,10 @@ class MemecoinResearchCycle:
         # Coverage metrics distinguish the catalogue from the bounded sample actually
         # fetched in this run; a partial sample is never presented as full coverage.
         catalogue_symbol_count = len(selected)
+        catalogue_by_quote = {}
+        for market_symbol in selected:
+            quote = market_symbol.rsplit("_", 1)[-1].upper()
+            catalogue_by_quote[quote] = catalogue_by_quote.get(quote, 0) + 1
         # Bound public REST calls per run; when enabled, advance through the full
         # active catalogue on each time window instead of starving later symbols.
         if self.max_symbols is not None:
@@ -544,4 +549,26 @@ class MemecoinResearchCycle:
                 round(100.0 * len(selected) / catalogue_symbol_count, 2)
                 if catalogue_symbol_count else None
             ),
+            quote_scan_coverage={
+                quote: {
+                    "catalogue_symbol_count": total,
+                    "scanned_symbol_count": sum(
+                        1 for market_symbol in selected
+                        if market_symbol.rsplit("_", 1)[-1].upper() == quote
+                    ),
+                    "unscanned_symbol_count": max(
+                        0, total - sum(
+                            1 for market_symbol in selected
+                            if market_symbol.rsplit("_", 1)[-1].upper() == quote
+                        )
+                    ),
+                    "scan_coverage_pct": round(
+                        100.0 * sum(
+                            1 for market_symbol in selected
+                            if market_symbol.rsplit("_", 1)[-1].upper() == quote
+                        ) / total, 2
+                    ) if total else None,
+                }
+                for quote, total in sorted(catalogue_by_quote.items())
+            },
         )
