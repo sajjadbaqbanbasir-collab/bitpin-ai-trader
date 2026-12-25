@@ -64,6 +64,17 @@ class MarketIntegrityTests(unittest.TestCase):
         self.assertIn("duplicate_trade_ids", result["flags"])
         self.assertIn("bid_depth_concentrated_at_top_level", result["flags"])
 
+    def test_non_finite_and_oversized_epoch_values_fail_closed(self):
+        for invalid_clock in (Decimal("1e10000"), Decimal("-1e10000"),
+                              float("nan"), float("inf"), float("-inf")):
+            with self.subTest(now_ts=invalid_clock):
+                with self.assertRaises(ValueError):
+                    analyze_market_integrity([], [], [], invalid_clock)
+        rows = [trade(1, stamp=Decimal("1e10000"))]
+        result = analyze_market_integrity(rows, [], [], 1000)
+        self.assertEqual(result["trade_count"], 0)
+        self.assertEqual(result["invalid_trade_count"], 1)
+
     def test_bounds_and_invalid_clock(self):
         with self.assertRaises(ValueError):
             analyze_market_integrity([], [], [], 0)
