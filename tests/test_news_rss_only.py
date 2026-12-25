@@ -25,6 +25,42 @@ class RSSOnlyTests(unittest.TestCase):
         self.assertEqual(result, (200, b"<rss/>"))
         self.assertEqual(calls[0][0:2], ("GET", feed_url))
 
+    def test_configured_proxy_uses_matching_transport_and_route(self):
+        calls = []
+
+        def transport(label):
+            def send(method, url, headers, body, timeout, max_bytes=0):
+                calls.append((label, method, url))
+                return 200, b"<rss/>"
+            return send
+
+        with patch("bitpin.news_rss_only.make_pinned_https_transport", return_value=transport("pinned")):
+            with patch("bitpin.news_rss_only.make_news_transport", return_value=transport("proxy")):
+                researcher = RSSOnlyResearcher(proxy="http://127.0.0.1:8080")
+                direct_url = next(url for _, url, route in news_feeds.FEED_TABLE if route == "direct")
+                proxy_url = next(url for _, url, route in news_feeds.FEED_TABLE if route == "proxy")
+                researcher._fetch_allowed(direct_url, "direct", 3)
+                researcher._fetch_allowed(proxy_url, "proxy", 3)
+
+        self.assertEqual(calls, [
+            ("pinned", "GET", direct_url),
+            ("proxy", "GET", proxy_url),
+        ])
+
+    def test_proxy_configured_fetcher_reports_actual_per_feed_routes(self):
+        calls = []
+        def fetch(url, route, timeout):
+            calls.append((url, route))
+            return 503, b""
+        researcher = RSSOnlyResearcher(
+            fetch=fetch, proxy="http://127.0.0.1:8080",
+            clock=lambda: NOW, deadline=5,
+        )
+        researcher.research()
+        route_by_url = {url: route for url, route in calls}
+        for _, url, configured_route in news_feeds.FEED_TABLE:
+            self.assertEqual(route_by_url[url], configured_route)
+
     def test_collects_dated_headlines_without_model_calls(self):
         from bitpin import news_feeds
         calls = []
