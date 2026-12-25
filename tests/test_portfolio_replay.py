@@ -1,4 +1,5 @@
 import unittest
+from decimal import Decimal
 from types import SimpleNamespace
 
 from bitpin.portfolio_replay import (
@@ -145,7 +146,7 @@ class PortfolioReplayTests(unittest.TestCase):
                  "order_authorized": False},
             ],
             "candidates": [
-                candidate("AAA_USDT", 10),
+                candidate("AAA_USDT", Decimal("10")),
                 candidate("BBB_IRT", 100),
                 candidate("CCC_USDT", 5, eligible=False),
             ],
