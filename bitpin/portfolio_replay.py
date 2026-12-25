@@ -5,6 +5,7 @@ are simulated against one fresh, previously unused public book snapshot per
 symbol and decision. No broker, exchange client, strategy, or live order path.
 """
 import math
+from decimal import Decimal
 
 from .event_execution_replay import (
     SnapshotExecutionError, simulate_snapshot_execution,
@@ -22,9 +23,12 @@ _BOOK_TYPES = frozenset((
 
 
 def _finite(value, name, minimum=None):
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
         raise PortfolioReplayError("%s must be numeric" % name)
-    value = float(value)
+    try:
+        value = float(value)
+    except (OverflowError, TypeError, ValueError):
+        raise PortfolioReplayError("%s is invalid" % name)
     if not math.isfinite(value) or (minimum is not None and value < minimum):
         raise PortfolioReplayError("%s is invalid" % name)
     return value
