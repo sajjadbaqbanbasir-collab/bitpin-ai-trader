@@ -1530,9 +1530,9 @@ def validate_news_config(config):
 
 
 def check_feed_urls(value, name="news.feeds", error=None):
-    """v3.7: extra feed URLs must be HTTPS URLs of a public site domain (no IP address, credentials, whitespace,
-    quotes or oversized URL). HTTPS is required so an on-path network cannot silently rewrite the feed before its
-    headlines enter research. Their article links still count only when the article is on news.sources."""
+    """Extra feed URLs must use HTTPS on the standard port 443 and a public site domain (no IP address,
+    credentials, whitespace, quotes or oversized URL). Restricting the port avoids turning custom feeds into
+    arbitrary HTTPS service probes. Their article links still count only when the article is on news.sources."""
     error = error or NewsConfigError
     if value is None:
         return None
@@ -1543,19 +1543,18 @@ def check_feed_urls(value, name="news.feeds", error=None):
     out = []
     for v in value:
         u = v.strip() if isinstance(v, str) else ""
-        host = ""
+        host, scheme, port = "", "", None
         if u and len(u) <= FEED_URL_CHARS and news_feeds.clean_link(u, FEED_URL_CHARS) == u:
             try:
-                host = urllib.parse.urlsplit(u).hostname or ""
+                parsed = urllib.parse.urlsplit(u)
+                host = parsed.hostname or ""
+                scheme = parsed.scheme.lower()
+                port = parsed.port
             except ValueError:
-                host = ""
-        try:
-            scheme = urllib.parse.urlsplit(u).scheme.lower() if u else ""
-        except ValueError:
-            scheme = ""
+                host, scheme, port = "", "", None
         if (scheme != "https" or not host or normalize_source(host) is None
-                or re.match(r"^[0-9.]+$", host) or ":" in host):
-            raise error("%s: %r is not an HTTPS feed URL of a site (like https://www.example.com/rss)"
+                or re.match(r"^[0-9.]+$", host) or ":" in host or port not in (None, 443)):
+            raise error("%s: %r is not an HTTPS feed URL of a public site on the standard port 443"
                         % (name, str(v)[:80]))
         if u not in out:
             out.append(u)
