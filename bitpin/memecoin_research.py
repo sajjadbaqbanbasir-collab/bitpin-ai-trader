@@ -350,6 +350,25 @@ class MemecoinResearchCycle:
         ), reverse=True)
         for rank, row in enumerate(results, 1):
             row["research_priority_rank"] = rank
+            technical = row["technical_analysis"]
+            opportunity = technical.get("technical_opportunity", {})
+            hourly = technical.get("higher_timeframe_context", {})
+            momentum = technical.get("momentum_context", {})
+            row["research_priority"] = {
+                "rank": rank,
+                "technical_score": opportunity.get("score"),
+                "data_coverage_pct": opportunity.get(
+                    "data_coverage_pct", opportunity.get("confidence_pct", 0)
+                ),
+                "screening_score": getattr(row["screening"], "score", 0),
+                "hourly_confirmation": hourly.get("confirms_intraday_direction"),
+                "momentum_alignment": momentum.get("alignment", "unavailable"),
+                "paper_eligible": bool(row["screening"].eligible_for_paper),
+                "ranking_policy": (
+                    "technical score, data coverage, screening score, then symbol; "
+                    "eligibility is an independent gate and is not inferred from rank"
+                ),
+            }
 
         status = "completed_with_candidates" if results else (
             "completed_no_markets" if not selected else "completed_with_errors")
