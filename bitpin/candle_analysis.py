@@ -241,20 +241,36 @@ def analyze_multi_timeframe_candles(candles_by_timeframe, now):
     if not isinstance(candles_by_timeframe, dict):
         raise ValueError("candles_by_timeframe must be a mapping")
     results = {}
-    for timeframe in ("1m", "5m", "1h"):
+    for timeframe in ("1m", "5m", "15m", "1h"):
         rows = candles_by_timeframe.get(timeframe)
         results[timeframe] = _analyze_one(rows, timeframe, now_value) if rows is not None else {
             "status": "unavailable", "timeframe": timeframe,
             "raw_count": 0, "closed_candle_count": 0,
             "invalid_count": 0, "latest_candle_age_seconds": None,
         }
-    usable = [row for row in results.values() if row["status"] == "available"]
+    core = ("1m", "5m", "15m")
+    usable = [results[key] for key in core if results[key]["status"] == "available"]
     trends = [row["trend"] for row in usable if row["trend"] != "unknown"]
-    aligned = len(usable) == 3 and len(trends) == 3 and len(set(trends)) == 1
+    aligned = len(usable) == len(core) and len(trends) == len(core) and len(set(trends)) == 1
+    weights = {"1m": 1, "5m": 2, "15m": 3}
+    weighted_trend = sum(
+        weights[key] * (1 if results[key]["trend"] == "bullish" else
+                        -1 if results[key]["trend"] == "bearish" else 0)
+        for key in core if results[key]["status"] == "available"
+    )
+    available_weight = sum(weights[key] for key in core if results[key]["status"] == "available")
+    technical_score = (round(50 + 30 * weighted_trend / available_weight)
+                       if available_weight else None)
     return {
-        "status": "available" if len(usable) == 3 else "partial" if usable else "unavailable",
+        "status": "available" if len(usable) == len(core) else "partial" if usable else "unavailable",
         "timeframes": results,
         "trend_alignment": "aligned" if aligned else "mixed_or_incomplete",
+        "technical_opportunity": {
+            "score": technical_score,
+            "confidence_pct": round(100 * len(usable) / len(core)),
+            "weighting": {"1m": 1, "5m": 2, "15m": 3},
+            "meaning": "heuristic trend-consistency ranking only; not a return probability or trade signal",
+        },
         "interpretation": "descriptive_technical_features_not_a_trade_signal",
         "execution_mode": "paper_only", "order_authorized": False,
     }
