@@ -70,7 +70,7 @@ class MemecoinResearchCLITests(unittest.TestCase):
             PublicOnlyClient(), QuietRSS(), now=1000,
             quote_assets=("IRT", "USDT"), max_symbols=100, candidate_bases=None,
         )
-        self.assertEqual(report.scanned_symbols, ("DOGE_USDT", "BTC_IRT"))
+        self.assertEqual(report.scanned_symbols, ("BTC_IRT", "DOGE_USDT"))
         self.assertFalse(report.order_authorized)
 
     def test_build_report_uses_public_market_methods_only_and_never_authorizes_orders(self):
