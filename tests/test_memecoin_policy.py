@@ -86,6 +86,16 @@ class MemecoinScreeningTests(unittest.TestCase):
         with self.assertRaises(CandidateValidationError):
             screen_candidate([], {"DOGE_USDT"}, 1000)
 
+    def test_extreme_finite_decimal_values_outside_float_range_are_rejected(self):
+        for field, value in (("observed_at", "1e10000"),
+                             ("spread_bps", "1e10000"),
+                             ("quote_volume_24h", "1e10000"),
+                             ("bid_depth_quote", "1e-10000")):
+            with self.subTest(field=field, value=value):
+                with self.assertRaises(CandidateValidationError):
+                    screen_candidate(self.candidate(**{field: value}),
+                                     {"DOGE_USDT"}, 1000)
+
 
 if __name__ == "__main__":
     unittest.main()
