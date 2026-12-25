@@ -6,7 +6,14 @@ Headline matching is a conservative heuristic, not proof of an event or a price
 forecast. All results remain paper-only.
 """
 from dataclasses import dataclass
+import math
 from typing import Any, Dict, Iterable, Optional, Tuple
+
+
+def _finite_timestamp(value):
+    return (not isinstance(value, bool)
+            and isinstance(value, (int, float))
+            and math.isfinite(float(value)))
 
 
 class NewsRiskValidationError(ValueError):
@@ -58,8 +65,8 @@ _SEVERITY = {
 def evaluate_news_risk(items: Iterable[Dict[str, Any]], now_ts: Any,
                        max_age_seconds: int = 86400) -> NewsRiskResult:
     """Score recent normalized headlines; timestamps are Unix seconds."""
-    if isinstance(now_ts, bool) or not isinstance(now_ts, (int, float)):
-        raise NewsRiskValidationError("now_ts must be a Unix timestamp")
+    if not _finite_timestamp(now_ts):
+        raise NewsRiskValidationError("now_ts must be a finite Unix timestamp")
     if isinstance(max_age_seconds, bool) or not isinstance(max_age_seconds, int) or max_age_seconds <= 0:
         raise NewsRiskValidationError("max_age_seconds must be a positive integer")
     if items is None:
@@ -76,8 +83,8 @@ def evaluate_news_risk(items: Iterable[Dict[str, Any]], now_ts: Any,
         published_at = item.get("published_at")
         if not isinstance(headline, str) or not headline.strip():
             raise NewsRiskValidationError("headline must be a non-empty string")
-        if isinstance(published_at, bool) or not isinstance(published_at, (int, float)):
-            raise NewsRiskValidationError("published_at must be a Unix timestamp")
+        if not _finite_timestamp(published_at):
+            raise NewsRiskValidationError("published_at must be a finite Unix timestamp")
         age = now_ts - published_at
         if age < 0:
             stale += 1
@@ -151,7 +158,7 @@ def evaluate_news_brief(news_brief: Any, now_ts: Any,
         # candidate automatically because the model did not complete its source review.
         return NewsRiskResult("severe", 100, ("news_unavailable_or_degraded",), (), 0)
     fetched_at = getattr(news_brief, "fetched_at", None)
-    if (isinstance(fetched_at, bool) or not isinstance(fetched_at, (int, float))
+    if (not _finite_timestamp(fetched_at)
             or fetched_at > now_ts or now_ts - fetched_at > max_brief_age_seconds):
         return NewsRiskResult("severe", 100, ("news_brief_stale_or_undated",), (), 0)
     items = getattr(news_brief, "items", None)
@@ -224,8 +231,8 @@ def evaluate_rss_only_brief(rss_brief: Any, now_ts: Any,
         headline, published_at = item.get("headline"), item.get("published_at")
         if not isinstance(headline, str) or not headline.strip():
             raise NewsRiskValidationError("RSS headline must be a non-empty string")
-        if isinstance(published_at, bool) or not isinstance(published_at, (int, float)):
-            raise NewsRiskValidationError("RSS published_at must be a Unix timestamp")
+        if not _finite_timestamp(published_at):
+            raise NewsRiskValidationError("RSS published_at must be a finite Unix timestamp")
         normalized.append({"headline": headline, "published_at": published_at})
     result = evaluate_news_risk(normalized, now_ts, max_age_seconds=max_brief_age_seconds)
     if result.status in ("high", "severe"):
