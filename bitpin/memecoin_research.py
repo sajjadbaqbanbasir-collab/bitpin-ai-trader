@@ -185,7 +185,19 @@ class MemecoinResearchCycle:
         for symbol in selected:
             try:
                 snapshot = self.market_data.candidate_snapshot(symbol)
-                screen_now = max(float(stamp), float(snapshot.get("fetched_at") or stamp))
+                # Use the cycle's own clock after collection. An injected adapter's
+                # fetched_at field is diagnostic data, not authority to advance time
+                # and make future-dated market observations appear current.
+                screen_clock = self.clock()
+                if isinstance(screen_clock, bool) or not isinstance(screen_clock, (int, float)):
+                    raise ValueError("clock must return a positive finite Unix timestamp")
+                try:
+                    screen_clock = float(screen_clock)
+                except (OverflowError, TypeError, ValueError):
+                    raise ValueError("clock must return a positive finite Unix timestamp")
+                if not math.isfinite(screen_clock) or screen_clock <= 0:
+                    raise ValueError("clock must return a positive finite Unix timestamp")
+                screen_now = max(float(stamp), screen_clock)
                 risk_status = self._contract_risk(snapshot, screen_now)
                 token_risk = self._token_risk(snapshot, screen_now)
                 volume_known = snapshot.get("quote_volume_24h") is not None
