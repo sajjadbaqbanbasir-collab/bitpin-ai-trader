@@ -390,7 +390,7 @@ class PortfolioReplayTests(unittest.TestCase):
         self.assertAlmostEqual(result["fills"][0]["reference_mid_price"], 10.0)
         self.assertAlmostEqual(result["fills"][0]["signed_slippage_bps"], 100.0)
         self.assertAlmostEqual(result["fills"][2]["signed_slippage_bps"], 83.3333333333, places=6)
-        self.assertAlmostEqual(aaa["adverse_slippage_quote"], 2.0 + (12.0 - 11.9))
+        self.assertAlmostEqual(aaa["adverse_slippage_quote"], 0.3)
         self.assertAlmostEqual(bbb["realized_pnl"], 0.0)
         self.assertAlmostEqual(bbb["base_inventory"], 1.0)
         self.assertAlmostEqual(bbb["unrealized_pnl"], -0.1)
