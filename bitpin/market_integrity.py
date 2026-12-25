@@ -6,6 +6,7 @@ level trade linkage and order-book event deltas are not available here.
 """
 from collections import Counter
 from decimal import Decimal, InvalidOperation
+from itertools import islice
 import math
 
 
@@ -47,9 +48,10 @@ def _epoch(value):
     return stamp if math.isfinite(stamp) else None
 
 
-def _levels(rows, reverse):
+def _levels(rows, reverse, max_levels=5000):
+    """Parse at most max_levels book rows, even for direct callers."""
     out = []
-    for row in rows or ():
+    for row in islice(rows or (), max_levels):
         if not isinstance(row, (list, tuple)) or len(row) < 2:
             continue
         price, amount = _d(row[0]), _d(row[1])
@@ -83,8 +85,7 @@ def analyze_market_integrity(trades, bids, asks, now_ts, max_age_seconds=300,
     if isinstance(max_trades, bool) or not isinstance(max_trades, int) or not 1 <= max_trades <= 2000:
         raise ValueError("max_trades must be an integer from 1 to 2000")
 
-    raw = list(trades) if isinstance(trades, (list, tuple)) else []
-    raw = raw[:max_trades]
+    raw = list(islice(trades, max_trades)) if isinstance(trades, (list, tuple)) else []
     valid, stale_count, invalid_count, future_count = [], 0, 0, 0
     for row in raw:
         if not isinstance(row, dict):
