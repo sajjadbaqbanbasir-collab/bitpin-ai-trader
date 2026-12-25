@@ -19,6 +19,7 @@ class MarketDataUnavailable(RuntimeError):
 _QUOTE_VOLUME_KEYS = ("quote_volume_24h",)
 _TIME_KEYS = ("timestamp", "updated_at", "time")
 _MAX_ORDER_BOOK_LEVELS = 5000
+_MAX_MARKET_ROWS = 10000
 _MAX_TICKER_AGE_SECONDS = 300.0
 
 
@@ -68,6 +69,16 @@ def _representable(value):
     except (OverflowError, TypeError, ValueError):
         return False
     return math.isfinite(converted) and (value == 0 or converted != 0.0)
+
+
+
+
+def _market_rows(rows, label):
+    if not isinstance(rows, (list, tuple)):
+        raise MarketDataUnavailable("%s response is not a row list" % label)
+    if len(rows) > _MAX_MARKET_ROWS:
+        raise MarketDataUnavailable("%s response exceeds the safety row limit" % label)
+    return rows
 
 
 class BitpinReadOnlyMarketData:
@@ -132,9 +143,9 @@ class BitpinReadOnlyMarketData:
         return tuple(merged[-limit:])
 
     def active_symbols(self):
-        rows = self.client.markets()
+        rows = _market_rows(self.client.markets(), "markets")
         active = []
-        for row in rows or []:
+        for row in rows:
             if not isinstance(row, dict) or not isinstance(row.get("symbol"), str):
                 continue
             try:
@@ -158,16 +169,16 @@ class BitpinReadOnlyMarketData:
         if fetch_started_at is None:
             raise ValueError("clock must return a positive finite epoch timestamp")
 
-        market_rows = self.client.markets()
-        market = next((r for r in market_rows or []
+        market_rows = _market_rows(self.client.markets(), "markets")
+        market = next((r for r in market_rows
                        if isinstance(r, dict) and str(r.get("symbol", "")).upper() == symbol), None)
         if market is None:
             raise MarketDataUnavailable("symbol is not present in Bitpin market catalogue")
         if market.get("tradable", market.get("active", False)) is not True or market.get("suspended", False) is True:
             raise MarketDataUnavailable("Bitpin market is inactive or suspended")
 
-        ticker_rows = self.client.tickers()
-        ticker = next((r for r in ticker_rows or []
+        ticker_rows = _market_rows(self.client.tickers(), "tickers")
+        ticker = next((r for r in ticker_rows
                        if isinstance(r, dict) and str(r.get("symbol", "")).upper() == symbol), None)
         if ticker is None:
             raise MarketDataUnavailable("ticker is missing for Bitpin market")
