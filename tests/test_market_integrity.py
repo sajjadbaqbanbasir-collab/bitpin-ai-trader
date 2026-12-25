@@ -23,6 +23,10 @@ class MarketIntegrityTests(unittest.TestCase):
         self.assertEqual(result["status"], "observation_only")
         self.assertEqual(result["max_age_seconds"], 300)
         self.assertEqual(result["trade_count"], 6)
+        self.assertEqual(result["sampled_quote_turnover"], Decimal("60.00"))
+        self.assertEqual(result["sample_window_seconds"], 5)
+        self.assertEqual(result["sample_coverage_status"], "bounded_recent_sample")
+        self.assertFalse(result["sample_is_complete_24h_window"])
         self.assertFalse(result["order_authorized"])
         self.assertEqual(result["execution_mode"], "paper_only")
 
@@ -48,6 +52,8 @@ class MarketIntegrityTests(unittest.TestCase):
         self.assertEqual(result["future_trade_count"], 1)
         self.assertEqual(result["invalid_trade_count"], 1)
         self.assertEqual(result["status"], "insufficient_recent_trade_data")
+        self.assertEqual(result["sample_coverage_status"], "insufficient_sample")
+        self.assertFalse(result["sample_is_complete_24h_window"])
 
     def test_duplicate_ids_and_top_level_concentration_flag(self):
         rows = [trade(i, "buy" if i < 3 else "sell", stamp=990 + i,
