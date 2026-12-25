@@ -81,6 +81,9 @@ class MemecoinScreeningTests(unittest.TestCase):
                                      {"DOGE_USDT"}, 1000)
 
     def test_unknown_contract_risk_cannot_be_relaxed_by_configuration(self):
+        # The former override is no longer a supported configuration option.
+        with self.assertRaises(TypeError):
+            ScreeningConfig(reject_unknown_contract_risk=False)
         result = screen_candidate(self.candidate(contract_risk_status="unknown"),
                                   {"DOGE_USDT"}, 1000)
         self.assertFalse(result.eligible_for_paper)
