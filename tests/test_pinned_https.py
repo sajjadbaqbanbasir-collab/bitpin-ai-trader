@@ -1,5 +1,6 @@
 import socket
 import ssl
+import threading
 import unittest
 from unittest.mock import Mock, patch
 
@@ -67,6 +68,24 @@ class PinnedHTTPSTests(unittest.TestCase):
             "GET", "/rss?q=1", None, {"Accept": "application/rss+xml"}
         ))
         self.assertTrue(made[0].closed)
+
+    def test_dns_resolution_is_bounded_by_request_deadline(self):
+        started = threading.Event()
+        connections = []
+
+        def slow_resolver(host, port, type):
+            started.set()
+            threading.Event().wait(0.5)
+            return self.answers
+
+        transport = make_pinned_https_transport(
+            resolver=slow_resolver,
+            connection_factory=lambda *args: connections.append(args),
+        )
+        with self.assertRaises(socket.timeout):
+            transport("GET", "https://feeds.example.net/rss", {}, None, 0.1)
+        self.assertTrue(started.is_set())
+        self.assertEqual(connections, [])
 
     def test_mixed_public_and_private_dns_answers_reject_before_connect(self):
         answers = self.answers + [
