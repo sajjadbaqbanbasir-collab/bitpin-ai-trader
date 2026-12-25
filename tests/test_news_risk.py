@@ -151,5 +151,25 @@ class NewsRiskTests(unittest.TestCase):
         self.assertEqual(risk.risk_score, 100)
 
 
+    def test_newsbrief_and_rss_adapters_reject_non_finite_timestamps(self):
+        from types import SimpleNamespace
+        from bitpin.news_risk import evaluate_news_brief, evaluate_rss_only_brief
+        for invalid in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(adapter="newsbrief", now_ts=invalid):
+                with self.assertRaises(NewsRiskValidationError):
+                    evaluate_news_brief(None, invalid)
+            with self.subTest(adapter="rss", now_ts=invalid):
+                with self.assertRaises(NewsRiskValidationError):
+                    evaluate_rss_only_brief(None, invalid)
+            rss = SimpleNamespace(
+                ok=True, degraded=True, status="headlines_only", mode="rss_only",
+                fetched_at=invalid,
+                items=[{"headline": "Routine market update", "published_at": 995}],
+            )
+            with self.subTest(adapter="rss", fetched_at=invalid):
+                with self.assertRaises(NewsRiskValidationError):
+                    evaluate_rss_only_brief(rss, 1000)
+
+
 if __name__ == "__main__":
     unittest.main()
