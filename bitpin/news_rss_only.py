@@ -44,35 +44,34 @@ class RSSOnlyResearcher:
             raise ValueError("require_proxy must be a boolean")
         self.proxy = parse_proxy_url(proxy, "RSS-only proxy") if proxy else None
         self.require_proxy = require_proxy
-        if self.require_proxy and not self.proxy:
-            # Keep construction possible for offline/degraded operation; research fails closed.
-            self._transport = None
-        elif self.proxy:
-            self._transport = make_news_transport(self.proxy, max_bytes=news_feeds.FEED_MAX_BYTES)
-        else:
-            # Direct RSS-only requests use DNS validation plus a pinned TCP destination.
-            self._transport = make_pinned_https_transport()
+        # Keep both transports separate: route labels must match the actual network path.
+        self._direct_transport = make_pinned_https_transport()
+        self._proxy_transport = (
+            make_news_transport(self.proxy, max_bytes=news_feeds.FEED_MAX_BYTES)
+            if self.proxy else None
+        )
         self._allowed = {url for _, url, _ in news_feeds.FEED_TABLE}
         self._fetch_impl = fetch or self._default_fetch
-        route = "proxy" if self.require_proxy else "direct"
-        self._routes = {url: route for _, url, _ in news_feeds.FEED_TABLE}
 
     def _fetch_allowed(self, url, route, timeout):
         # Validate before invoking even an injected fetcher: dependency injection
         # must not become a path for arbitrary URLs or route confusion.
+        allowed_routes = {"proxy"} if self.require_proxy else ({"direct", "proxy"} if self.proxy else {"direct"})
         if (url not in self._allowed or not isinstance(url, str)
-                or not url.startswith("https://") or self._routes.get(url) != route):
+                or not url.startswith("https://") or route not in allowed_routes
+                or (route == "proxy" and self._proxy_transport is None and self._fetch_impl == self._default_fetch)):
             raise ValueError("feed URL or route is not in the built-in trusted allowlist")
         return self._fetch_impl(url, route, timeout)
 
     def _default_fetch(self, url, route, timeout):
-        if url not in self._allowed or self._routes.get(url) != route:
+        if url not in self._allowed:
             raise ValueError("feed URL or route is not in the built-in trusted allowlist")
-        # The transport's opener rejects redirects; only HTTPS URLs from FEED_TABLE
-        # can reach this point. Strict mode routes only through the explicitly supplied proxy.
-        if self._transport is None:
+        # The proxy transport rejects redirects; direct requests validate all DNS answers
+        # and pin the TCP destination. Strict mode can reach only the explicit proxy.
+        transport = self._proxy_transport if route == "proxy" else self._direct_transport
+        if transport is None:
             raise RuntimeError("required RSS proxy is not configured")
-        return self._transport(
+        return transport(
             "GET", url,
             {"User-Agent": news_feeds.FEED_USER_AGENT, "Accept": news_feeds.FEED_ACCEPT},
             None, timeout,
