@@ -173,6 +173,16 @@ class MemecoinResearchCycleTests(unittest.TestCase):
         opportunity = with_candles.candidates[0]["technical_analysis"]["technical_opportunity"]
         self.assertEqual(opportunity["data_coverage_pct"], 100)
         self.assertEqual(opportunity["confidence_pct"], 100)  # legacy alias
+        for row in with_candles.candidates:
+            diagnostics = row["technical_diagnostics"]
+            self.assertEqual(diagnostics["momentum_alignment"], "positive")
+            self.assertEqual(diagnostics["hourly_trend"], "bullish")
+            self.assertTrue(diagnostics["hourly_confirms_intraday_direction"])
+            self.assertEqual(
+                diagnostics["volatility_by_timeframe"]["1h"]["status"],
+                "available",
+            )
+            self.assertIn("do not alter paper eligibility", diagnostics["meaning"])
         self.assertEqual(
             sorted(row["research_priority_rank"] for row in with_candles.candidates),
             [1, 2],
