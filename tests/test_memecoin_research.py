@@ -170,7 +170,9 @@ class MemecoinResearchCycleTests(unittest.TestCase):
         self.assertFalse(any(row["screening"].order_authorized
                              for row in with_candles.candidates))
         self.assertEqual(with_candles.candidates[0]["technical_analysis"]["status"], "available")
-        self.assertEqual(with_candles.candidates[0]["technical_analysis"]["technical_opportunity"]["confidence_pct"], 100)
+        opportunity = with_candles.candidates[0]["technical_analysis"]["technical_opportunity"]
+        self.assertEqual(opportunity["data_coverage_pct"], 100)
+        self.assertEqual(opportunity["confidence_pct"], 100)  # legacy alias
         self.assertEqual(
             sorted(row["research_priority_rank"] for row in with_candles.candidates),
             [1, 2],
