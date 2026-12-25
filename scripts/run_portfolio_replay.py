@@ -75,7 +75,7 @@ def main(argv=None):
         report["journal_records_read"] = replay_source.records_read
         report["duplicate_trade_records"] = replay_source.duplicate_trade_records
         report["journal_continuity"] = replay_source.continuity
-        rendered = json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\\n"
+        rendered = json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
 
         if args.output == "-":
             sys.stdout.write(rendered)
