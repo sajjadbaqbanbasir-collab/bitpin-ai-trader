@@ -65,6 +65,32 @@ class CandleAnalysisTests(unittest.TestCase):
         )
         self.assertFalse(result["order_authorized"])
 
+    def test_momentum_and_volatility_context_are_reported_per_timeframe(self):
+        data = {tf: self.candles(tf, trend=1.0)
+                for tf in ("1m", "5m", "15m", "1h")}
+        result = analyze_multi_timeframe_candles(data, self.NOW)
+        momentum = result["momentum_context"]
+        volatility = result["volatility_context"]
+        self.assertEqual(momentum["alignment"], "positive")
+        for timeframe in ("1m", "5m", "15m", "1h"):
+            self.assertEqual(momentum["timeframes"][timeframe]["state"], "overbought_range")
+            self.assertEqual(volatility["timeframes"][timeframe]["status"], "available")
+            self.assertGreater(volatility["timeframes"][timeframe]["atr14_percent"], 0)
+        self.assertEqual(
+            result["technical_opportunity"]["score"],
+            analyze_multi_timeframe_candles(
+                {key: value for key, value in data.items() if key != "1h"},
+                self.NOW,
+            )["technical_opportunity"]["score"],
+        )
+        self.assertFalse(result["order_authorized"])
+
+    def test_missing_candle_data_marks_momentum_and_volatility_unavailable(self):
+        result = analyze_multi_timeframe_candles({}, self.NOW)
+        self.assertEqual(result["momentum_context"]["alignment"], "mixed_or_incomplete")
+        self.assertEqual(result["momentum_context"]["timeframes"]["1m"]["state"], "unavailable")
+        self.assertEqual(result["volatility_context"]["timeframes"]["1h"]["status"], "unavailable")
+
     def test_missing_timeframe_is_explicitly_unavailable(self):
         result = analyze_multi_timeframe_candles(
             {"1m": self.candles("1m")}, self.NOW
