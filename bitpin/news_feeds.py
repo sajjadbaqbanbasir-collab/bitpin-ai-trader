@@ -269,12 +269,7 @@ def parse_feed(data):
         bytes(data).startswith((bytes((0xff, 0xfe)), bytes((0xfe, 0xff)),
                                 bytes((0xff, 0xfe, 0x00, 0x00)),
                                 bytes((0x00, 0x00, 0xfe, 0xff))))
-        or head.startswith((
-            bytes((0x3c, 0x00, 0x3f, 0x00)),  # UTF-16 LE
-            bytes((0x00, 0x3c, 0x00, 0x3f)),  # UTF-16 BE
-            bytes((0x3c, 0x00, 0x00, 0x00)),  # UTF-32 LE
-            bytes((0x00, 0x00, 0x00, 0x3c)),  # UTF-32 BE
-        ))
+        or b"\\x00" in data  # UTF-16/32 without BOM, with or without an XML declaration
     )
     if non_utf8_xml:
         raise FeedError("non-UTF-8 XML encoding refused")
