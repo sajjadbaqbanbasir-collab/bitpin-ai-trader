@@ -47,6 +47,7 @@ class MemecoinResearchReport:
     market_integrity_status_counts: Dict[str, int] = field(default_factory=dict)
     technical_timeframe_status_counts: Dict[str, Dict[str, int]] = field(default_factory=dict)
     research_priority_summary: Dict[str, Any] = field(default_factory=dict)
+    paper_candidate_shortlist: Tuple[Dict[str, Any], ...] = ()
     execution_mode: str = "paper_only"
     order_authorized: bool = False
 
@@ -75,6 +76,46 @@ def _apply_token_risk_gate(screening, token_risk):
         reasons=reasons,
         order_authorized=False,
     )
+
+def _build_paper_candidate_shortlist(results, limit=5):
+    """Return a ranked shortlist only from independently paper-eligible candidates."""
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+        raise ValueError("shortlist limit must be an integer between 1 and 100")
+    shortlist = []
+    for row in results:
+        screening = row.get("screening")
+        if getattr(screening, "eligible_for_paper", False) is not True:
+            continue
+        if getattr(screening, "order_authorized", False) is not False:
+            continue
+        opportunity = row.get("technical_analysis", {}).get(
+            "technical_opportunity", {}
+        )
+        score = opportunity.get("score")
+        if (isinstance(score, bool) or not isinstance(score, (int, float))
+                or not math.isfinite(float(score))):
+            continue
+        shortlist.append({
+            "symbol": row.get("symbol"),
+            "research_priority_rank": row.get("research_priority_rank"),
+            "technical_score": score,
+            "data_coverage_pct": opportunity.get(
+                "data_coverage_pct", opportunity.get("confidence_pct", 0)
+            ),
+            "momentum_alignment": row.get("technical_diagnostics", {}).get(
+                "momentum_alignment", "unavailable"
+            ),
+            "hourly_confirmation": row.get("technical_diagnostics", {}).get(
+                "hourly_confirms_intraday_direction"
+            ),
+            "paper_eligible": True,
+            "execution_mode": "paper_only",
+            "order_authorized": False,
+        })
+        if len(shortlist) >= limit:
+            break
+    return tuple(shortlist)
+
 
 def _safe_count(value):
     """Normalize an optional non-negative integer metric from an external feed report."""
@@ -487,4 +528,5 @@ class MemecoinResearchCycle:
             market_integrity_status_counts=market_integrity_status_counts,
             technical_timeframe_status_counts=technical_timeframe_status_counts,
             research_priority_summary=research_priority_summary,
+            paper_candidate_shortlist=_build_paper_candidate_shortlist(results),
         )
