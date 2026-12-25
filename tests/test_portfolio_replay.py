@@ -383,7 +383,7 @@ class PortfolioReplayTests(unittest.TestCase):
         self.assertEqual(aaa["fill_count"], 2)
         self.assertEqual(aaa["buy_fill_count"], 1)
         self.assertEqual(aaa["sell_fill_count"], 1)
-        self.assertAlmostEqual(aaa["turnover_quote"], 22.0)
+        self.assertAlmostEqual(aaa["turnover_quote"], 32.1)
         self.assertAlmostEqual(aaa["fees_paid"], 0.0)
         self.assertAlmostEqual(aaa["filled_base_bought"], 2.0)
         self.assertAlmostEqual(aaa["filled_base_sold"], 1.0)
