@@ -85,11 +85,11 @@ Feed = namedtuple("Feed", "site url route")
 Headline = namedtuple("Headline", "site title link published summary")
 
 _XML_ENTITY_RE = re.compile(rb"<!ENTITY", re.I)
-_XML_SUBSET_RE = re.compile(rb"<!DOCTYPE[^>\[]*\[", re.I)
+_DOCTYPE_RE = re.compile(rb"<!DOCTYPE", re.I)
 _TAG_RE = re.compile(r"<[^>]*>")
 # control characters, zero-width space, direction marks and overrides; the zero-width non-joiner / joiner (U+200C /
 # U+200D) stay: Persian words are written with them
-_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f​‎‏‪-‮⁦-⁩﻿]")
+_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
 _SPACE_RE = re.compile(r"\s+")
 _ISO_RE = re.compile(r"^\s*(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?)?\s*"
                      r"(Z|[+-]\d{2}:?\d{2})?\s*$", re.I)
@@ -254,8 +254,7 @@ def _entry(el):
 
 def parse_feed(data):
     """[(title, link, published_epoch_or_None, description)] of an RSS 2.0 / RSS 1.0 / Atom feed or a Google News
-    sitemap (bytes). Raises FeedError for anything else - and for a body that declares entities or carries a DTD
-    internal subset (an entity expansion bomb is never parsed)."""
+    sitemap (bytes). Raises FeedError for anything else - and for a body that declares entities or carries any DTD (an entity expansion bomb is never parsed)."""
     if not isinstance(data, (bytes, bytearray)) or not data.strip():
         raise FeedError("empty body")
     if len(data) > FEED_MAX_BYTES:
@@ -273,10 +272,10 @@ def parse_feed(data):
     )
     if non_utf8_xml:
         raise FeedError("non-UTF-8 XML encoding refused")
-    if _XML_ENTITY_RE.search(data) or _XML_SUBSET_RE.search(data):
+    if _XML_ENTITY_RE.search(data) or _DOCTYPE_RE.search(data):
         raise FeedError("the XML declares entities (refused)")
     try:
-        root = ET.fromstring(bytes(data))
+        root = ET.fromstring(bytes(data))  # nosec B314 -- all DOCTYPE and ENTITY declarations are rejected above
     except ET.ParseError as e:
         head = bytes(data[:200]).lstrip().lower()
         if head.startswith(b"<!doctype html") or head.startswith(b"<html"):
