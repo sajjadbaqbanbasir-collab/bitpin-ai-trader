@@ -69,5 +69,98 @@ class PortfolioReplayCliTests(unittest.TestCase):
             self.assertIn("quote asset IRT", wrong_quote.stderr)
 
 
+    def test_research_report_stress_cli_runs_identical_shortlist_across_scenarios(self):
+        root = Path(__file__).resolve().parents[1]
+        script = root / "scripts" / "run_research_portfolio_stress.py"
+        with tempfile.TemporaryDirectory() as directory:
+            journal_path = Path(directory) / "market.jsonl"
+            report_path = Path(directory) / "research.json"
+            scenarios_path = Path(directory) / "scenarios.json"
+            output_path = Path(directory) / "stress.json"
+            JsonlMarketJournal(str(journal_path), clock=lambda: 101.0).append({
+                "kind": "rest_initial_order_book",
+                "payload": {
+                    "symbol": "AAA_USDT", "timestamp": 100.9,
+                    "bids": [["9.9", "10"]], "asks": [["10.1", "10"]],
+                },
+            })
+            report_path.write_text(json.dumps({
+                "generated_at": 100,
+                "paper_candidate_shortlist": [{
+                    "symbol": "AAA_USDT", "paper_eligible": True,
+                    "order_authorized": False,
+                }],
+                "candidates": [{
+                    "symbol": "AAA_USDT",
+                    "screening": {
+                        "eligible_for_paper": True, "order_authorized": False,
+                    },
+                    "snapshot": {
+                        "execution_mode": "paper_only",
+                        "order_authorized": False, "best_ask": 10.1,
+                    },
+                }],
+            }), encoding="utf-8")
+            scenarios_path.write_text(json.dumps([
+                {"name": "base", "fee": 0},
+                {"name": "higher_fee", "fee": 0.01},
+            ]), encoding="utf-8")
+            command = [
+                sys.executable, str(script), str(journal_path),
+                str(report_path), str(scenarios_path),
+                "--quote", "USDT", "--initial-cash", "100", "--fee", "0",
+            ]
+            result = subprocess.run(
+                command, cwd=str(root), capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            payload = json.loads(result.stdout)
+            self.assertEqual(payload["status"], "completed_paper_replay_stress_suite")
+            self.assertEqual(payload["journal_records_read"], 1)
+            self.assertEqual(len(payload["paper_decisions"]), 1)
+            self.assertEqual(payload["scenario_count"], 2)
+            self.assertEqual(
+                [row["name"] for row in payload["scenarios"]],
+                ["base", "higher_fee"],
+            )
+            self.assertGreater(
+                payload["scenarios"][0]["final_equity"],
+                payload["scenarios"][1]["final_equity"],
+            )
+            self.assertFalse(payload["order_authorized"])
+            self.assertEqual(payload["execution_mode"], "paper_only")
+
+            saved = subprocess.run(
+                command + ["--output", str(output_path)],
+                cwd=str(root), capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(saved.returncode, 0, saved.stderr)
+            self.assertEqual(json.loads(output_path.read_text(encoding="utf-8")), payload)
+
+    def test_research_report_stress_cli_rejects_malformed_scenario_file(self):
+        root = Path(__file__).resolve().parents[1]
+        script = root / "scripts" / "run_research_portfolio_stress.py"
+        with tempfile.TemporaryDirectory() as directory:
+            journal_path = Path(directory) / "market.jsonl"
+            report_path = Path(directory) / "research.json"
+            scenarios_path = Path(directory) / "scenarios.json"
+            JsonlMarketJournal(str(journal_path), clock=lambda: 101.0).append({
+                "kind": "rest_initial_order_book",
+                "payload": {
+                    "symbol": "AAA_USDT", "timestamp": 100.9,
+                    "bids": [["9.9", "10"]], "asks": [["10.1", "10"]],
+                },
+            })
+            report_path.write_text("{}", encoding="utf-8")
+            scenarios_path.write_text("{}", encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, str(script), str(journal_path), str(report_path),
+                 str(scenarios_path), "--quote", "USDT", "--initial-cash", "100"],
+                cwd=str(root), capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("non-empty JSON array", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
