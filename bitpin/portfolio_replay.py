@@ -338,3 +338,32 @@ def simulate_portfolio_journal_replay(replay_result, decisions, initial_cash,
         latency_seconds=latency_seconds,
         max_book_age_seconds=max_book_age_seconds, fee=fee,
     )
+
+def simulate_research_report_portfolio_replay(
+        report, events, quote_asset, quote_cash, max_positions=5,
+        allocation_pct=0.10, latency_seconds=0,
+        max_book_age_seconds=5, fee=0.0035):
+    """Build paper intents from a research report and replay them on recorded books.
+
+    Only the requested quote-asset shortlist is converted to decisions. The replay
+    still requires a later, fresh, unused recorded book snapshot for each fill.
+    This function is accounting simulation only and never contacts an exchange.
+    """
+    decisions = build_paper_buy_decisions(
+        report, quote_asset, quote_cash,
+        max_positions=max_positions,
+        allocation_pct=allocation_pct,
+        fee=fee,
+    )
+    result = simulate_portfolio_replay(
+        events, decisions, quote_cash,
+        latency_seconds=latency_seconds,
+        max_book_age_seconds=max_book_age_seconds,
+        fee=fee,
+    )
+    result["paper_decisions"] = list(decisions)
+    result["quote_asset"] = quote_asset.strip().upper()
+    result["execution_mode"] = "paper_only"
+    result["order_authorized"] = False
+    return result
+
