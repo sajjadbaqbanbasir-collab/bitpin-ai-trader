@@ -273,6 +273,41 @@ def analyze_multi_timeframe_candles(candles_by_timeframe, now):
         and intraday_direction in ("bullish", "bearish")
         else None
     )
+    momentum_by_timeframe = {}
+    volatility_by_timeframe = {}
+    momentum_directions = []
+    for timeframe, details in results.items():
+        rsi = details.get("rsi14") if details.get("status") == "available" else None
+        if rsi is None or not math.isfinite(rsi):
+            momentum_state = "unavailable"
+        elif rsi >= 70:
+            momentum_state = "overbought_range"
+        elif rsi <= 30:
+            momentum_state = "oversold_range"
+        elif rsi > 50:
+            momentum_state = "positive"
+        elif rsi < 50:
+            momentum_state = "negative"
+        else:
+            momentum_state = "neutral"
+        momentum_by_timeframe[timeframe] = {
+            "rsi14": rsi,
+            "state": momentum_state,
+        }
+        if momentum_state in ("positive", "overbought_range"):
+            momentum_directions.append("positive")
+        elif momentum_state in ("negative", "oversold_range"):
+            momentum_directions.append("negative")
+        atr_pct = details.get("atr14_percent") if details.get("status") == "available" else None
+        volatility_by_timeframe[timeframe] = {
+            "atr14_percent": atr_pct if atr_pct is not None and math.isfinite(atr_pct) else None,
+            "status": "available" if atr_pct is not None and math.isfinite(atr_pct) else "unavailable",
+        }
+    momentum_alignment = (
+        "positive" if momentum_directions and all(x == "positive" for x in momentum_directions)
+        else "negative" if momentum_directions and all(x == "negative" for x in momentum_directions)
+        else "mixed_or_incomplete"
+    )
     return {
         "status": "available" if len(usable) == len(core) else "partial" if usable else "unavailable",
         "timeframes": results,
@@ -293,6 +328,15 @@ def analyze_multi_timeframe_candles(candles_by_timeframe, now):
             "rsi14": hourly.get("rsi14"),
             "atr14_percent": hourly.get("atr14_percent"),
             "meaning": "hourly context only; does not alter intraday score or paper eligibility",
+        },
+        "momentum_context": {
+            "timeframes": momentum_by_timeframe,
+            "alignment": momentum_alignment,
+            "meaning": "RSI14 descriptive ranges; not a buy/sell signal",
+        },
+        "volatility_context": {
+            "timeframes": volatility_by_timeframe,
+            "meaning": "ATR14 as percent of close; descriptive volatility, no universal risk threshold assumed",
         },
         "interpretation": "descriptive_technical_features_not_a_trade_signal",
         "execution_mode": "paper_only", "order_authorized": False,
