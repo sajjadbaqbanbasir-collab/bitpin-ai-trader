@@ -38,6 +38,7 @@ class CandleAnalysisTests(unittest.TestCase):
             self.assertIsNotNone(item["rsi14"])
             self.assertIsNotNone(item["atr14_percent"])
         self.assertIsNotNone(result["technical_opportunity"]["score"])
+        self.assertEqual(result["technical_opportunity"]["data_coverage_pct"], 100)
         self.assertEqual(result["technical_opportunity"]["confidence_pct"], 100)
         self.assertFalse(result["order_authorized"])
 
