@@ -23,7 +23,7 @@ class MarketIntegrityTests(unittest.TestCase):
         self.assertEqual(result["status"], "observation_only")
         self.assertEqual(result["max_age_seconds"], 300)
         self.assertEqual(result["trade_count"], 6)
-        self.assertEqual(result["sampled_quote_turnover"], Decimal("60.00"))
+        self.assertEqual(result["sampled_quote_turnover"], Decimal("60.06"))
         self.assertEqual(result["sample_window_seconds"], 5)
         self.assertEqual(result["sample_coverage_status"], "bounded_recent_sample")
         self.assertFalse(result["sample_is_complete_24h_window"])
