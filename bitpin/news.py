@@ -1219,8 +1219,10 @@ def parse_proxy_url(value, source="news.proxy"):
         return None
     if not isinstance(value, str):
         raise NewsConfigError("%s must be a proxy URL string like \"http://127.0.0.1:1081\" or null" % source)
-    # Reject ambiguous URL characters before urlsplit normalizes or strips them.
-    # In particular, CR/LF and tabs must not be silently removed from proxy input.
+    # Treat a whitespace-only environment value as unset for backward compatibility.
+    # Non-empty values containing whitespace/control characters are rejected before urlsplit.
+    if not value.strip():
+        return None
     if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7f for ch in value) or "\\" in value:
         raise NewsConfigError("%s must not contain whitespace, control characters, or backslashes" % source)
     p = value
