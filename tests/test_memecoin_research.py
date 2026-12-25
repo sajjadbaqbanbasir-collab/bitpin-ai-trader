@@ -161,7 +161,7 @@ class MemecoinResearchCycleTests(unittest.TestCase):
         self.assertEqual(usdt["snapshot_success_count"], 1)
         self.assertEqual(usdt["snapshot_fetch_error_count"], 1)
         self.assertEqual(usdt["snapshot_success_coverage_pct"], 50.0)
-        self.assertEqual(report.quote_scan_coverage["IRT"]["snapshot_success_count"], 0)
+        self.assertEqual(report.quote_scan_coverage["IRT"]["snapshot_success_count"], 1)
         self.assertEqual(report.error_count, 1)
         self.assertFalse(report.order_authorized)
 
