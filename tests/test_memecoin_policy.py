@@ -80,11 +80,11 @@ class MemecoinScreeningTests(unittest.TestCase):
                     screen_candidate(self.candidate(spread_bps=bad),
                                      {"DOGE_USDT"}, 1000)
 
-    def test_unknown_contract_risk_can_only_be_relaxed_explicitly(self):
-        cfg = ScreeningConfig(reject_unknown_contract_risk=False)
+    def test_unknown_contract_risk_cannot_be_relaxed_by_configuration(self):
         result = screen_candidate(self.candidate(contract_risk_status="unknown"),
-                                  {"DOGE_USDT"}, 1000, cfg)
-        self.assertTrue(result.eligible_for_paper)
+                                  {"DOGE_USDT"}, 1000)
+        self.assertFalse(result.eligible_for_paper)
+        self.assertIn("contract_risk_unknown", result.reasons)
         self.assertFalse(result.order_authorized)
 
     def test_invalid_candidate_shape_fails_closed_or_raises(self):
