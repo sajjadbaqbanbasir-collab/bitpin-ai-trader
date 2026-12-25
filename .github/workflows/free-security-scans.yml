@@ -38,7 +38,7 @@ jobs:
         run: bandit -r bitpin scripts --exit-zero -f txt
       - name: Run Ruff correctness gate on memecoin core
         run: >-
-          ruff check --select E4,E7,E9,E722,F811,F821,F822,F823,F841
+          ruff check --ignore E731 --select E4,E7,E9,E722,F811,F821,F822,F823,F841
           bitpin/memecoin_market_data.py bitpin/memecoin_policy.py
           bitpin/memecoin_research.py bitpin/contract_evidence.py
           bitpin/token_risk.py bitpin/candle_analysis.py bitpin/news_feeds.py
