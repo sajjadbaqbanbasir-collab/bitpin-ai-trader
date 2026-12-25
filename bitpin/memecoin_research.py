@@ -6,7 +6,7 @@ collects zero-model-cost RSS headlines, and produces a fail-closed research
 report. Contract-risk status remains unknown until a separately audited provider
 is configured; no candidate is auto-cleared on RSS-only news.
 """
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 import math
 from typing import Any, Dict, Iterable, Optional, Tuple
 import time
@@ -43,6 +43,9 @@ class MemecoinResearchReport:
     token_risk_unavailable_count: int = 0
     token_risk_not_assessed_count: int = 0
     token_risk_no_flags_detected_count: int = 0
+    rejection_reason_counts: Dict[str, int] = field(default_factory=dict)
+    market_integrity_status_counts: Dict[str, int] = field(default_factory=dict)
+    technical_timeframe_status_counts: Dict[str, Dict[str, int]] = field(default_factory=dict)
     execution_mode: str = "paper_only"
     order_authorized: bool = False
 
@@ -233,6 +236,32 @@ class MemecoinResearchCycle:
 
         status = "completed_with_candidates" if results else (
             "completed_no_markets" if not selected else "completed_with_errors")
+
+        # Compact aggregate diagnostics make the report auditable without
+        # requiring consumers to reconstruct counts from every candidate.
+        # These summaries are descriptive only and never alter eligibility.
+        rejection_reason_counts = {}
+        market_integrity_status_counts = {}
+        technical_timeframe_status_counts = {}
+        for row in results:
+            for reason in getattr(row["screening"], "reasons", ()):
+                key = str(reason)
+                rejection_reason_counts[key] = rejection_reason_counts.get(key, 0) + 1
+            integrity_status = str(row["market_integrity"].get("status", "unknown"))
+            market_integrity_status_counts[integrity_status] = (
+                market_integrity_status_counts.get(integrity_status, 0) + 1
+            )
+            timeframes = row["technical_analysis"].get("timeframes", {})
+            if isinstance(timeframes, dict):
+                for timeframe, details in timeframes.items():
+                    if not isinstance(details, dict):
+                        continue
+                    status_key = str(details.get("status", "unknown"))
+                    counts = technical_timeframe_status_counts.setdefault(
+                        str(timeframe), {}
+                    )
+                    counts[status_key] = counts.get(status_key, 0) + 1
+
         return MemecoinResearchReport(
             generated_at=max(float(stamp), float(self.clock())),
             status=status,
@@ -273,4 +302,7 @@ class MemecoinResearchCycle:
             token_risk_no_flags_detected_count=sum(
                 1 for row in results if row["token_risk"]["status"] == "no_flags_detected"
             ),
+            rejection_reason_counts=rejection_reason_counts,
+            market_integrity_status_counts=market_integrity_status_counts,
+            technical_timeframe_status_counts=technical_timeframe_status_counts,
         )
