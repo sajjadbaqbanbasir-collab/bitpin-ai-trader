@@ -50,6 +50,31 @@ class MemecoinResearchReport:
     order_authorized: bool = False
 
 
+def _apply_token_risk_gate(screening, token_risk):
+    """Only independently verified, no-flags token evidence may pass the paper gate."""
+    if (isinstance(token_risk, dict)
+            and token_risk.get("status") == "no_flags_detected"
+            and token_risk.get("evidence_valid") is True):
+        return screening
+    status = token_risk.get("status") if isinstance(token_risk, dict) else None
+    reason = {
+        "flagged": "token_risk_flagged",
+        "review_required": "token_risk_review_required",
+        "unavailable": "token_risk_unavailable",
+        "not_assessed": "token_risk_not_assessed",
+    }.get(status, "token_risk_unknown")
+    reasons = tuple(screening.reasons)
+    if reason not in reasons:
+        reasons += (reason,)
+    return replace(
+        screening,
+        status="rejected",
+        eligible_for_paper=False,
+        score=max(0, screening.score - 20),
+        reasons=reasons,
+        order_authorized=False,
+    )
+
 def _safe_count(value):
     """Normalize an optional non-negative integer metric from an external feed report."""
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
@@ -109,7 +134,7 @@ class MemecoinResearchCycle:
         ) else "unknown")
 
     def _token_risk(self, snapshot, now_ts):
-        """Return a research-only token-risk annotation, never a screening input."""
+        """Return a verified token-risk assessment used by the paper eligibility gate."""
         if self.token_risk_provider is None:
             return {
                 "status": "not_assessed",
@@ -208,6 +233,7 @@ class MemecoinResearchCycle:
                 candidate["contract_risk_status"] = risk_status
                 base = screen_candidate(candidate, set(active), screen_now, self.screening_config)
                 screened = apply_rss_only_news_risk(base, news_risk)
+                screened = _apply_token_risk_gate(screened, token_risk)
                 if not volume_known:
                     reasons = tuple(screened.reasons) + ("quote_volume_unknown",)
                     screened = replace(screened, status="rejected", eligible_for_paper=False,
