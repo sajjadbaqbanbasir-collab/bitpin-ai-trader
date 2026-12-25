@@ -92,9 +92,12 @@ class MemecoinResearchCycle:
                  token_risk_verifier=None):
         if market_data is None or rss_researcher is None:
             raise ValueError("market_data and rss_researcher are required")
-        quotes = tuple(str(q).upper() for q in quote_assets)
-        if not quotes or any(not q.isalnum() for q in quotes):
-            raise ValueError("quote_assets must contain valid asset codes")
+        if (not isinstance(quote_assets, (list, tuple, set, frozenset))
+                or not quote_assets
+                or any(not isinstance(q, str) or not q.strip()
+                       or not q.strip().isalnum() for q in quote_assets)):
+            raise ValueError("quote_assets must be a non-empty finite collection of asset codes")
+        quotes = tuple(sorted({q.strip().upper() for q in quote_assets}))
         self.market_data = market_data
         self.rss_researcher = rss_researcher
         self.clock = clock
@@ -107,10 +110,15 @@ class MemecoinResearchCycle:
         if max_symbols is not None and (isinstance(max_symbols, bool) or not isinstance(max_symbols, int) or max_symbols < 1):
             raise ValueError("max_symbols must be a positive integer or None")
         self.max_symbols = max_symbols
-        self.candidate_bases = (None if candidate_bases is None else
-                                tuple(dict.fromkeys(str(x).upper() for x in candidate_bases)))
-        if self.candidate_bases is not None and not self.candidate_bases:
-            raise ValueError("candidate_bases must not be empty when provided")
+        if candidate_bases is not None:
+            if (not isinstance(candidate_bases, (list, tuple, set, frozenset))
+                    or not candidate_bases
+                    or any(not isinstance(x, str) or not x.strip()
+                           or not x.strip().isalnum() for x in candidate_bases)):
+                raise ValueError("candidate_bases must be a non-empty finite collection of asset codes")
+            self.candidate_bases = tuple(sorted({x.strip().upper() for x in candidate_bases}))
+        else:
+            self.candidate_bases = None
 
     def _contract_risk(self, snapshot, now_ts):
         if self.contract_risk_provider is None:
