@@ -175,22 +175,28 @@ class BitpinReadOnlyMarketData:
         rest_poll_status, rest_poll_trades = "not_configured", ()
         rest_poll_new_count = 0
         if callable(self.trade_rest_poll_provider):
-            try:
-                polled = self.trade_rest_poll_provider(symbol)
-                if isinstance(polled, dict):
-                    polled = polled.get("results", polled.get("matches", ()))
-                rest_poll_trades = tuple(polled or ()) if isinstance(polled, (list, tuple)) else ()
-                baseline_unique = self._merge_trade_rows((), matches)
-                combined_unique = self._merge_trade_rows(baseline_unique, rest_poll_trades)
-                rest_poll_new_count = max(0, len(combined_unique) - len(baseline_unique))
-                rest_poll_status = (
-                    "new_trades" if rest_poll_new_count else
-                    "no_new_trades" if rest_poll_trades else "empty"
-                )
-                matches = self._merge_trade_rows(matches, rest_poll_trades)
-            except Exception:
-                rest_poll_status, rest_poll_trades = "unavailable", ()
-                rest_poll_new_count = 0
+            selected_poll_symbol = getattr(self.trade_rest_poll_provider, "selected_symbol", None)
+            if selected_poll_symbol and str(selected_poll_symbol).strip().upper() != symbol:
+                # The bounded collector probes only one selected market. Do not
+                # label other, unqueried markets as empty REST responses.
+                rest_poll_status = "not_selected"
+            else:
+                try:
+                    polled = self.trade_rest_poll_provider(symbol)
+                    if isinstance(polled, dict):
+                        polled = polled.get("results", polled.get("matches", ()))
+                    rest_poll_trades = tuple(polled or ()) if isinstance(polled, (list, tuple)) else ()
+                    baseline_unique = self._merge_trade_rows((), matches)
+                    combined_unique = self._merge_trade_rows(baseline_unique, rest_poll_trades)
+                    rest_poll_new_count = max(0, len(combined_unique) - len(baseline_unique))
+                    rest_poll_status = (
+                        "new_trades" if rest_poll_new_count else
+                        "no_new_trades" if rest_poll_trades else "empty"
+                    )
+                    matches = self._merge_trade_rows(matches, rest_poll_trades)
+                except Exception:
+                    rest_poll_status, rest_poll_trades = "unavailable", ()
+                    rest_poll_new_count = 0
         websocket_status, websocket_trades = "not_configured", ()
         if callable(self.trade_stream_provider):
             try:
