@@ -40,7 +40,7 @@ jobs:
       - name: Install Gitleaks
         run: go install github.com/zricethezav/gitleaks/v8@v8.24.2
       - name: Run Gitleaks
-        run: "$(go env GOPATH)/bin/gitleaks" detect --source . --redact --no-banner
+        run: '$(go env GOPATH)/bin/gitleaks detect --source . --redact --no-banner'
       - name: Run Trivy
         uses: aquasecurity/trivy-action@0.28.0
         with:
