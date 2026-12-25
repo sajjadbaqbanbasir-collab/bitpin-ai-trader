@@ -412,18 +412,30 @@ def collect_public_rest_poll(client, selected_symbols, rounds=PUBLIC_REST_POLL_R
     symbol = selected[0]
     rows, statuses, errors = (), [], []
     unique_counts, new_unique_counts = [], []
+    raw_counts, truncated_rounds = [], []
     for index in range(rounds):
         try:
             raw = client.matches(symbol)
             if isinstance(raw, dict):
                 raw = raw.get("results", raw.get("matches", ()))
-            batch = tuple(raw or ()) if isinstance(raw, (list, tuple)) else ()
+            if isinstance(raw, (list, tuple)):
+                raw_counts.append(len(raw))
+                batch = tuple(islice(raw, 500))
+                truncated_rounds.append(len(raw) > len(batch))
+                request_status = "ok" if batch else "empty"
+            else:
+                raw_counts.append(0)
+                batch = ()
+                truncated_rounds.append(False)
+                request_status = "invalid_response"
             previous_count = len(rows)
             rows = BitpinReadOnlyMarketData._merge_trade_rows(rows, batch)
             unique_counts.append(len(rows))
             new_unique_counts.append(max(0, len(rows) - previous_count))
-            statuses.append("ok" if batch else "empty")
+            statuses.append(request_status)
         except Exception as exc:
+            raw_counts.append(0)
+            truncated_rounds.append(False)
             statuses.append("error")
             unique_counts.append(len(rows))
             new_unique_counts.append(0)
@@ -435,7 +447,8 @@ def collect_public_rest_poll(client, selected_symbols, rounds=PUBLIC_REST_POLL_R
     provider.diagnostics = {
         "symbol": symbol, "rounds_attempted": rounds,
         "rounds_ok": sum(status == "ok" for status in statuses),
-        "round_statuses": statuses, "unique_trade_count": len(rows),
+        "round_statuses": statuses, "raw_row_counts": raw_counts,
+        "truncated_rounds": truncated_rounds, "unique_trade_count": len(rows),
         "unique_trade_counts_by_round": unique_counts,
         "new_unique_trades_by_round": new_unique_counts,
         "error": "; ".join(errors)[:240],
