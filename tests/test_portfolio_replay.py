@@ -200,8 +200,6 @@ class PortfolioReplayTests(unittest.TestCase):
             build_paper_buy_decisions(report, "USDT", 1000, max_positions=True)
 
 
-if __name__ == "__main__":
-    unittest.main()
 
     def test_research_report_flows_into_recorded_book_portfolio_replay(self):
         report = {
@@ -264,3 +262,6 @@ if __name__ == "__main__":
             "no_book_snapshot_after_latency",
         )
 
+
+if __name__ == "__main__":
+    unittest.main()
