@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from bitpin.portfolio_replay import (
     PortfolioReplayError, simulate_portfolio_replay,
     simulate_portfolio_journal_replay,
+    simulate_research_report_portfolio_replay,
 )
 
 
@@ -201,3 +202,65 @@ class PortfolioReplayTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_research_report_flows_into_recorded_book_portfolio_replay(self):
+        report = {
+            "generated_at": 100,
+            "paper_candidate_shortlist": [{
+                "symbol": "AAA_USDT", "paper_eligible": True,
+                "order_authorized": False,
+            }],
+            "candidates": [{
+                "symbol": "AAA_USDT",
+                "screening": {
+                    "eligible_for_paper": True, "order_authorized": False,
+                },
+                "snapshot": {
+                    "best_ask": Decimal("10.1"),
+                    "execution_mode": "paper_only",
+                    "order_authorized": False,
+                },
+            }],
+        }
+        result = simulate_research_report_portfolio_replay(
+            report, [book("AAA_USDT", 101, ask=10.1)],
+            "USDT", 1000, allocation_pct=0.10, fee=0,
+        )
+        self.assertEqual(len(result["paper_decisions"]), 1)
+        self.assertEqual(len(result["fills"]), 1)
+        self.assertEqual(result["fills"][0]["symbol"], "AAA_USDT")
+        self.assertEqual(result["quote_asset"], "USDT")
+        self.assertEqual(result["execution_mode"], "paper_only")
+        self.assertFalse(result["order_authorized"])
+        self.assertGreater(result["cash"], 0)
+        self.assertLess(result["cash"], 1000)
+
+    def test_research_report_replay_never_uses_pre_decision_snapshot(self):
+        report = {
+            "generated_at": 100,
+            "paper_candidate_shortlist": [{
+                "symbol": "AAA_USDT", "paper_eligible": True,
+                "order_authorized": False,
+            }],
+            "candidates": [{
+                "symbol": "AAA_USDT",
+                "screening": {
+                    "eligible_for_paper": True, "order_authorized": False,
+                },
+                "snapshot": {
+                    "best_ask": 10.1, "execution_mode": "paper_only",
+                    "order_authorized": False,
+                },
+            }],
+        }
+        result = simulate_research_report_portfolio_replay(
+            report, [book("AAA_USDT", 99)],
+            "USDT", 1000, fee=0,
+        )
+        self.assertEqual(result["fills"], [])
+        self.assertEqual(result["cash"], 1000)
+        self.assertEqual(
+            result["rejected_decisions"][0]["reason"],
+            "no_book_snapshot_after_latency",
+        )
+
