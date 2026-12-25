@@ -1438,9 +1438,9 @@ class TestProxyUrlValidation(unittest.TestCase):
         from bitpin.news import parse_proxy_url
 
         values = (
-            "http://127.0.0.1:8080\\r\\nX-Injected: yes",
-            "http://127.0.0.1:8080\\t",
-            "http://127.0.0.1\\\\evil:8080",
+            "http://127.0.0.1:8080\r\nX-Injected: yes",
+            "http://127.0.0.1:8080\t",
+            "http://127.0.0.1\\evil:8080",
             " http://127.0.0.1:8080",
         )
         for value in values:
