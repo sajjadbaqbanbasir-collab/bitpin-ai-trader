@@ -1,7 +1,6 @@
 import socket
 import ssl
 import threading
-import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -89,11 +88,16 @@ class PinnedHTTPSTests(unittest.TestCase):
         self.assertEqual(connections, [])
 
     def test_dns_worker_capacity_is_bounded(self):
-        started = threading.Barrier(8)
+        started = threading.Event()
         release = threading.Event()
+        count_lock = threading.Lock()
+        started_count = [0]
 
         def slow_resolver(host, port, type):
-            started.wait(timeout=1)
+            with count_lock:
+                started_count[0] += 1
+                if started_count[0] == 8:
+                    started.set()
             release.wait(2)
             return self.answers[:1]
 
@@ -112,8 +116,7 @@ class PinnedHTTPSTests(unittest.TestCase):
         try:
             for worker in workers:
                 worker.start()
-            # All eight resolver workers rendezvous before the ninth request.
-            started.wait(timeout=1)
+            self.assertTrue(started.wait(1))
             with self.assertRaises(socket.timeout):
                 transport("GET", "https://feeds.example.net/rss", {}, None, 0.1)
         finally:
