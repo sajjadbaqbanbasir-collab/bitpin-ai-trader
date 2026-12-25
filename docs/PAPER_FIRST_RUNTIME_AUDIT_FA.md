@@ -265,3 +265,8 @@ endpoint قرارداد CoinPaprika می‌تواند از ترکیب platform I
 - این CLI همچنان فایل config یا API credential نمی‌خواند. حالت strict اختیاری است و بدون این flag رفتار قبلی حفظ می‌شود.
 - تست‌های CLI بررسی می‌کنند که flag و proxy محیطی به همان RSSOnlyResearcher واقعی تزریق شوند و در نبود proxy نیز `require_proxy=true` به سازنده برسد.
 - این اتصال صرفاً routing را enforce می‌کند؛ proxy باید خودش مقصدهای private/reserved را در سطح egress مسدود کند. DNS rebinding تا زمان وجود این سیاست مستقل همچنان ریسک باقیمانده است.
+
+
+### به‌روزرسانی DNS pinning در RSS
+
+برای درخواست‌های RSS با route مستقیم، transport جدید `bitpin/pinned_https.py` تمام پاسخ‌های DNS از نوع A/AAAA را fail-closed اعتبارسنجی می‌کند و TCP را به IP دقیقاً تأییدشده متصل می‌کند؛ hostname اصلی برای TLS SNI و اعتبارسنجی گواهی حفظ می‌شود. این transport در مسیر direct مربوط به NewsResearcher و RSS-only استفاده می‌شود. مسیر proxy همچنان به سیاست DNS و egress خود proxy وابسته است و صرفاً با اجبار route، DNS rebinding آن حل‌شده محسوب نمی‌شود.
