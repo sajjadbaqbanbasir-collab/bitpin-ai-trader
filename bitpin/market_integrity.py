@@ -51,8 +51,15 @@ def analyze_market_integrity(trades, bids, asks, now_ts, max_age_seconds=300,
     now = _epoch(now_ts)
     if now is None:
         raise ValueError("now_ts must be a positive finite epoch timestamp")
-    if isinstance(max_age_seconds, bool) or not isinstance(max_age_seconds, (int, float)) or max_age_seconds <= 0:
-        raise ValueError("max_age_seconds must be positive")
+    try:
+        max_age_value = float(max_age_seconds)
+    except (OverflowError, TypeError, ValueError):
+        max_age_value = math.nan
+    if (isinstance(max_age_seconds, bool)
+            or not isinstance(max_age_seconds, (int, float))
+            or not math.isfinite(max_age_value)
+            or max_age_value <= 0):
+        raise ValueError("max_age_seconds must be a positive finite number")
     if isinstance(max_trades, bool) or not isinstance(max_trades, int) or not 1 <= max_trades <= 2000:
         raise ValueError("max_trades must be an integer from 1 to 2000")
 
