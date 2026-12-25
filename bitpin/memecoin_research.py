@@ -86,7 +86,7 @@ class MemecoinResearchCycle:
     """One read-only research pass over active Bitpin USDT markets by default."""
 
     def __init__(self, market_data, rss_researcher, clock=time.time,
-                 quote_assets=("IRT", "USDT"), screening_config=None,
+                 quote_assets=("USDT",), screening_config=None,
                  contract_risk_provider=None, max_symbols=None, candidate_bases=None,
                  contract_evidence_verifier=None, token_risk_provider=None,
                  token_risk_verifier=None):
