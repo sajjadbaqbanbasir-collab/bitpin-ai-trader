@@ -268,7 +268,7 @@ class MemecoinResearchCycle:
         # Coverage metrics distinguish the catalogue from the bounded sample actually
         # fetched in this run; a partial sample is never presented as full coverage.
         catalogue_symbol_count = len(selected)
-        catalogue_by_quote = {}
+        catalogue_by_quote = {quote: 0 for quote in self.quote_assets}
         for market_symbol in selected:
             quote = market_symbol.rsplit("_", 1)[-1].upper()
             catalogue_by_quote[quote] = catalogue_by_quote.get(quote, 0) + 1
