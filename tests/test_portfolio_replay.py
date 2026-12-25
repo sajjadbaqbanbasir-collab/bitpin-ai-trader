@@ -538,5 +538,38 @@ class PortfolioReplayTests(unittest.TestCase):
             portfolio_replay_report_to_csv(report)
 
 
+
+    def test_portfolio_replay_stress_suite_compares_independent_cost_scenarios(self):
+        from bitpin.portfolio_replay import run_portfolio_replay_stress_suite
+        events = [book("AAA_USDT", 101, bid=9.9, ask=10.1),
+                  book("AAA_USDT", 103, bid=10.9, ask=11.1)]
+        decisions = [
+            {"decision_received_at": 100, "symbol": "AAA_USDT", "side": "buy", "quantity": 1},
+            {"decision_received_at": 102, "symbol": "AAA_USDT", "side": "sell", "quantity": 1},
+        ]
+        result = run_portfolio_replay_stress_suite(
+            events, decisions, 100,
+            [{"name": "zero-fee", "fee": 0}, {"name": "higher-fee", "fee": 0.01}],
+            max_book_age_seconds=5,
+        )
+        self.assertEqual(result["status"], "completed_paper_replay_stress_suite")
+        self.assertEqual(result["execution_mode"], "paper_only")
+        self.assertIs(result["order_authorized"], False)
+        self.assertEqual(result["scenario_count"], 2)
+        low, high = result["scenarios"]
+        self.assertEqual((low["fill_count"], high["fill_count"]), (2, 2))
+        self.assertGreater(high["fees_paid"], low["fees_paid"])
+        self.assertLess(high["final_equity"], low["final_equity"])
+        self.assertIn("not compounded", result["aggregation"])
+
+    def test_portfolio_replay_stress_suite_rejects_ambiguous_scenarios(self):
+        from bitpin.portfolio_replay import run_portfolio_replay_stress_suite
+        for scenarios in ([], [{"name": "same"}, {"name": "same"}],
+                          [{"name": "bad", "slippage": 0.1}], [{"name": " "} ]):
+            with self.subTest(scenarios=scenarios):
+                with self.assertRaises(PortfolioReplayError):
+                    run_portfolio_replay_stress_suite([], [], 100, scenarios)
+
+
 if __name__ == "__main__":
     unittest.main()
