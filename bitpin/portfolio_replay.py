@@ -49,6 +49,86 @@ def _mid_price(event):
     return (bid + ask) / 2.0
 
 
+def build_paper_buy_decisions(report, quote_asset, quote_cash,
+                             max_positions=5, allocation_pct=0.10,
+                             fee=0.0035):
+    """Convert only independently eligible research shortlist rows into paper buy intents.
+
+    This is a pure planning adapter: it does not read credentials, call an exchange,
+    or execute orders. Cash is isolated by quote asset (e.g. IRT or USDT). Every
+    candidate must pass both the report shortlist and its original screening gate.
+    """
+    quote = quote_asset.strip().upper() if isinstance(quote_asset, str) else ""
+    if not quote or not quote.isalnum():
+        raise PortfolioReplayError("quote_asset must be an asset code")
+    cash = _finite(quote_cash, "quote_cash", 0.000000000001)
+    if isinstance(max_positions, bool) or not isinstance(max_positions, int) or not 1 <= max_positions <= 100:
+        raise PortfolioReplayError("max_positions must be an integer between 1 and 100")
+    allocation = _finite(allocation_pct, "allocation_pct", 0.000000000001)
+    if allocation > 1:
+        raise PortfolioReplayError("allocation_pct must not exceed 1")
+    fee_rate = _finite(fee, "fee", 0)
+    if fee_rate >= 1:
+        raise PortfolioReplayError("fee must be below 1")
+
+    def field(value, name, default=None):
+        return value.get(name, default) if isinstance(value, dict) else getattr(value, name, default)
+
+    shortlist = field(report, "paper_candidate_shortlist", ())
+    candidates = field(report, "candidates", ())
+    generated_at = _finite(field(report, "generated_at"), "report generated_at", 0.000001)
+    if not isinstance(shortlist, (tuple, list)) or not isinstance(candidates, (tuple, list)):
+        raise PortfolioReplayError("report shortlist and candidates must be sequences")
+    by_symbol = {}
+    for row in candidates:
+        symbol = field(row, "symbol")
+        if isinstance(symbol, str):
+            by_symbol[symbol] = row
+
+    decisions = []
+    spent_budget = 0.0
+    seen = set()
+    for row in shortlist:
+        if len(decisions) >= max_positions:
+            break
+        symbol = field(row, "symbol")
+        if (not isinstance(symbol, str) or not symbol.endswith("_" + quote)
+                or symbol in seen or field(row, "paper_eligible") is not True
+                or field(row, "order_authorized") is not False):
+            continue
+        candidate = by_symbol.get(symbol)
+        if candidate is None:
+            continue
+        screening = field(candidate, "screening")
+        snapshot = field(candidate, "snapshot", {})
+        if (field(screening, "eligible_for_paper") is not True
+                or field(screening, "order_authorized") is not False
+                or field(snapshot, "execution_mode") != "paper_only"
+                or field(snapshot, "order_authorized") is not False):
+            continue
+        ask = _finite(field(snapshot, "best_ask"), "best_ask", 0.000000000001)
+        budget = min(cash * allocation, cash - spent_budget)
+        if budget <= 0:
+            break
+        quantity = budget / (ask * (1.0 + fee_rate))
+        if not math.isfinite(quantity) or quantity <= 0:
+            continue
+        decisions.append({
+            "decision_received_at": generated_at,
+            "symbol": symbol,
+            "side": "buy",
+            "quantity": quantity,
+            "decision_id": "research-paper-%s" % symbol,
+            "budget_quote": budget,
+            "reference_ask": ask,
+            "execution_mode": "paper_only",
+            "order_authorized": False,
+        })
+        spent_budget += budget
+        seen.add(symbol)
+    return tuple(decisions)
+
+
 def simulate_portfolio_replay(events, decisions, initial_cash,
                               latency_seconds=0, max_book_age_seconds=5,
                               fee=0.0035):
