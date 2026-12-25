@@ -23,6 +23,40 @@ PUBLIC_PATHS = {
     'strategy': '/var/lib/bitpin-strategy-shadow/strategy-shadow.json',
 }
 LIVE_STATUS_PATH = '/var/lib/bitpin-bot/live-evidence-status.json'
+PAPER_REPLAY_REPORT_PATH = '/var/lib/bitpin-bot/paper-portfolio-replay-report.json'
+
+
+def _paper_replay(path):
+    """Accept only the versioned, explicitly paper-only portfolio report."""
+    doc, status = _read(path)
+    if status != 'ok':
+        return {'status': status}
+    if (doc.get('schema_version') != 1 or doc.get('status') != 'completed' or
+            doc.get('execution_mode') != 'paper_only' or doc.get('order_authorized') is not False or
+            doc.get('quote_asset') not in ('IRT', 'USDT')):
+        return {'status': 'invalid'}
+    required = ('initial_cash', 'final_equity', 'total_return', 'total_pnl',
+                'realized_pnl', 'unrealized_pnl', 'fees_paid', 'turnover_quote',
+                'max_drawdown', 'current_drawdown_pct')
+    clean = {key: _num(doc.get(key)) for key in required}
+    if any(clean[key] is None for key in ('initial_cash', 'final_equity', 'total_return', 'total_pnl')):
+        return {'status': 'invalid'}
+    if any(value is not None and (value < 0 or value > 1) for value in
+           (clean['max_drawdown'], clean['current_drawdown_pct'])):
+        return {'status': 'invalid'}
+    rows = doc.get('symbol_rows', [])
+    if not isinstance(rows, list) or len(rows) > 100:
+        return {'status': 'invalid'}
+    clean_rows = []
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get('symbol'), str) or not row['symbol'] or len(row['symbol']) > 40:
+            return {'status': 'invalid'}
+        clean_rows.append({'symbol': row['symbol'], 'total_pnl': _num(row.get('total_pnl')),
+                           'pnl_status': row.get('pnl_status') if row.get('pnl_status') in ('complete', 'partial') else 'partial',
+                           'fill_count': _int(row.get('fill_count'))})
+    clean.update({'status': 'ok', 'quote_asset': doc['quote_asset'], 'symbol_rows': clean_rows,
+                  'sell_fill_count': _int(doc.get('sell_fill_count')), 'rejected_decision_count': _int(doc.get('rejected_decision_count'))})
+    return clean
 CAPS = {'technical': .50, 'flow': .20, 'macro': .15, 'whale': .05, 'news': .10}
 BTC_ADDRESSES = ('1Kr6QSydW9bFQG1mXiPNNu6WpJGmUa9i1g', '3JZq4atUahhuA9rLhXLMhhTo133J9rF97j',
                  'bc1qgdjqv0av3q56jvd82tkdjpy7gdp9ut8tlqmgrpmv24sq90ecnvqqjwvw97')
@@ -197,7 +231,8 @@ def collect(app_dir, now):
     """Five public snapshots, sanitized delivery receipt, and installed results."""
     from .live_evidence import read_delivery_status
     result = {'generated_at': now, 'sources': {}, 'flow': [], 'defi': [], 'wallets': [], 'btc_wallets': [],
-              'weights': {}, 'receipt_count': None, 'live_delivery': read_delivery_status(LIVE_STATUS_PATH, now)}
+              'weights': {}, 'receipt_count': None, 'live_delivery': read_delivery_status(LIVE_STATUS_PATH, now),
+              'paper_replay': _paper_replay(PAPER_REPLAY_REPORT_PATH)}
     docs = {}
     for key, path in PUBLIC_PATHS.items():
         doc, read_status = _read(path)
@@ -556,6 +591,31 @@ def render(data, currency='IRT', period='holdout'):
             _t('فقط هزینهٔ ورود و خروج؛ نگهداری در کل بازه، بدون بستن و بازکردن روزانه. این مرجع با شبیه‌سازی بالا روش متفاوتی دارد.',
                'Endpoint costs only; held for the whole period without daily reopening. This benchmark uses a different method from the daily simulation.'))
     result_html += '</div>'
+    paper = _obj(data.get('paper_replay'))
+    if paper.get('status') == 'ok':
+        paper_rows = []
+        for row in paper.get('symbol_rows', []):
+            paper_rows.append(['<bdi dir="ltr">%s</bdi>' % _e(row.get('symbol', '')),
+                               _number(row.get('total_pnl')), _number(row.get('fill_count'), 0),
+                               _badge(row.get('pnl_status'))])
+        paper_summary = '<div class="research-result-meta"><span>%s: <bdi dir="ltr">%s</bdi></span><span>%s: %s</span><span>%s: %s</span><span>%s: %s</span></div>' % (
+            _t('بازار مبنا', 'Quote asset'), _e(paper.get('quote_asset')),
+            _t('ارزش نهایی', 'Final equity'), _number(paper.get('final_equity')),
+            _t('بازده کل', 'Total return'), _number(paper.get('total_return') * 100 if _num(paper.get('total_return')) is not None else None, 2, '%'),
+            _t('افت سرمایهٔ ثبت‌شده', 'Observed drawdown'), _number(paper.get('max_drawdown') * 100 if _num(paper.get('max_drawdown')) is not None else None, 2, '%'))
+        paper_summary += '<p>%s: %s · %s: %s · %s: %s · %s: %s</p>' % (
+            _t('سود و زیان', 'Total PnL'), _number(paper.get('total_pnl')),
+            _t('کارمزد', 'Fees'), _number(paper.get('fees_paid')),
+            _t('تعداد فروش', 'Sell fills'), _number(paper.get('sell_fill_count'), 0),
+            _t('تصمیم‌های ردشده', 'Rejected decisions'), _number(paper.get('rejected_decision_count'), 0))
+        paper_summary += _table([_t('نماد', 'Symbol'), _t('سود و زیان', 'PnL'), _t('تعداد پرشدن', 'Fills'), _t('کامل‌بودن ارزش‌گذاری', 'Mark quality')], paper_rows) if paper_rows else '<p class="research-empty">%s</p>' % _t('ردیف نمادی ثبت نشده است.', 'No symbol rows recorded.')
+        paper_note = _t('این فقط گزارش ذخیره‌شدهٔ بازپخش تاریخی است؛ صف سفارش، پیوستگی دفتر سفارش و مسیر افت درون معامله مدل نشده‌اند. این بخش فقط‌خواندنی است و هیچ سفارشی مجاز نمی‌کند.',
+                        'Saved historical replay only. Queue position, book continuity and intratrade drawdown are not modelled. This view is read-only and authorizes no orders.')
+    else:
+        paper_summary = '<p class="research-empty">%s</p>' % _label(paper.get('status', 'missing'), STATES)
+        paper_note = _t('گزارش معتبر Paper Replay در مسیر ثابت سیستم پیدا نشد؛ نبود گزارش به معنی عملکرد صفر نیست.',
+                        'No valid Paper Replay report was found at the fixed system path; missing data does not mean zero performance.')
+    out.append(_section(_t('عملکرد بازپخش پرتفوی آزمایشی', 'Paper portfolio replay performance'), paper_summary, paper_note))
     out.append(_section(_t('نتایج آزمایش تاریخی', 'Historical evaluation'), result_html,
         _t('این آزمایش فقط قیمت را بررسی می‌کند. پوشش تاریخی هم‌زمان برای جریان سفارش، دیفای و نهنگ‌ها نداریم؛ بهبود اندک احتمال‌ها سودآوری را ثابت نمی‌کند.',
            'This is price-only research. Historical receipt coverage for flow, DeFi and wallets is unavailable; small probability improvements do not prove profitable trades.')))
