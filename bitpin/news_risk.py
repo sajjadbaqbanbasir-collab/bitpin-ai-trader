@@ -11,9 +11,12 @@ from typing import Any, Dict, Iterable, Optional, Tuple
 
 
 def _finite_timestamp(value):
-    return (not isinstance(value, bool)
-            and isinstance(value, (int, float))
-            and math.isfinite(float(value)))
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(float(value))
+    except (OverflowError, TypeError, ValueError):
+        return False
 
 
 class NewsRiskValidationError(ValueError):
