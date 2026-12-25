@@ -31,10 +31,16 @@ def _epoch(value):
     n = _number(value)
     if n is None or n <= 0:
         return None
-    n = float(n)
+    try:
+        n = float(n)
+    except (OverflowError, TypeError, ValueError):
+        return None
+    # Reject both overflow and positive Decimal values that underflow to 0.0.
+    if not math.isfinite(n) or n <= 0:
+        return None
     if n > 100000000000:
         n /= 1000.0
-    return n if math.isfinite(n) else None
+    return n if math.isfinite(n) and n > 0 else None
 
 
 class BitpinReadOnlyMarketData:
