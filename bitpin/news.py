@@ -1250,6 +1250,11 @@ def parse_proxy_url(value, source="news.proxy"):
             (not u.username or not u.password)):
         raise NewsConfigError("%s must provide both proxy username and password, or neither (got %s)"
                               % (source, mask_proxy_url(p)))
+    # HTTP proxy authentication sends Proxy-Authorization over the network in cleartext.
+    # Require TLS for credential-bearing proxy URLs; unauthenticated local HTTP proxies remain supported.
+    if u.username is not None and u.scheme.lower() != "https":
+        raise NewsConfigError("%s must use an https:// proxy URL when proxy credentials are supplied (got %s)"
+                              % (source, mask_proxy_url(p)))
     if (u.path or "") not in ("", "/") or u.query or u.fragment:
         raise NewsConfigError("%s must be just scheme://host:port, got %s" % (source, mask_proxy_url(p)))
     return p.rstrip("/")
