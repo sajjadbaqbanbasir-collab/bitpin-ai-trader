@@ -320,7 +320,10 @@ class MemecoinResearchCycle:
             row["technical_analysis"].get("technical_opportunity", {}).get("score")
             if row["technical_analysis"].get("technical_opportunity", {}).get("score") is not None
             else -1,
-            row["technical_analysis"].get("technical_opportunity", {}).get("confidence_pct", 0),
+            row["technical_analysis"].get("technical_opportunity", {}).get(
+                "data_coverage_pct",
+                row["technical_analysis"].get("technical_opportunity", {}).get("confidence_pct", 0),
+            ),
             getattr(row["screening"], "score", 0),
             row["symbol"],
         ), reverse=True)
