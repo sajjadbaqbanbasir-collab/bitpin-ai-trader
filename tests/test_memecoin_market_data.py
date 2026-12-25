@@ -251,6 +251,18 @@ class ReadOnlyMarketDataTests(unittest.TestCase):
         self.assertEqual(calls, [])
         self.assertEqual(row["source"], "bitpin_public_rest")
 
+    def test_out_of_range_ticker_timestamps_fail_closed_without_overflow(self):
+        for timestamp in ("1e10000", "1e-10000"):
+            with self.subTest(timestamp=timestamp):
+                client = FakePublicClient()
+                client.ticker_rows[0]["timestamp"] = timestamp
+                row = BitpinReadOnlyMarketData(
+                    client, clock=lambda: 1790000000
+                ).candidate_snapshot("DOGE_USDT")
+                self.assertIsNone(row["ticker_observed_at"])
+                self.assertIsNone(row["ticker_age_seconds"])
+                self.assertEqual(row["observed_at"], 1790000000.0)
+
     def test_depth_levels_are_bounded(self):
         with self.assertRaises(ValueError):
             BitpinReadOnlyMarketData(FakePublicClient(), depth_levels=51)
