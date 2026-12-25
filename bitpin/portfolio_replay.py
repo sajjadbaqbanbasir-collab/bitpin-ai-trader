@@ -282,6 +282,17 @@ def simulate_portfolio_replay(events, decisions, initial_cash,
         mark = _mid_price(chosen)
         if mark is not None:
             marks[symbol] = mark
+        if mark is None:
+            raise PortfolioReplayError("execution snapshot has no usable mid-price")
+        signed_slippage_bps = (
+            (execution["average_price"] - mark) / mark * 10000.0
+            * (1.0 if side == "buy" else -1.0)
+        )
+        signed_slippage_quote = (
+            (execution["average_price"] - mark) * execution["filled_base"]
+            * (1.0 if side == "buy" else -1.0)
+        )
+        adverse_slippage_quote = max(0.0, signed_slippage_quote)
         consumed_snapshot_at[symbol] = execution["book_received_at"]
 
         fill_accounting = {}
@@ -334,6 +345,7 @@ def simulate_portfolio_replay(events, decisions, initial_cash,
             "fees_paid": 0.0, "turnover_quote": 0.0,
             "gross_buy_quote": 0.0, "gross_sell_quote": 0.0,
             "filled_base_bought": 0.0, "filled_base_sold": 0.0,
+            "slippage_quote_weighted_bps": 0.0, "adverse_slippage_quote": 0.0,
         })
         activity["fill_count"] += 1
         activity["buy_fill_count" if side == "buy" else "sell_fill_count"] += 1
@@ -341,7 +353,14 @@ def simulate_portfolio_replay(events, decisions, initial_cash,
         activity["turnover_quote"] += execution["gross_quote"]
         activity["gross_buy_quote" if side == "buy" else "gross_sell_quote"] += execution["gross_quote"]
         activity["filled_base_bought" if side == "buy" else "filled_base_sold"] += execution["filled_base"]
+        activity["slippage_quote_weighted_bps"] += (
+            signed_slippage_bps * execution["gross_quote"]
+        )
+        activity["adverse_slippage_quote"] += adverse_slippage_quote
         fill = dict(execution)
+        fill["reference_mid_price"] = mark
+        fill["signed_slippage_bps"] = signed_slippage_bps
+        fill["adverse_slippage_quote"] = adverse_slippage_quote
         fill["decision_id"] = decision["decision_id"]
         fill["cash_after"] = cash
         fill["base_inventory_after"] = holdings.get(symbol, 0.0)
@@ -392,6 +411,12 @@ def simulate_portfolio_replay(events, decisions, initial_cash,
             "gross_sell_quote": activity.get("gross_sell_quote", 0.0),
             "filled_base_bought": activity.get("filled_base_bought", 0.0),
             "filled_base_sold": activity.get("filled_base_sold", 0.0),
+            "average_signed_slippage_bps": (
+                activity.get("slippage_quote_weighted_bps", 0.0)
+                / activity.get("turnover_quote", 1.0)
+                if activity.get("turnover_quote", 0.0) > 0 else None
+            ),
+            "adverse_slippage_quote": activity.get("adverse_slippage_quote", 0.0),
             "realized_pnl": realized,
             "unrealized_pnl": unrealized,
             "total_pnl": realized + unrealized if unrealized is not None else None,
