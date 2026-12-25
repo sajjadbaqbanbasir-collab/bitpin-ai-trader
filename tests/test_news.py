@@ -1434,6 +1434,21 @@ class TestProxyUrlValidation(unittest.TestCase):
                 self.assertNotIn("alice", message)
                 self.assertNotIn("s3cr3t", message)
 
+    def test_proxy_urls_reject_whitespace_controls_and_backslashes(self):
+        from bitpin.news import parse_proxy_url
+
+        values = (
+            "http://127.0.0.1:8080\\r\\nX-Injected: yes",
+            "http://127.0.0.1:8080\\t",
+            "http://127.0.0.1\\\\evil:8080",
+            " http://127.0.0.1:8080",
+        )
+        for value in values:
+            with self.subTest(value=repr(value)):
+                with self.assertRaises(NewsConfigError) as caught:
+                    parse_proxy_url(value)
+                self.assertIn("whitespace, control characters, or backslashes", str(caught.exception))
+
 
 class TestConfigNewKeys(unittest.TestCase):
     def test_defaults_of_the_new_caps(self):
