@@ -122,6 +122,11 @@ class ResearchTests(unittest.TestCase):
             with open(research.PAPER_REPLAY_REPORT_PATH, 'w', encoding='utf-8') as stream:
                 json.dump(report, stream)
             self.assertEqual(self.collect()['paper_replay']['status'], 'invalid')
+            report['symbol_rows'] = []
+            report['win_rate'] = 1.5
+            with open(research.PAPER_REPLAY_REPORT_PATH, 'w', encoding='utf-8') as stream:
+                json.dump(report, stream)
+            self.assertEqual(self.collect()['paper_replay']['status'], 'invalid')
 
     def test_missing_delivery_receipt_is_unknown_without_changing_public_sources(self):
         data = self.collect()
