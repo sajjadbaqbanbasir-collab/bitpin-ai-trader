@@ -426,5 +426,45 @@ class MemecoinResearchCLITests(unittest.TestCase):
         self.assertEqual(result.items, ())
 
 
+    @mock.patch.dict(os.environ, {}, clear=True)
+    @mock.patch("scripts.memecoin_research.print")
+    @mock.patch("scripts.memecoin_research.asdict")
+    @mock.patch("scripts.memecoin_research.build_report")
+    @mock.patch("scripts.memecoin_research.collect_public_rest_poll")
+    @mock.patch("scripts.memecoin_research.collect_public_trade_stream")
+    @mock.patch("scripts.memecoin_research.RSSOnlyResearcher")
+    @mock.patch("scripts.memecoin_research.create_public_market_client")
+    def test_cli_text_format_reports_quote_coverage_without_conflating_successes(
+            self, client_factory, rss_factory, stream_factory, poll_factory,
+            report_factory, asdict_mock, print_mock):
+        stream_factory.return_value = SimpleNamespace(
+            selected_symbols=("BTC_IRT",), selection_diagnostics=()
+        )
+        poll_factory.return_value = SimpleNamespace(diagnostics={})
+        report_factory.return_value = SimpleNamespace(status="completed_with_candidates")
+        asdict_mock.return_value = {
+            "status": "completed_with_candidates",
+            "execution_mode": "paper_only",
+            "order_authorized": False,
+            "eligible_for_paper_count": 0,
+            "research_priority_summary": {"top_ranked_symbols": ["BTC_IRT"]},
+            "quote_scan_coverage": {
+                "IRT": {
+                    "catalogue_symbol_count": 10,
+                    "scanned_symbol_count": 4,
+                    "unscanned_symbol_count": 6,
+                    "scan_coverage_pct": 40.0,
+                    "snapshot_success_count": 3,
+                    "snapshot_fetch_error_count": 1,
+                }
+            },
+        }
+        self.assertEqual(main(["--format", "text"]), 0)
+        rendered = print_mock.call_args.args[0]
+        self.assertIn("selected 4/10 (40.00%)", rendered)
+        self.assertIn("snapshots succeeded 3; fetch errors 1; not selected 6", rendered)
+        self.assertIn("orders authorized: False", rendered)
+        self.assertIn("BTC_IRT", rendered)
+
 if __name__ == "__main__":
     unittest.main()
