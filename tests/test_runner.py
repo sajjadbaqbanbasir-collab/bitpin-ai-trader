@@ -1145,14 +1145,14 @@ class CliTest(unittest.TestCase):
     def test_live_takes_account_and_state_locks_before_reading_state(self):
         atomic_write_json(os.path.join(self.dir, self.rb.CONFIRM_FILE),
                           {"confirmed": True, "irt_asset_code": "IRT", "irt_unit_divisor": "1"})
-        env = {"BITPIN_API_KEY": "DUMMYAPIKEY123", "BITPIN_SECRET_KEY": "DUMMYSECRET456",
+        env = {"BITPIN_API_KEY": "DUMMYAPIKEY123", "BITPIN_SECRET_KEY": "DUMMYSECRET456",  # gitleaks:allow -- synthetic test fixture; no production credential
                "BITPIN_BOT_LOCK_DIR": self.lockdir}
         called = []
         self.rb.make_live = lambda *a, **k: called.append(a)
         other_dir = tempfile.mkdtemp(prefix="bitpin_cli_other_")
         self.addCleanup(shutil.rmtree, other_dir, True)
         with mock.patch.dict(os.environ, env), mock.patch("sys.stdin", FakeTTY()):
-            fp = self.rb.account_fingerprint("DUMMYAPIKEY123", "DUMMYSECRET456")
+            fp = self.rb.account_fingerprint("DUMMYAPIKEY123", "DUMMYSECRET456")  # gitleaks:allow -- synthetic test fixture; no production credential
             with account_lock(fp):                       # another bot on the same account, other state dir
                 with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                     self.rb.main(["live", "--i-accept-the-risk", "--state-dir", self.dir])
