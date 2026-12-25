@@ -57,6 +57,17 @@ def _epoch(value):
     return n if math.isfinite(n) and n > 0 else None
 
 
+def _representable(value):
+    """Require Decimal values and derived quote amounts to survive float consumers."""
+    if value is None or not value.is_finite():
+        return False
+    try:
+        converted = float(value)
+    except (OverflowError, TypeError, ValueError):
+        return False
+    return math.isfinite(converted) and (value == 0 or converted != 0.0)
+
+
 class BitpinReadOnlyMarketData:
     """Read active IRT/USDT markets and bounded public order-book snapshots."""
 
@@ -169,8 +180,17 @@ class BitpinReadOnlyMarketData:
         if mid <= 0:
             raise MarketDataUnavailable("invalid order-book midpoint")
 
-        bid_depth = sum((p * amount for p, amount in book["bids"][:self.depth_levels]), Decimal(0))
-        ask_depth = sum((p * amount for p, amount in book["asks"][:self.depth_levels]), Decimal(0))
+        selected_bids = book["bids"][:self.depth_levels]
+        selected_asks = book["asks"][:self.depth_levels]
+        for price, amount in selected_bids + selected_asks:
+            if not _representable(price) or not _representable(amount):
+                raise MarketDataUnavailable("order-book level is outside the supported numeric range")
+            if not _representable(price * amount):
+                raise MarketDataUnavailable("order-book quote depth is outside the supported numeric range")
+        bid_depth = sum((p * amount for p, amount in selected_bids), Decimal(0))
+        ask_depth = sum((p * amount for p, amount in selected_asks), Decimal(0))
+        if not _representable(bid_depth) or not _representable(ask_depth):
+            raise MarketDataUnavailable("aggregated order-book depth is outside the supported numeric range")
         quote_volume = None
         for key in _QUOTE_VOLUME_KEYS:
             if key in ticker:
