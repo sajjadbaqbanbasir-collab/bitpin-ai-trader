@@ -634,6 +634,21 @@ def build_portfolio_replay_report(replay_result):
             "average_signed_slippage_bps": row.get("average_signed_slippage_bps"),
             "adverse_slippage_quote": row.get("adverse_slippage_quote", 0.0),
         })
+    fills = replay_result.get("fills", ())
+    if not isinstance(fills, (list, tuple)):
+        raise PortfolioReplayError("fills must be a sequence")
+    fill_rows = []
+    fill_fields = (
+        "decision_id", "symbol", "side", "filled_base", "average_price",
+        "gross_quote", "fee_quote", "net_quote", "book_received_at",
+        "reference_mid_price", "signed_slippage_bps", "adverse_slippage_quote",
+        "acquisition_cost_basis", "allocated_cost_basis", "realized_pnl",
+        "cash_after", "base_inventory_after",
+    )
+    for fill in fills:
+        if not isinstance(fill, dict):
+            raise PortfolioReplayError("malformed fill row")
+        fill_rows.append({key: fill.get(key) for key in fill_fields})
     warnings = [
         "Replay is a historical accounting simulation, not a live trading result.",
         "Queue position and order-book continuity are not modelled.",
@@ -666,5 +681,6 @@ def build_portfolio_replay_report(replay_result):
         "exposure_hhi": replay_result.get("exposure_hhi"),
         "rejected_decision_count": len(replay_result.get("rejected_decisions", ())),
         "symbol_rows": symbol_rows,
+        "fill_rows": fill_rows,
         "warnings": warnings,
     }
