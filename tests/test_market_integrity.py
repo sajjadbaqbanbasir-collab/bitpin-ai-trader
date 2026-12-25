@@ -99,6 +99,19 @@ class MarketIntegrityTests(unittest.TestCase):
         self.assertEqual(result["raw_trade_count"], 25)
         self.assertEqual(result["trade_count"], 25)
 
+    def test_streaming_trade_iterables_are_consumed_only_to_the_bound(self):
+        consumed = []
+
+        def rows():
+            for i in range(1000):
+                consumed.append(i)
+                yield trade(i, stamp=999)
+
+        result = analyze_market_integrity(rows(), [], [], 1000, max_trades=7)
+        self.assertEqual(result["raw_trade_count"], 7)
+        self.assertEqual(result["trade_count"], 7)
+        self.assertEqual(consumed, list(range(7)))
+
     def test_order_book_levels_are_capped_for_direct_callers(self):
         bids = [["10", "1"] for _ in range(5000)]
         bids.append(["1000000", "1000000"])
