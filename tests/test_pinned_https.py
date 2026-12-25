@@ -89,12 +89,11 @@ class PinnedHTTPSTests(unittest.TestCase):
         self.assertEqual(connections, [])
 
     def test_dns_worker_capacity_is_bounded(self):
-        started = threading.Event()
+        started = threading.Barrier(8)
         release = threading.Event()
-        errors = []
 
         def slow_resolver(host, port, type):
-            started.set()
+            started.wait(timeout=1)
             release.wait(2)
             return self.answers[:1]
 
@@ -113,11 +112,8 @@ class PinnedHTTPSTests(unittest.TestCase):
         try:
             for worker in workers:
                 worker.start()
-            self.assertTrue(started.wait(1))
-            # Wait until all eight slots are occupied by blocking resolvers.
-            deadline = time.monotonic() + 1
-            while threading.active_count() < 10 and time.monotonic() < deadline:
-                threading.Event().wait(0.01)
+            # All eight resolver workers rendezvous before the ninth request.
+            started.wait(timeout=1)
             with self.assertRaises(socket.timeout):
                 transport("GET", "https://feeds.example.net/rss", {}, None, 0.1)
         finally:
