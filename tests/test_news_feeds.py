@@ -129,10 +129,13 @@ class TestParsing(unittest.TestCase):
                               ("utf-32-be", b"\\x00\\x00\\xfe\\xff")):
             with self.subTest(encoding=encoding):
                 encoded = bomb.encode(encoding)
-                for body in (bom + encoded, encoded):
-                    with self.assertRaises(nf.FeedError) as cm:
+                # Also reject XML without a declaration: the first bytes are then
+                # not the "<?" signatures, but NUL bytes still identify UTF-16/32.
+                plain_feed = "<rss><channel><item><title>x</title></item></channel></rss>"
+                encoded_plain_feed = plain_feed.encode(encoding)
+                for body in (bom + encoded, encoded, encoded_plain_feed, b" " + encoded_plain_feed):
+                    with self.assertRaises(nf.FeedError):
                         nf.parse_feed(body)
-                    self.assertIsInstance(cm.exception, nf.FeedError)
 
     def test_text_cleaning_keeps_persian_joiners_and_drops_overrides(self):
         t = nf.clean_feed_text(u"<b>بانک‌ها</b> ‮evil‬  x\x00y", 100)
