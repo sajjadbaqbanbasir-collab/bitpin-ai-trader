@@ -167,8 +167,7 @@ class NewsRiskTests(unittest.TestCase):
                 items=[{"headline": "Routine market update", "published_at": 995}],
             )
             with self.subTest(adapter="rss", fetched_at=invalid):
-                with self.assertRaises(NewsRiskValidationError):
-                    evaluate_rss_only_brief(rss, 1000)
+                self.assertEqual(evaluate_rss_only_brief(rss, 1000).status, "severe")
 
 
 if __name__ == "__main__":
