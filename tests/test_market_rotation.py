@@ -29,7 +29,7 @@ class MarketRotationTests(unittest.TestCase):
 
     def test_rotation_interval_rejects_non_finite_and_unrepresentable_values(self):
         for invalid in (True, 0, -1, float("nan"), float("inf"), 10 ** 10000):
-            with self.subTest(value=str(invalid)[:30]):
+            with self.subTest(value=type(invalid).__name__):
                 with self.assertRaises(ValueError):
                     MemecoinResearchCycle(
                         object(), object(), rotation_interval_seconds=invalid
