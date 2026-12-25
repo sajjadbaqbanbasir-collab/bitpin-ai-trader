@@ -123,13 +123,18 @@ class MemecoinResearchCycle:
         if max_symbols is not None and (isinstance(max_symbols, bool) or not isinstance(max_symbols, int) or max_symbols < 1):
             raise ValueError("max_symbols must be a positive integer or None")
         self.max_symbols = max_symbols
-        if rotation_interval_seconds is not None:
-            if (isinstance(rotation_interval_seconds, bool)
-                    or not isinstance(rotation_interval_seconds, (int, float))
-                    or not math.isfinite(float(rotation_interval_seconds))
-                    or rotation_interval_seconds <= 0):
+        if rotation_interval_seconds is None:
+            self.rotation_interval_seconds = None
+        else:
+            if isinstance(rotation_interval_seconds, bool) or not isinstance(rotation_interval_seconds, (int, float)):
                 raise ValueError("rotation_interval_seconds must be positive and finite")
-        self.rotation_interval_seconds = rotation_interval_seconds
+            try:
+                rotation_interval = float(rotation_interval_seconds)
+            except (OverflowError, TypeError, ValueError):
+                raise ValueError("rotation_interval_seconds must be positive and finite")
+            if not math.isfinite(rotation_interval) or rotation_interval <= 0:
+                raise ValueError("rotation_interval_seconds must be positive and finite")
+            self.rotation_interval_seconds = rotation_interval
         if candidate_bases is not None:
             if (not isinstance(candidate_bases, (list, tuple, set, frozenset))
                     or not candidate_bases

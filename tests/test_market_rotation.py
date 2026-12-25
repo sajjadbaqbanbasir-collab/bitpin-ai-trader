@@ -1,6 +1,6 @@
 import unittest
 
-from bitpin.memecoin_research import _rotating_symbol_window
+from bitpin.memecoin_research import MemecoinResearchCycle, _rotating_symbol_window
 
 
 class MarketRotationTests(unittest.TestCase):
@@ -25,6 +25,15 @@ class MarketRotationTests(unittest.TestCase):
             _rotating_symbol_window(symbols, 2, now=899, interval_seconds=900),
             ("S0", "S1"),
         )
+
+
+    def test_rotation_interval_rejects_non_finite_and_unrepresentable_values(self):
+        for invalid in (True, 0, -1, float("nan"), float("inf"), 10 ** 10000):
+            with self.subTest(value=str(invalid)[:30]):
+                with self.assertRaises(ValueError):
+                    MemecoinResearchCycle(
+                        object(), object(), rotation_interval_seconds=invalid
+                    )
 
     def test_rotation_returns_short_catalogue_unchanged(self):
         symbols = ("BTC_IRT", "ETH_USDT")
