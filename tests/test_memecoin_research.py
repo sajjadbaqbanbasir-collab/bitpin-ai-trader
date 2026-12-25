@@ -466,5 +466,31 @@ class MemecoinResearchCycleTests(unittest.TestCase):
             self.assertFalse(row["screening"].eligible_for_paper)
 
 
+    def test_report_aggregates_rejection_and_data_quality_statuses(self):
+        report = MemecoinResearchCycle(
+            FakeMarketData(), FakeRSS(), clock=lambda: 1000
+        ).run()
+
+        expected_reasons = {}
+        for candidate in report.candidates:
+            for reason in candidate["screening"].reasons:
+                expected_reasons[reason] = expected_reasons.get(reason, 0) + 1
+        self.assertEqual(report.rejection_reason_counts, expected_reasons)
+        self.assertEqual(
+            sum(report.market_integrity_status_counts.values()),
+            report.screened_count,
+        )
+        self.assertEqual(
+            report.market_integrity_status_counts,
+            {"insufficient_recent_trade_data": report.screened_count},
+        )
+        for timeframe in ("1m", "5m", "1h"):
+            counts = report.technical_timeframe_status_counts[timeframe]
+            self.assertEqual(sum(counts.values()), report.screened_count)
+            self.assertEqual(counts, {"unavailable": report.screened_count})
+        self.assertEqual(report.eligible_for_paper_count, 0)
+        self.assertFalse(report.order_authorized)
+
+
 if __name__ == "__main__":
     unittest.main()
