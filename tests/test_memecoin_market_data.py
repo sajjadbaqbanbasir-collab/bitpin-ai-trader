@@ -90,6 +90,14 @@ class ReadOnlyMarketDataTests(unittest.TestCase):
         self.assertEqual(row["observed_at"], 1790000005.0)
         self.assertEqual(row["ticker_age_seconds"], 5.0)
 
+    def test_future_ticker_timestamp_rejects_the_snapshot(self):
+        client = FakePublicClient()
+        client.ticker_rows[0]["timestamp"] = 1790000001000
+        with self.assertRaisesRegex(MarketDataUnavailable, "ticker timestamp is in the future"):
+            BitpinReadOnlyMarketData(
+                client, clock=lambda: 1790000000
+            ).candidate_snapshot("DOGE_USDT")
+
     def test_old_ticker_trade_timestamp_does_not_make_fresh_book_stale(self):
         client = FakePublicClient()
         client.ticker_rows[0]["timestamp"] = 1789999000000
