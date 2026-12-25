@@ -684,3 +684,79 @@ def build_portfolio_replay_report(replay_result):
         "fill_rows": fill_rows,
         "warnings": warnings,
     }
+
+
+
+def portfolio_replay_report_to_csv(report):
+    """Serialize a presentation report as spreadsheet-safe, deterministic CSV.
+
+    Summary, per-symbol, and per-fill records share one rectangular schema.
+    Missing values remain empty cells; they are never replaced with zero.
+    Text cells that could be interpreted as spreadsheet formulas are escaped.
+    """
+    import csv
+    import io
+
+    if not isinstance(report, dict):
+        raise PortfolioReplayError("report must be a mapping")
+    if (report.get("schema_version") != 1
+            or report.get("status") != "completed"
+            or report.get("execution_mode") != "paper_only"
+            or report.get("order_authorized") is not False):
+        raise PortfolioReplayError("CSV export requires a completed paper-only report")
+
+    rows = []
+    summary = {
+        key: value for key, value in report.items()
+        if key not in ("symbol_rows", "fill_rows", "warnings")
+        and not isinstance(value, (dict, list, tuple))
+    }
+    rows.append({"record_type": "summary", **summary})
+    for key in ("symbol_rows", "fill_rows"):
+        values = report.get(key, ())
+        if not isinstance(values, (list, tuple)):
+            raise PortfolioReplayError("%s must be a sequence" % key)
+        for value in values:
+            if not isinstance(value, dict):
+                raise PortfolioReplayError("malformed %s record" % key)
+            rows.append({
+                "record_type": "symbol" if key == "symbol_rows" else "fill",
+                **value,
+            })
+
+    preferred = (
+        "record_type", "schema_version", "status", "execution_mode",
+        "order_authorized", "quote_asset", "symbol", "decision_id", "side",
+        "initial_cash", "final_equity", "total_return", "total_pnl",
+        "realized_pnl", "unrealized_pnl", "fees_paid", "turnover_quote",
+        "win_rate", "sell_fill_count", "max_drawdown", "max_drawdown_quote",
+        "current_drawdown_pct", "cash_pct_of_equity",
+        "invested_pct_of_equity", "max_symbol_exposure_pct", "exposure_hhi",
+        "rejected_decision_count", "filled_base", "average_price",
+        "gross_quote", "fee_quote", "net_quote", "book_received_at",
+        "reference_mid_price", "signed_slippage_bps",
+        "adverse_slippage_quote", "base_inventory", "average_cost_per_base",
+        "last_observed_mark", "mark_status", "pnl_status", "fill_count",
+        "average_signed_slippage_bps", "acquisition_cost_basis",
+        "allocated_cost_basis", "cash_after", "base_inventory_after",
+    )
+    all_keys = {key for row in rows for key in row}
+    fieldnames = [key for key in preferred if key in all_keys]
+    fieldnames.extend(sorted(all_keys.difference(fieldnames)))
+    output = io.StringIO(newline="")
+    writer = csv.DictWriter(
+        output, fieldnames=fieldnames, extrasaction="ignore",
+        lineterminator="\\n",
+    )
+    writer.writeheader()
+    for row in rows:
+        safe = {}
+        for key, value in row.items():
+            if isinstance(value, str):
+                stripped = value.lstrip()
+                if (value.startswith(("\\t", "\\r"))
+                        or (stripped and stripped[0] in "=+-@")):
+                    value = "'" + value
+            safe[key] = value
+        writer.writerow(safe)
+    return output.getvalue()
