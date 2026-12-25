@@ -168,6 +168,8 @@ def mask(secret):
 
 def key_fingerprint(api_key):
     """Short one-way fingerprint so cached tokens are not reused with different keys."""
+    # codeql[py/weak-sensitive-data-hashing] API keys are high-entropy credentials;
+    # this HMAC is only a private token-cache identity, never password verification/storage.
     return hmac.new(
         b"bitpin-bot-cache-fingerprint-v1",
         (api_key or "").encode("utf-8"), hashlib.sha256
