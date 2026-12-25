@@ -318,6 +318,23 @@ def analyze_multi_timeframe_candles(candles_by_timeframe, now):
             "data_coverage_pct": round(100 * len(usable) / len(core)),
             "confidence_pct": round(100 * len(usable) / len(core)),  # legacy alias; use data_coverage_pct
             "weighting": {"1m": 1, "5m": 2, "15m": 3},
+            "trend_components": {
+                timeframe: {
+                    "status": results[timeframe]["status"],
+                    "trend": results[timeframe].get("trend", "unknown"),
+                    "weight": weights[timeframe],
+                    "weighted_contribution": (
+                        weights[timeframe] * (1 if results[timeframe].get("trend") == "bullish"
+                                               else -1 if results[timeframe].get("trend") == "bearish"
+                                               else 0)
+                        if results[timeframe]["status"] == "available" else None
+                    ),
+                }
+                for timeframe in core
+            },
+            "weighted_trend_total": weighted_trend,
+            "available_trend_weight": available_weight,
+            "intraday_direction": intraday_direction,
             "meaning": "heuristic trend-consistency ranking only; not a return probability or trade signal",
         },
         "higher_timeframe_context": {
