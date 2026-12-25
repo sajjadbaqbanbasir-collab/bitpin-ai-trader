@@ -58,13 +58,13 @@ class RSSOnlyResearcher:
         # must not become a path for arbitrary URLs or route confusion.
         allowed_routes = {"proxy"} if self.require_proxy else ({"direct", "proxy"} if self.proxy else {"direct"})
         if (url not in self._allowed or not isinstance(url, str)
-                or not url.startswith("https://") or route not in allowed_routes
-                or (route == "proxy" and self._proxy_transport is None and self._fetch_impl == self._default_fetch)):
+                or not url.startswith("https://") or route not in allowed_routes):
             raise ValueError("feed URL or route is not in the built-in trusted allowlist")
         return self._fetch_impl(url, route, timeout)
 
     def _default_fetch(self, url, route, timeout):
-        if url not in self._allowed:
+        allowed_routes = {"proxy"} if self.require_proxy else ({"direct", "proxy"} if self.proxy else {"direct"})
+        if url not in self._allowed or route not in allowed_routes:
             raise ValueError("feed URL or route is not in the built-in trusted allowlist")
         # The proxy transport rejects redirects; direct requests validate all DNS answers
         # and pin the TCP destination. Strict mode can reach only the explicit proxy.
