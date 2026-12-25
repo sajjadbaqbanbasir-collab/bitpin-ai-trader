@@ -23,6 +23,25 @@ def book(symbol, received, bid=9.9, ask=10.1, bid_size=10, ask_size=10):
 
 
 class PortfolioReplayTests(unittest.TestCase):
+    def test_journal_string_depth_levels_are_valid_for_marking(self):
+        events = [{
+            "schema_version": 1, "source": "bitpin_public_market",
+            "status": "recorded", "event_type": "rest_initial_order_book",
+            "symbol": "BTC_USDT", "received_at": 101,
+            "source_timestamp": 100.9,
+            "payload": {
+                "symbol": "BTC_USDT",
+                "bids": [["9.9", "10"]], "asks": [["10.1", "10"]],
+            },
+        }]
+        decisions = [{
+            "decision_received_at": 100, "symbol": "BTC_USDT",
+            "side": "buy", "quantity": 1,
+        }]
+        result = simulate_portfolio_replay(events, decisions, 100, fee=0)
+        self.assertEqual(len(result["fills"]), 1)
+        self.assertAlmostEqual(result["fills"][0]["reference_mid_price"], 10.0)
+
     def test_presentation_report_preserves_unknowns_and_paper_only_boundary(self):
         events = [book("AAA_USDT", 101, bid=9.9, ask=10.1)]
         decisions = [{"decision_received_at": 100, "symbol": "AAA_USDT",
