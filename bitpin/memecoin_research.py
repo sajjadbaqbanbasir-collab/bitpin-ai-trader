@@ -48,6 +48,10 @@ class MemecoinResearchReport:
     technical_timeframe_status_counts: Dict[str, Dict[str, int]] = field(default_factory=dict)
     research_priority_summary: Dict[str, Any] = field(default_factory=dict)
     paper_candidate_shortlist: Tuple[Dict[str, Any], ...] = ()
+    catalogue_symbol_count: int = 0
+    scanned_symbol_count: int = 0
+    unscanned_symbol_count: int = 0
+    scan_coverage_pct: Optional[float] = None
     execution_mode: str = "paper_only"
     order_authorized: bool = False
 
@@ -259,6 +263,10 @@ class MemecoinResearchCycle:
                 for quote in sorted(self.quote_assets)
                 if f"{base}_{quote}" in active_set
             )
+        # Preserve the complete target catalogue before applying the per-cycle cap.
+        # Coverage metrics distinguish the catalogue from the bounded sample actually
+        # fetched in this run; a partial sample is never presented as full coverage.
+        catalogue_symbol_count = len(selected)
         # Bound public REST calls per run; when enabled, advance through the full
         # active catalogue on each time window instead of starving later symbols.
         if self.max_symbols is not None:
@@ -529,4 +537,11 @@ class MemecoinResearchCycle:
             technical_timeframe_status_counts=technical_timeframe_status_counts,
             research_priority_summary=research_priority_summary,
             paper_candidate_shortlist=_build_paper_candidate_shortlist(results),
+            catalogue_symbol_count=catalogue_symbol_count,
+            scanned_symbol_count=len(selected),
+            unscanned_symbol_count=max(0, catalogue_symbol_count - len(selected)),
+            scan_coverage_pct=(
+                round(100.0 * len(selected) / catalogue_symbol_count, 2)
+                if catalogue_symbol_count else None
+            ),
         )
