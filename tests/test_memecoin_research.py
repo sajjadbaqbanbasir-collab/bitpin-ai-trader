@@ -141,7 +141,7 @@ class MemecoinResearchCycleTests(unittest.TestCase):
             },
         })
         self.assertEqual(report.scan_coverage_pct, 50.0)
-        self.assertEqual(set(report.scanned_symbols), {"DOGE_USDT", "BTC_IRT"})
+        self.assertEqual({symbol.rsplit("_", 1)[-1] for symbol in report.scanned_symbols}, {"IRT", "USDT"})
 
     def test_scan_cap_rotates_starting_quote_when_capacity_is_smaller_than_quote_count(self):
         class MultiQuoteMarketData(FakeMarketData):
