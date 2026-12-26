@@ -85,11 +85,11 @@ Feed = namedtuple("Feed", "site url route")
 Headline = namedtuple("Headline", "site title link published summary")
 
 _XML_ENTITY_RE = re.compile(rb"<!ENTITY", re.I)
-_XML_SUBSET_RE = re.compile(rb"<!DOCTYPE[^>\[]*\[", re.I)
+_DOCTYPE_RE = re.compile(rb"<!DOCTYPE", re.I)
 _TAG_RE = re.compile(r"<[^>]*>")
 # control characters, zero-width space, direction marks and overrides; the zero-width non-joiner / joiner (U+200C /
 # U+200D) stay: Persian words are written with them
-_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f​‎‏‪-‮⁦-⁩﻿]")
+_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
 _SPACE_RE = re.compile(r"\s+")
 _ISO_RE = re.compile(r"^\s*(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?)?\s*"
                      r"(Z|[+-]\d{2}:?\d{2})?\s*$", re.I)
@@ -254,20 +254,32 @@ def _entry(el):
 
 def parse_feed(data):
     """[(title, link, published_epoch_or_None, description)] of an RSS 2.0 / RSS 1.0 / Atom feed or a Google News
-    sitemap (bytes). Raises FeedError for anything else - and for a body that declares entities or carries a DTD
-    internal subset (an entity expansion bomb is never parsed)."""
+    sitemap (bytes). Raises FeedError for anything else - and for a body that declares entities or carries any DTD (an entity expansion bomb is never parsed)."""
     if not isinstance(data, (bytes, bytearray)) or not data.strip():
         raise FeedError("empty body")
     if len(data) > FEED_MAX_BYTES:
         raise FeedError("larger than %d bytes" % FEED_MAX_BYTES)
-    if _XML_ENTITY_RE.search(data) or _XML_SUBSET_RE.search(data):
+    # The entity/DOCTYPE guards below scan ASCII-compatible XML bytes. Expat also
+    # accepts UTF-16/32, where those declarations contain NUL bytes and evade the
+    # guards; reject those encodings rather than parsing an unchecked DTD.
+    # Reject UTF-16/32 BOMs and any NUL byte. NUL is not valid in UTF-8 XML,
+    # and catching it also covers no-BOM feeds without an XML declaration.
+    non_utf8_xml = (
+        bytes(data).startswith((bytes((0xff, 0xfe)), bytes((0xfe, 0xff)),
+                                bytes((0xff, 0xfe, 0x00, 0x00)),
+                                bytes((0x00, 0x00, 0xfe, 0xff))))
+        or b"\x00" in data  # UTF-16/32 without BOM, with or without an XML declaration
+    )
+    if non_utf8_xml:
+        raise FeedError("non-UTF-8 XML encoding refused")
+    head = bytes(data[:200]).lstrip().lower()
+    if head.startswith(b"<!doctype html") or head.startswith(b"<html"):
+        raise FeedError("an HTML page, not a feed")
+    if _XML_ENTITY_RE.search(data) or _DOCTYPE_RE.search(data):
         raise FeedError("the XML declares entities (refused)")
     try:
-        root = ET.fromstring(bytes(data))
+        root = ET.fromstring(bytes(data))  # nosec B314 -- all DOCTYPE and ENTITY declarations are rejected above
     except ET.ParseError as e:
-        head = bytes(data[:200]).lstrip().lower()
-        if head.startswith(b"<!doctype html") or head.startswith(b"<html"):
-            raise FeedError("an HTML page, not a feed")
         raise FeedError("not XML (%s)" % str(e)[:80])
     except (RecursionError, ValueError) as e:
         raise FeedError("not readable XML (%s)" % type(e).__name__)
@@ -309,11 +321,15 @@ def clean_link(value, limit=LINK_CHARS):
 FeedResult = namedtuple("FeedResult", "feed ok status error entries seconds route")
 
 
-def _read_one(feed, fetch, has_proxy, t_end, clock):
-    """FeedResult of one feed: its own route first, the other one once after a network error (not after an HTTP
-    answer), each request cut to the time left."""
-    first = feed.route if (feed.route == "direct" or has_proxy) else "direct"
-    routes = [first] + ([r for r in ROUTES if r != first] if has_proxy else [])
+def _read_one(feed, fetch, has_proxy, t_end, clock, require_proxy=False):
+    """Read one feed. In strict mode, require the configured proxy and never fall back to DIRECT."""
+    if require_proxy and not has_proxy:
+        return FeedResult(feed, False, None, "required feed proxy is not configured", [], 0.0, "proxy")
+    if require_proxy:
+        routes = ["proxy"]
+    else:
+        first = feed.route if (feed.route == "direct" or has_proxy) else "direct"
+        routes = [first] + ([r for r in ROUTES if r != first] if has_proxy else [])
     t0 = clock()
     err, status = "not tried", None
     for route in routes:
@@ -336,16 +352,15 @@ def _read_one(feed, fetch, has_proxy, t_end, clock):
     return FeedResult(feed, False, status, err, [], clock() - t0, routes[-1] if routes else feed.route)
 
 
-def fetch_feeds(feeds, fetch, has_proxy, deadline=FEED_DEADLINE, workers=FEED_WORKERS, clock=time.monotonic):
-    """[FeedResult] of all feeds, read in parallel within `deadline` seconds. fetch(url, route, timeout) ->
-    (status, body bytes); it raises on network errors. A feed still running at the deadline is reported as
-    "no answer in time" (its thread ends at its own request time limit)."""
+def fetch_feeds(feeds, fetch, has_proxy, deadline=FEED_DEADLINE, workers=FEED_WORKERS, clock=time.monotonic,
+                require_proxy=False):
+    """[FeedResult] of all feeds. require_proxy=True fails closed without a proxy and never tries DIRECT."""
     if not feeds:
         return []
     t_end = clock() + float(deadline)
     ex = concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(int(workers), len(feeds))))
     try:
-        futs = [ex.submit(_read_one, f, fetch, has_proxy, t_end, clock) for f in feeds]
+        futs = [ex.submit(_read_one, f, fetch, has_proxy, t_end, clock, require_proxy) for f in feeds]
         concurrent.futures.wait(futs, timeout=max(0.1, t_end - clock() + 1.0))
         out = []
         for f, fut in zip(feeds, futs):
@@ -444,15 +459,29 @@ def feed_health(prev, results, now, stale_hours=FEED_STALE_HOURS):
 
 
 def feed_stats(results, headlines):
-    """The feed part of a research's stats (the log, kimi-check, the panel): counts per site and the failures."""
+    """Per-feed diagnostics plus aggregate coverage; availability is not source credibility."""
     sites = {}
     for h in headlines:
         sites[h.site] = sites.get(h.site, 0) + 1
     failed = [{"site": r.feed.site, "url": r.feed.url[:200], "error": str(r.error)[:120]}
               for r in results if not r.ok]
+    details = []
+    for r in results:
+        dates = [entry[2] for entry in (r.entries or ()) if len(entry) > 2 and entry[2] is not None]
+        details.append({
+            "site": str(r.feed.site)[:120],
+            "url": str(r.feed.url)[:200],
+            "ok": bool(r.ok),
+            "status": r.status if isinstance(r.status, int) and not isinstance(r.status, bool) else None,
+            "error": str(r.error)[:120] if not r.ok else "",
+            "route": str(r.route or r.feed.route)[:16],
+            "entry_count": len(r.entries or ()),
+            "latest_entry_at": max(dates) if dates else None,
+            "seconds": round(float(r.seconds), 3) if isinstance(r.seconds, (int, float)) else None,
+        })
     return {"tried": len(results), "ok": sum(1 for r in results if r.ok), "headlines": len(headlines),
             "sites": dict(sorted(sites.items())), "failed": failed[:FAILED_KEEP],
-            "failed_count": len(failed)}
+            "failed_count": len(failed), "results": details}
 
 
 # --------------------------------------------------------------------------- the request

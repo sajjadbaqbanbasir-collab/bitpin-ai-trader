@@ -32,7 +32,7 @@ except ImportError:  # pragma: no cover
 
 logging.getLogger("bitpin").addHandler(logging.NullHandler())
 
-KEY = "sk-TESTKEY1234567890abcdef"
+KEY = "sk-TESTKEY1234567890abcdef"  # gitleaks:allow -- synthetic test fixture; no production credential
 ENV = {"KIMI_API_KEY": KEY}
 T0 = 1790074800.0  # 2026-09-22 UTC
 

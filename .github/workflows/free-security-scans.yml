@@ -1,0 +1,90 @@
+name: Free security scans
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  security-scans:
+    name: Free security scanners
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Semgrep, Bandit and Ruff
+        run: python -m pip install --disable-pip-version-check semgrep bandit ruff
+      - name: Run Semgrep Community Edition
+        run: semgrep scan --metrics=off --config p/python .
+      - name: Run Bandit high-severity security gate
+        run: bandit -r bitpin scripts -lll -f txt
+      - name: Report all Bandit findings (informational)
+        run: bandit -r bitpin scripts --exit-zero -f txt
+      - name: Run Ruff correctness gate on memecoin core
+        run: >-
+          ruff check --ignore E731 --select E4,E7,E9,E722,F811,F821,F822,F823,F841
+          bitpin/memecoin_market_data.py bitpin/memecoin_policy.py
+          bitpin/memecoin_research.py bitpin/contract_evidence.py
+          bitpin/token_risk.py bitpin/candle_analysis.py bitpin/news_feeds.py
+          bitpin/news_risk.py bitpin/news_rss_only.py
+          scripts/memecoin_research.py
+          tests/test_memecoin_market_data.py tests/test_memecoin_policy.py
+          tests/test_memecoin_research.py tests/test_memecoin_research_cli.py
+          tests/test_contract_evidence.py tests/test_token_risk.py
+          tests/test_candle_analysis.py tests/test_news_feeds.py
+      - name: Report full Ruff findings (informational legacy baseline)
+        run: ruff check --exit-zero bitpin scripts tests
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+      - name: Install Gitleaks
+        run: go install github.com/zricethezav/gitleaks/v8@v8.24.2
+      - name: Run Gitleaks (write redacted report)
+        run: >-
+          $(go env GOPATH)/bin/gitleaks detect --source . --redact --no-banner
+          --report-format json --report-path gitleaks-report.json --exit-code 0
+      - name: Summarize Gitleaks findings without exposing values
+        if: always()
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          report = Path("gitleaks-report.json")
+          findings = json.loads(report.read_text(encoding="utf-8")) if report.exists() else []
+          print(f"Gitleaks findings: {len(findings)}")
+          for item in findings:
+              rule = str(item.get("RuleID", "unknown"))
+              path = str(item.get("File", "unknown"))
+              line = item.get("StartLine", "?")
+              commit = str(item.get("Commit", ""))[:12]
+              print(f"- rule={rule} file={path} line={line} commit={commit}")
+          if findings:
+              raise SystemExit(1)
+          PY
+      - name: Run Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,misconfig,secret
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true

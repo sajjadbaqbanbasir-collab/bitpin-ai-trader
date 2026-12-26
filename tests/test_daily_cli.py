@@ -370,7 +370,7 @@ class CliBase(Base):
     def run_main(self, argv, stdin=None, inputs=None, env=None):
         out = io.StringIO()
         code = None
-        e = {"BITPIN_API_KEY": "DUMMYAPIKEY123", "BITPIN_SECRET_KEY": "DUMMYSECRET456",
+        e = {"BITPIN_API_KEY": "DUMMYAPIKEY123", "BITPIN_SECRET_KEY": "DUMMYSECRET456",  # gitleaks:allow -- synthetic test fixture; no production credential
              "BITPIN_BOT_LOCK_DIR": self.lockdir, "KIMI_API_KEY": KEY}
         e.update(env or {})
         with mock.patch.dict(os.environ, e), mock.patch("sys.stdin", stdin or io.StringIO()), \

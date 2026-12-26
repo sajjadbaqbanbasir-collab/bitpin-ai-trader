@@ -80,6 +80,54 @@ class ResearchTests(unittest.TestCase):
                 self.assertEqual(row['status'], 'invalid')
                 self.assertIsNone(row['balance_wei'])
 
+    def test_paper_replay_panel_accepts_only_completed_paper_report(self):
+        with mock.patch.object(research, 'PAPER_REPLAY_REPORT_PATH', os.path.join(self.tmp, 'paper.json')):
+            report = {'schema_version': 1, 'status': 'completed', 'execution_mode': 'paper_only',
+                'order_authorized': False, 'quote_asset': 'IRT', 'initial_cash': 1000,
+                'final_equity': 1100, 'total_return': .1, 'total_pnl': 100,
+                'realized_pnl': 50, 'unrealized_pnl': 50, 'fees_paid': 2,
+                'turnover_quote': 500, 'max_drawdown': .05, 'current_drawdown_pct': .01,
+                'sell_fill_count': 2, 'rejected_decision_count': 1,
+                'symbol_rows': [{'symbol': 'BTC_IRT', 'total_pnl': 100, 'pnl_status': 'complete', 'fill_count': 3}]}
+            with open(research.PAPER_REPLAY_REPORT_PATH, 'w', encoding='utf-8') as stream:
+                json.dump(report, stream)
+            data = self.collect()
+            self.assertEqual(data['paper_replay']['status'], 'ok')
+            self.assertEqual(data['paper_replay']['total_pnl'], 100)
+            with use('en'):
+                page = research.render(data)
+            self.assertIn('Paper portfolio replay performance', page)
+            self.assertIn('BTC_IRT', page)
+            self.assertIn('Saved historical replay only', page)
+            self.assertIn('Realized PnL', page)
+            self.assertIn('Unrealized PnL', page)
+            self.assertIn('Turnover', page)
+            self.assertIn('Portfolio concentration (HHI)', page)
+            report['order_authorized'] = True
+            with open(research.PAPER_REPLAY_REPORT_PATH, 'w', encoding='utf-8') as stream:
+                json.dump(report, stream)
+            self.assertEqual(self.collect()['paper_replay']['status'], 'invalid')
+
+    def test_paper_replay_panel_rejects_nonfinite_metrics_and_oversized_symbol_lists(self):
+        with mock.patch.object(research, 'PAPER_REPLAY_REPORT_PATH', os.path.join(self.tmp, 'paper.json')):
+            report = {'schema_version': 1, 'status': 'completed', 'execution_mode': 'paper_only',
+                'order_authorized': False, 'quote_asset': 'USDT', 'initial_cash': 1000,
+                'final_equity': float('nan'), 'total_return': 0, 'total_pnl': 0,
+                'symbol_rows': []}
+            with open(research.PAPER_REPLAY_REPORT_PATH, 'w', encoding='utf-8') as stream:
+                json.dump(report, stream)
+            self.assertEqual(self.collect()['paper_replay']['status'], 'invalid')
+            report['final_equity'] = 1000
+            report['symbol_rows'] = [{'symbol': 'BTC_USDT'}] * 101
+            with open(research.PAPER_REPLAY_REPORT_PATH, 'w', encoding='utf-8') as stream:
+                json.dump(report, stream)
+            self.assertEqual(self.collect()['paper_replay']['status'], 'invalid')
+            report['symbol_rows'] = []
+            report['win_rate'] = 1.5
+            with open(research.PAPER_REPLAY_REPORT_PATH, 'w', encoding='utf-8') as stream:
+                json.dump(report, stream)
+            self.assertEqual(self.collect()['paper_replay']['status'], 'invalid')
+
     def test_missing_delivery_receipt_is_unknown_without_changing_public_sources(self):
         data = self.collect()
         self.assertIn('live_delivery', data)

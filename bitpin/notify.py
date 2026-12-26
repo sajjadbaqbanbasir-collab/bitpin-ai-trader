@@ -1632,7 +1632,7 @@ def trade_id(order_id, base_s, fallback=""):
         b = str(base_s)
     oid = str(order_id or "").strip()
     if not oid:
-        oid = "h" + hashlib.sha1(str(fallback).encode("utf-8")).hexdigest()[:12]
+        oid = "h" + hashlib.sha1(str(fallback).encode("utf-8"), usedforsecurity=False).hexdigest()[:12]
     return "t:%s:%s" % (oid, b)
 
 
@@ -1693,7 +1693,7 @@ def event_view(rec):
         v = {"t": _fnum(rec.get("t")), "kind": kind, "mode": str(rec.get("mode") or "")[:10],
              "id": str(rec.get("id") or "")[:40]}
         if not v["id"]:
-            v["id"] = hashlib.sha1(json.dumps(rec, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:16]
+            v["id"] = hashlib.sha1(json.dumps(rec, sort_keys=True, default=str).encode("utf-8"), usedforsecurity=False).hexdigest()[:16]
         for k in ("reason", "route", "side", "state", "why", "source", "notify_kind", "step", "tag", "coin",
                   "quote_asset", "fee_asset", "order_id", "identifier", "trigger_kind", "lot", "setup", "scope"):
             if rec.get(k) is not None:
@@ -3637,7 +3637,7 @@ class Notifier:
             problems.append("no price for held %s: no trade this cycle" % ", ".join(rv["stale_prices"]))
         if problems:
             text = " | ".join(problems)
-            wk = hashlib.sha1(re.sub(r"\d+", "#", text).encode("utf-8")).hexdigest()[:12]
+            wk = hashlib.sha1(re.sub(r"\d+", "#", text).encode("utf-8"), usedforsecurity=False).hexdigest()[:12]
             repeat = float(self.cfg["alert_repeat_minutes"]) * 60
             last = _fnum(self.st["warned"].get(wk)) or 0
             if not last or (repeat and now - last >= repeat):
@@ -3726,7 +3726,7 @@ class Notifier:
         fills = [f for _, f in due if isinstance(f, dict) and norm_symbol(f.get("symbol"))
                  and f.get("side") in ("buy", "sell")]
         if fills:
-            gid = "g:" + hashlib.sha1("|".join(t for t, _ in due).encode("utf-8")).hexdigest()[:16]
+            gid = "g:" + hashlib.sha1("|".join(t for t, _ in due).encode("utf-8"), usedforsecurity=False).hexdigest()[:16]
             try:
                 text = self.render.trades(fills, self.link_for_time(_fnum(fills[0].get("t"))), None, None, orphan=True)
             except Exception as e:  # noqa: BLE001
@@ -3836,7 +3836,7 @@ class Notifier:
             return
         f = self._flag("halt")
         if rs.get("halted") is True:
-            key = str(_fnum(rs.get("halted_at")) or hashlib.sha1(str(rs.get("halt_reason")).encode()).hexdigest()[:8])
+            key = str(_fnum(rs.get("halted_at")) or hashlib.sha1(str(rs.get("halt_reason")).encode(), usedforsecurity=False).hexdigest()[:8])
             if f.get("key") != key:
                 f.update(active=True, key=key)
                 lim = _fnum(rs.get("max_drawdown"))
@@ -4097,13 +4097,13 @@ class Notifier:
                     (" · آخرین خطا: <code>%s</code>" % esc(x["error"])) if x["error"] else ""))
             lines.append("خلاصهٔ خبر از بقیهٔ منبع‌ها ساخته می‌شود. منبع را در پنل (تنظیمات معامله ← اخبار) عوض یا حذف "
                          "کنید، یا صبر کنید تا خودش برگردد.")
-            key = hashlib.sha1("|".join(sorted(x["url"] for x in new)).encode("utf-8")).hexdigest()[:10]
+            key = hashlib.sha1("|".join(sorted(x["url"] for x in new)).encode("utf-8"), usedforsecurity=False).hexdigest()[:10]
             self.enqueue("a:feeds:%s:%d" % (key, int(now // 86400)), "alert", "\n".join(lines))
             for x in new:
                 alerted[x["url"]] = int(now)
         back = [u for u in alerted if u not in bad]
         if back:
-            self.enqueue("a:feedsok:%s:%d" % (hashlib.sha1("|".join(sorted(back)).encode("utf-8")).hexdigest()[:10],
+            self.enqueue("a:feedsok:%s:%d" % (hashlib.sha1("|".join(sorted(back)).encode("utf-8"), usedforsecurity=False).hexdigest()[:10],
                                               int(now // 86400)), "recovery",
                          "✅ منبع خبری دوباره کار می‌کند: %s" % "، ".join(
                              "<code>%s</code>" % esc(_host_of(u)) for u in sorted(back)[:10]))

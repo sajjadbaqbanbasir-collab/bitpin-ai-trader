@@ -1,0 +1,87 @@
+name: Bitpin memecoin research (manual, read-only)
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "*/15 * * * *"
+  push:
+    branches:
+      - feature/memecoin-intelligence-paper-first
+    paths:
+      - ".github/workflows/memecoin-research-manual.yml"
+      - "scripts/memecoin_research.py"
+      - "scripts/bitpin_public_schema_audit.py"
+      - "bitpin/api.py"
+      - "bitpin/candle_analysis.py"
+      - "bitpin/memecoin_*.py"
+      - "bitpin/news_*.py"
+      - "bitpin/news.py"
+      - "bitpin/pinned_https.py"
+
+permissions:
+  contents: read
+
+# Prevent overlapping full-market scans when a cycle takes longer than expected.
+concurrency:
+  group: bitpin-public-market-research
+  cancel-in-progress: false
+
+jobs:
+  public-research:
+    name: Public market and RSS research
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install official Bitpin public WebSocket support
+        run: python -m pip install "bitpin-sdk[ws]"
+
+      - name: Audit live public API schema (keys and types only)
+        run: python scripts/bitpin_public_schema_audit.py > bitpin-public-schema-audit.json
+
+      - name: Upload public schema audit
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bitpin-public-schema-audit
+          path: bitpin-public-schema-audit.json
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Run zero-credential research CLI
+        id: research
+        run: |
+          if python scripts/memecoin_research.py --quote IRT --quote USDT --depth-levels 10 --max-symbols 100 > memecoin-research-report.json; then
+            rc=0
+          else
+            rc=$?
+          fi
+          echo "exit_code=$rc" >> "$GITHUB_OUTPUT"
+
+      - name: Upload research report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bitpin-memecoin-research-report
+          path: memecoin-research-report.json
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Report research status
+        if: always()
+        env:
+          RESEARCH_EXIT_CODE: ${{ steps.research.outputs.exit_code }}
+        run: |
+          echo "Research CLI exit code: ${RESEARCH_EXIT_CODE:-not-recorded}"
+          echo "This workflow uses public market/RSS data only; it has no exchange credentials and does not place orders."
+          if [ "${RESEARCH_EXIT_CODE:-1}" -ne 0 ]; then
+            echo "Research did not complete successfully; inspect the uploaded JSON report."
+            exit 1
+          fi

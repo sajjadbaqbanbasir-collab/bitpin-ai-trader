@@ -158,6 +158,7 @@ from datetime import date, datetime, timedelta, timezone
 # the bitpin imports of this module: spend.py imports nothing but api.py, news_feeds.py nothing of bitpin (no cycle
 # with llm.py)
 from . import news_feeds
+from .pinned_https import make_pinned_https_transport
 from .spend import cost_usd, prices_from_config
 from .spend import refresh as refresh_spend
 
@@ -266,6 +267,7 @@ DEFAULT_NEWS_CONFIG = {
     "enabled": True,
     "mode": "feeds",                 # v3.7: "feeds" (the sources' feeds, the default) | "search" (the model's search)
     "feeds": None,                   # v3.7: extra feed URLs read in feeds mode besides the built-in ones (null = none)
+    "feeds_require_proxy": False,    # strict RSS mode: require configured proxy; never use DIRECT fallback
     "base_url": DEFAULT_BASE_URL,
     "provider": "auto",              # "auto" (by the base_url host) | "moonshot" | "openrouter" | "openai"
     "api_key_env": API_KEY_ENV,      # the variable holding the key: KIMI_* / MOONSHOT_*, OPENROUTER_* for OpenRouter
@@ -1218,12 +1220,21 @@ def parse_proxy_url(value, source="news.proxy"):
         return None
     if not isinstance(value, str):
         raise NewsConfigError("%s must be a proxy URL string like \"http://127.0.0.1:1081\" or null" % source)
-    p = value.strip()
+    # Treat a whitespace-only environment value as unset for backward compatibility.
+    # Non-empty values containing whitespace/control characters are rejected before urlsplit.
+    if not value.strip():
+        return None
+    if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7f for ch in value) or "\\" in value:
+        raise NewsConfigError("%s must not contain whitespace, control characters, or backslashes" % source)
+    p = value
     if not p:
         return None
     if "://" not in p:
         p = "http://" + p
-    u = urllib.parse.urlsplit(p)
+    try:
+        u = urllib.parse.urlsplit(p)
+    except ValueError:
+        raise NewsConfigError("%s is not a valid proxy URL (got %s)" % (source, mask_proxy_url(p)))
     if (u.scheme or "").lower() not in ("http", "https"):
         raise NewsConfigError("%s must be an http:// or https:// proxy URL (SOCKS is not supported), got scheme %r"
                               % (source, u.scheme))
@@ -1233,6 +1244,17 @@ def parse_proxy_url(value, source="news.proxy"):
         port = None
     if not u.hostname or not port:
         raise NewsConfigError("%s must look like http://127.0.0.1:1081 (host and port), got %s"
+                              % (source, mask_proxy_url(p)))
+    # Basic proxy authentication is supported only as a complete username/password pair.
+    # urllib's proxy handler must never silently discard partial userinfo.
+    if (u.username is None) != (u.password is None) or (u.username is not None and
+            (not u.username or not u.password)):
+        raise NewsConfigError("%s must provide both proxy username and password, or neither (got %s)"
+                              % (source, mask_proxy_url(p)))
+    # HTTP proxy authentication sends Proxy-Authorization over the network in cleartext.
+    # Require TLS for credential-bearing proxy URLs; unauthenticated local HTTP proxies remain supported.
+    if u.username is not None and u.scheme.lower() != "https":
+        raise NewsConfigError("%s must use an https:// proxy URL when proxy credentials are supplied (got %s)"
                               % (source, mask_proxy_url(p)))
     if (u.path or "") not in ("", "/") or u.query or u.fragment:
         raise NewsConfigError("%s must be just scheme://host:port, got %s" % (source, mask_proxy_url(p)))
@@ -1487,7 +1509,7 @@ def validate_news_config(config):
             raise NewsConfigError("unknown news config key %r (known: %s)" % (k, sorted(DEFAULT_NEWS_CONFIG)))
         if v is not None or k in _NULLABLE:
             cfg[k] = v
-    for k in ("enabled", "stream", "after_hold_only"):
+    for k in ("enabled", "stream", "after_hold_only", "feeds_require_proxy"):
         if not isinstance(cfg[k], bool):
             raise NewsConfigError("news.%s must be true or false (without quotes)" % k)
     for k in ("price_in_per_m", "price_out_per_m", "price_cached_in_per_m"):
@@ -1530,9 +1552,9 @@ def validate_news_config(config):
 
 
 def check_feed_urls(value, name="news.feeds", error=None):
-    """v3.7: the extra feed URLs (news.feeds): null, or a list of at most news_feeds.MAX_EXTRA_FEEDS http(s) URLs of
-    a site domain (no IP address, no user:password@, no white space or quotes, at most FEED_URL_CHARS characters),
-    duplicates dropped. Their headlines still count only when the article is on news.sources. Raises `error`."""
+    """Extra feed URLs must use HTTPS on the standard port 443 and a public site domain (no IP address,
+    credentials, whitespace, quotes or oversized URL). Restricting the port avoids turning custom feeds into
+    arbitrary HTTPS service probes. Their article links still count only when the article is on news.sources."""
     error = error or NewsConfigError
     if value is None:
         return None
@@ -1543,14 +1565,26 @@ def check_feed_urls(value, name="news.feeds", error=None):
     out = []
     for v in value:
         u = v.strip() if isinstance(v, str) else ""
-        host = ""
+        host, scheme, port = "", "", None
         if u and len(u) <= FEED_URL_CHARS and news_feeds.clean_link(u, FEED_URL_CHARS) == u:
             try:
-                host = urllib.parse.urlsplit(u).hostname or ""
+                parsed = urllib.parse.urlsplit(u)
+                host = parsed.hostname or ""
+                scheme = parsed.scheme.lower()
+                port = parsed.port
             except ValueError:
-                host = ""
-        if not host or normalize_source(host) is None or re.match(r"^[0-9.]+$", host) or ":" in host:
-            raise error("%s: %r is not an http(s) feed URL of a site (like https://www.example.com/rss)"
+                host, scheme, port = "", "", None
+        normalized_host = normalize_source(host) if host else None
+        # These special-use namespaces are not public feed destinations, even though several
+        # satisfy the syntactic domain-name check above.
+        reserved_suffixes = ("localhost", "local", "internal", "test", "example", "invalid", "onion", "home.arpa")
+        reserved_host = bool(normalized_host) and (
+            normalized_host in reserved_suffixes
+            or any(normalized_host.endswith("." + suffix) for suffix in reserved_suffixes)
+        )
+        if (scheme != "https" or not host or normalized_host is None or reserved_host
+                or re.match(r"^[0-9.]+$", host) or ":" in host or port not in (None, 443)):
+            raise error("%s: %r is not an HTTPS feed URL of a public site on the standard port 443"
                         % (name, str(v)[:80]))
         if u not in out:
             out.append(u)
@@ -2833,6 +2867,7 @@ class NewsResearcher:
         # v3.7: feed_fetch(url, route, timeout) -> (status, body): the feeds of feeds mode ("proxy" / "direct")
         self._feed_fetch = feed_fetch if feed_fetch is not None else self._default_feed_fetch
         self._feed_transports = {}
+        self._pinned_feed_transport = None
 
     @classmethod
     def from_kimi_config(cls, kimi_cfg, state_dir, **kw):
@@ -3242,15 +3277,23 @@ class NewsResearcher:
                          failure_kind=kind, underlying_failure=error)
 
     def _default_feed_fetch(self, url, route, timeout):
-        """(status, body) of one feed on its route: "proxy" through self.proxy, "direct" without it. The transport is
-        the hardened one of the API requests (no redirects, no environment proxy, a hard time limit, a size cap);
-        network errors propagate (the other route is tried)."""
-        proxy = self.proxy if route == "proxy" else None
-        tr = self._feed_transports.get(proxy)
+        """Fetch one trusted feed. Direct requests pin every validated A/AAAA answer to its TCP peer;
+        proxy requests remain on the explicitly configured proxy and require that proxy's own egress policy."""
+        headers = {"User-Agent": news_feeds.FEED_USER_AGENT, "Accept": news_feeds.FEED_ACCEPT}
+        if route == "direct":
+            if self._pinned_feed_transport is None:
+                self._pinned_feed_transport = make_pinned_https_transport()
+            return self._pinned_feed_transport(
+                "GET", url, headers, None, timeout, news_feeds.FEED_MAX_BYTES
+            )
+        if route != "proxy" or not self.proxy:
+            raise NewsConfigError("feed route requires an explicitly configured proxy")
+        tr = self._feed_transports.get(self.proxy)
         if tr is None:
-            tr = self._feed_transports[proxy] = make_news_transport(proxy, max_bytes=news_feeds.FEED_MAX_BYTES)
-        return tr("GET", url, {"User-Agent": news_feeds.FEED_USER_AGENT, "Accept": news_feeds.FEED_ACCEPT}, None,
-                  timeout)
+            tr = self._feed_transports[self.proxy] = make_news_transport(
+                self.proxy, max_bytes=news_feeds.FEED_MAX_BYTES
+            )
+        return tr("GET", url, headers, None, timeout)
 
     def _feeds_call(self, now, context_hint, focus, stats, abort=None):
         """v3.7 feeds mode: read the trusted sources' feeds (news_feeds.FEED_TABLE for news.sources, plus news.feeds),
@@ -3268,8 +3311,11 @@ class NewsResearcher:
         if reason:
             raise _CallError("news research stopped: %s" % reason, kind="news_abort")
         left = deadline - self._mono() - 30.0         # the model's request needs the rest
-        results = news_feeds.fetch_feeds(feeds, self._feed_fetch, bool(self.proxy),
-                                         deadline=max(5.0, min(news_feeds.FEED_DEADLINE, left)))
+        results = news_feeds.fetch_feeds(
+            feeds, self._feed_fetch, bool(self.proxy),
+            deadline=max(5.0, min(news_feeds.FEED_DEADLINE, left)),
+            require_proxy=self.cfg["feeds_require_proxy"],
+        )
         self._note_feed_health(results, now)
         headlines = news_feeds.select_headlines(results, sources, now)
         fs = stats["feeds"] = news_feeds.feed_stats(results, headlines)

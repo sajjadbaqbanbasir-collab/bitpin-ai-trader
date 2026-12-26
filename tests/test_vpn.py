@@ -781,13 +781,13 @@ def secret_config():
              "settings": {"clients": [{"id": UUID2, "flow": "xtls-rprx-vision"}], "decryption": "none"},
              "streamSettings": {"network": "tcp", "security": "reality", "realitySettings": {
                  "dest": "www.example.com:443", "serverNames": ["www.example.com"],
-                 "privateKey": "Pk9Lm2Qw8Er4Ty6UiXYZ", "shortIds": ["", SID],
+                 "privateKey": "Pk9Lm2Qw8Er4Ty6UiXYZ", "shortIds": ["", SID],  # gitleaks:allow -- synthetic test fixture; no production credential
                  "mldsa65Seed": "Md3Sd8Qe2Rt6Yu1Io4"}}},
             {"tag": "trojan-in", "port": 8444, "protocol": "trojan",
-             "settings": {"clients": [{"password": "Ti4Bn7Vc1Xz3Mq8Lp"}]},
+             "settings": {"clients": [{"password": "Ti4Bn7Vc1Xz3Mq8Lp"}]},  # gitleaks:allow -- synthetic test fixture; no production credential
              "streamSettings": {"security": "tls", "tlsSettings": {"certificates": [{
                  "certificate": ["-----BEGIN CERTIFICATE-----", "MIIBnotasecretcert"],
-                 "key": ["-----BEGIN PRIVATE KEY-----", "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC",
+                 "key": ["-----BEGIN PRIVATE KEY-----", "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC",  # gitleaks:allow -- synthetic test fixture; no production credential
                          "-----END PRIVATE KEY-----"]}]}}},
             {"tag": "vless-enc-in", "port": 8445, "protocol": "vless",
              "settings": {"clients": [], "decryption": "mlkem768x25519plus.native.600s.Dc5Rv9Tb2Nm7Kx4Wq"}},
@@ -801,8 +801,8 @@ def secret_config():
             {"tag": "http-up", "protocol": "http", "settings": {"servers": [{
                 "address": "10.0.0.3", "port": 3128, "users": [{"user": "httpuser", "pass": "Hu6Yt2Re8Wq4Za1X888"}]}]}},
             {"tag": "wg", "protocol": "wireguard", "settings": {
-                "secretKey": "Wg3Sk8Nm1Qa6Zx9Cv4Bn2Mk7Lp5Oi0UyGH", "address": ["10.8.0.2/32"],
-                "peers": [{"publicKey": "wgPeerPublicKeyIsNotSecret", "preSharedKey": "Ps4Kf7Jd2Hs9Ga1Lq6OP",
+                "secretKey": "Wg3Sk8Nm1Qa6Zx9Cv4Bn2Mk7Lp5Oi0UyGH", "address": ["10.8.0.2/32"],  # gitleaks:allow -- synthetic test fixture; no production credential
+                "peers": [{"publicKey": "wgPeerPublicKeyIsNotSecret", "preSharedKey": "Ps4Kf7Jd2Hs9Ga1Lq6OP",  # gitleaks:allow -- synthetic test fixture; no production credential
                            "endpoint": "[2001:db8::9]:51820"}]}},
             {"tag": "kcp", "protocol": "vmess", "settings": {"vnext": []},
              "streamSettings": {"network": "kcp", "kcpSettings": {"seed": "Kc8Sd3Fg6Hj1Kl4ZxRS"}}},

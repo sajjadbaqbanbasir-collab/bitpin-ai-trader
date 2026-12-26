@@ -31,7 +31,7 @@ logging.getLogger("bitpin").addHandler(logging.NullHandler())
 TEHRAN = timezone(timedelta(hours=3, minutes=30))
 LAST_CLOSED = 1790065800          # a real Bitpin 1h bar open (hh:30 UTC) = 2026-09-22 12:00 Tehran
 NOW = LAST_CLOSED + 3600 + 90     # 13:01:30 Tehran, 90 s after that bar closed
-KEY = "sk-LADDERTESTKEY0123456789"
+KEY = "sk-LADDERTESTKEY0123456789"  # gitleaks:allow -- synthetic test fixture; no production credential
 COINS = ["BTC", "ETH", "XRP", "SOL"]
 IRT_SYMS = ["USDT_IRT"] + ["%s_IRT" % c for c in COINS]
 USDT_SYMS = ["%s_USDT" % c for c in COINS]
