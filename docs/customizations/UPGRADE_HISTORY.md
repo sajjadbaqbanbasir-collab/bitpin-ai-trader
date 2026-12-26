@@ -25,3 +25,17 @@
 - سند موجود `docs/PRODUCT_TRACEABILITY_MATRIX_FA.md` به‌عنوان ماتریس ۴۰ حوزهٔ فنی استفاده شد؛ فهرست دقیق تاریخی ۴۰ انتخاب اولیه در منابع قابل دسترس بازیابی نشد.
 - مرکز مدیریت برای تفکیک فهرست تاریخی از taxonomy فنی، وضعیت، معیارهای پذیرش، نقشهٔ یکپارچه‌سازی و تاریخچه ایجاد شد.
 - این اسناد فهرست تاریخی را جعل یا جایگزین نمی‌کنند.
+
+
+## 2026-12-27 — راستی‌آزمایی مجدد شاخه و CI
+- HEAD مشاهده‌شده در ابتدای این راستی‌آزمایی: `74a45326563a79f2fff735f89e2a063eca42b763`؛ این SHA با baseline قبلی `82c928f...` متفاوت است و نباید نتایج دو SHA با هم خلط شوند.
+- وضعیت PR شمارهٔ ۱ در زمان بررسی: open=true، draft=true، merged=false؛ شاخهٔ پایه `main` است.
+- اجرای Python Tests برای SHA بالا با نتیجهٔ success تکمیل شد: Python 3.11 و 3.12 هر دو موفق.
+- لاگ هر job دقیقاً 2,821 تست را نشان می‌دهد؛ در هر نسخه 10 skipped و صفر failed، یعنی 2,811 passed در هر نسخه.
+- مجموع دو job نسخه‌ای: 5,642 اجرا، 5,622 passed، 20 skipped، صفر failed؛ تعداد تست‌های یکتا در هر نسخه 2,821 است.
+- لینک اجرای زنده: https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/52022582871
+- CodeQL و Free Security Scans نیز برای همین SHA با نتیجهٔ success تکمیل شدند:
+  - https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/52022582922
+  - https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/52022583010
+- این بررسی فقط وضعیت همان SHA را تأیید می‌کند؛ با هر commit جدید باید CI مجدداً ارزیابی شود. موفقیت workflowها معادل اثبات امنیت کامل یا آمادگی اجرای زنده نیست.
+- هیچ تغییری در `main`، هیچ merge و هیچ سفارش زنده‌ای انجام نشده است.
