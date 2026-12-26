@@ -42,6 +42,17 @@ class QuietRSS:
 
 
 class MemecoinResearchCLITests(unittest.TestCase):
+    def test_scheduled_research_workflow_scans_full_100_market_window(self):
+        workflow_path = os.path.join(
+            os.path.dirname(os.path.dirname(__file__)),
+            ".github", "workflows", "memecoin-research-manual.yml",
+        )
+        with open(workflow_path, encoding="utf-8") as handle:
+            workflow = handle.read()
+        self.assertIn("--max-symbols 100", workflow)
+        self.assertIn("timeout-minutes: 15", workflow)
+        self.assertIn("group: bitpin-public-market-research", workflow)
+
     def test_public_facade_exposes_no_order_or_account_methods(self):
         class Underlying:
             has_credentials = False
