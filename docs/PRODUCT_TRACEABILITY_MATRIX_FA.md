@@ -1,0 +1,78 @@
+# ماتریس ردیابی محصول Bitpin AI Trader
+
+> نسخهٔ baseline ممیزی: 2026-12-27. شاخهٔ هدف: feature/memecoin-intelligence-paper-first. مبنای کد: 641b6f71b6871d55107cfb82c6401f63f07d3c92.
+>
+> **محدودیت بازیابی:** در تاریخچهٔ مکالمات و منابع قابل‌دسترسی فعلی، سند یا پیام حاوی فهرست تاریخی دقیق «۴۰ کاستوم/ابزار منتخب اولیه» پیدا نشد. جدول زیر فقط تطبیق ۴۰ حوزهٔ فنی مشخص‌شده در مأموریت جدید است؛ این جدول به‌هیچ‌وجه ادعا نمی‌کند همان ۴۰ انتخاب تاریخی است. فهرست تاریخی تا زمان ارائهٔ مدرک/بازیابی مستقل با وضعیت «نیازمند بازیابی» باقی می‌ماند.
+>
+> **قاعدهٔ وضعیت:** «اجزای موجود» به معنی تکمیل نیست. هیچ موردی تا زمان عبور از معیار پذیرش و تست‌های مرتبط، تکمیل‌شده محسوب نمی‌شود. این نسخه baseline است و موارد باید با اجرای تست و بررسی مسیرهای فراخوانی تکمیل شوند.
+
+## فهرست تاریخی ۴۰ مورد اولیه
+
+| فیلد | وضعیت |
+|---|---|
+| نام دقیق ۴۰ مورد | بازیابی‌نشده |
+| منبع تاریخی/لینک‌های رسمی | در منابع فعلی پیدا نشد |
+| تصمیم | عدم جعل یا جایگزینی؛ نیازمند بازیابی مستقل |
+| معیار تعیین تکلیف | مدرک مکالمه/commit/config/issue که نام و دلیل انتخاب را نشان دهد |
+
+## ماتریس ۴۰ حوزهٔ فنی
+
+| # | حوزه | شواهد/مسیرهای اولیه | وضعیت اولیه | معیار پذیرش | تست و وابستگی |
+|---:|---|---|---|---|---|
+| 1 | **Technical Analysis** | bitpin/technical.py, indicators.py, candle_analysis.py | اجزای موجود؛ تکمیل/اتصال تأییدنشده | اندیکاتورها و ساختار روند با داده بسته‌شده، بدون look-ahead؛ خروجی قابل بازتولید | تست اندیکاتور، داده ناقص، کندل باز، مرز عددی و چندبازه‌ای; وابستگی: Market Data Adapter؛ candles |
+| 2 | **Strategy Evaluation** | bitpin/strategy_*.py, strategy_walkforward.py | اجزای موجود؛ معیارهای پذیرش نیازمند ممیزی | ارزیابی خارج از نمونه و مقایسه بر مبنای هزینه و ریسک | تست walk-forward، جلوگیری از leakage، مقایسه استراتژی; وابستگی: Backtesting؛ Strategy |
+| 3 | **Risk Management** | bitpin/risk.py, capital.py | اجزای موجود؛ سیاست‌ها و پیش‌فرض‌ها نیازمند ممیزی | محدودیت exposure، زیان، نقدشوندگی و توقف fail-closed | تست مرزها، داده نامعتبر، drawdown و توقف; وابستگی: Portfolio Risk؛ Broker |
+| 4 | **Backtesting** | bitpin/backtest.py, execution_backtest.py | اجزای موجود؛ واقع‌گرایی fills نیازمند ارزیابی | کارمزد، لغزش، زمان‌بندی و داده تاریخی بدون سوگیری آینده | تست fill، fee/slippage، chronology و replay; وابستگی: Market Data؛ Strategy |
+| 5 | **Memecoin Intelligence** | bitpin/memecoin_policy.py, memecoin_research.py | پیاده‌سازی پایه موجود؛ paper eligibility محدود | غربالگری با شواهد مستقل، داده تازه و ریسک fail-closed | تست unknown contract/news/liquidity و عدم مجوز سفارش; وابستگی: Market Data؛ Token Risk؛ News |
+| 6 | **Market Opportunity Scanner** | bitpin/memecoin_research.py, scripts/memecoin_research.py | اسکنر پژوهشی محدود موجود؛ بازارهای غیرمیمی و پوشش کامل نیازمند توسعه | رتبه‌بندی فرصت‌های همه بازارهای فعال IRT/USDT با شواهد و پوشش گزارش‌شده | تست universe، rotation، scan coverage و snapshot errors; وابستگی: Market Discovery؛ Technical Analysis |
+| 7 | **Capital Flow Analysis** | bitpin/flow_*.py, docs/FLOW_CONTEXT_FA.md | اجزای پژوهشی موجود؛ کیفیت و اتصال نیازمند ممیزی | جریان سرمایه با منبع/زمان/coverage و عدم استنتاج از داده ناقص | تست missing/stale/partial data و عدم ارتقای eligibility; وابستگی: Public Data; Market Integrity |
+| 8 | **Whale Activity Analysis** | bitpin/whale_*.py, personal_whale.py | اجزای عمومی و shadow موجود؛ هویت‌سنجی/دقت نیازمند ممیزی | فقط فعالیت عمومی قابل انتساب؛ عدم شناسایی هویت از printها | تست attribution، dedup، stale data و privacy boundaries; وابستگی: Public On-chain/DEX; Evidence |
+| 9 | **Public DeFi Intelligence** | bitpin/defi_*.py, bitpin/defi_context.py | اجزای موجود؛ منابع رایگان و محدودیت مجوز نیازمند ممیزی | تحقیق عمومی با منبع و مجوز؛ بدون مسیر سفارش Bitpin | تست source attribution، license metadata و fail-closed; وابستگی: External Public Data; Evidence |
+| 10 | **Market Regime Detection** | مسیر مستقل مشخص در inventory اولیه پیدا نشد | نیازمند ممیزی/پیاده‌سازی | رژیم trend/range/high-vol با معیارهای قابل آزمون و بدون آینده‌نگری | تست تغییر رژیم، داده کم، پایداری و out-of-sample; وابستگی: Candles; Technical Analysis |
+| 11 | **Multi-Timeframe Analysis** | bitpin/candle_analysis.py, memecoin_research.py | تحلیل 1m/5m/1h موجود؛ freshness/cadence محدودیت دارد | هم‌ترازی زمان، حذف کندل باز و عدم ترکیب بازه‌های stale | تست gaps، resolution، timestamp و alignment; وابستگی: Market Data; Technical Analysis |
+| 12 | **Signal Scoring** | bitpin/memecoin_research.py research priority | رتبه‌بندی پژوهشی موجود؛ امتیاز سیگنال قابل معامله اثبات نشده | امتیاز قابل توضیح با وزن‌ها و جداسازی ranking از eligibility | تست deterministic scoring و عدم تبدیل رتبه به order authorization; وابستگی: Strategies; Evidence |
+| 13 | **Bitpin SDK Integration** | scripts/memecoin_research.py, bitpin/api.py | SDK در مسیر پژوهش استفاده می‌شود؛ سازگاری کامل نیازمند ممیزی | نسخه‌بندی، timeout/retry و قراردادهای رسمی پایدار | تست adapter contract و SDK compatibility; وابستگی: REST; WebSocket |
+| 14 | **Market Data Adapter** | bitpin/data.py, markets.py, memecoin_market_data.py | اجزای موجود؛ پوشش همه بازارها نیازمند اثبات | یک قرارداد واحد برای داده عمومی با وضعیت freshness/completeness | تست schema، stale, empty, malformed و retry; وابستگی: SDK; REST; Market Discovery |
+| 15 | **WebSocket Integration** | bitpin/websocket_research.py, research CLI | تحقیق محدود موجود؛ پایداری/coverage تأییدنشده | اتصال read-only با reconnect، heartbeat و وضعیت coverage | تست timeout، disconnect، parser و bounded subscriptions; وابستگی: SDK; Market Data |
+| 16 | **REST API Integration** | bitpin/api.py, markets.py | اجزای موجود؛ endpoint coverage و limits نیازمند ممیزی | endpointهای عمومی read-only با rate-limit و retry امن | تست status codes، throttling، schema drift; وابستگی: Market Data Adapter |
+| 17 | **Token and Authentication Management** | bitpin/api.py, scripts/run_bot.py | مدیریت مسیر قدیمی احراز هویت موجود؛ جداسازی تحقیق رایگان نیازمند ممیزی | هیچ credential برای research لازم نباشد؛ secrets در log/commit ظاهر نشوند | تست no-credential research و secret redaction; وابستگی: REST; Security |
+| 18 | **Decimal Precision and Market Constraints** | bitpin/markets.py, api.py | منطق precision/market موجود؛ همه نمادها نیازمند پوشش | اعشار، step، min/max و notional از metadata معتبر بازار | تست roundtrip و boundary برای IRT/USDT; وابستگی: Market Discovery; Broker |
+| 19 | **Market Discovery** | bitpin/markets.py, memecoin_research.py | کاتالوگ فعال و rotation موجود؛ پوشش هر اجرا bounded است | تمام بازارهای فعال quoteها کشف و status غیرفعال/محدود مشخص شود | تست pagination/catalog completeness و rotation fairness; وابستگی: REST; Market Data |
+| 20 | **Order Book and Liquidity Analysis** | bitpin/market_integrity.py, memecoin_market_data.py | snapshot/depth checks موجود؛ turnover 24h نامعلوم در بعضی feeds | spread/depth/impact با timestamp و completeness؛ no invented turnover | تست empty book, crossed book, stale levels, Decimal bounds; وابستگی: Order Book; Risk |
+| 21 | **Paper Trading** | bitpin/paper_first.py, scripts/run_bot.py | مسیر Paper موجود؛ محدود به Paper CLI guard | Paper mode مستقل و fail-closed؛ هیچ live transport در paper tests | تست concrete PaperBroker, mode mutation, CLI guard; وابستگی: Paper Broker; Risk |
+| 22 | **Paper Broker** | bitpin/broker.py | PaperBroker موجود؛ صف/تأخیر اجرای واقعی محدود | fills با fee/slippage و محدودیت صف به‌صورت شفاف مدل شوند | تست partial fill، persistent order، restart، fee; وابستگی: Order Book; Paper Trading |
+| 23 | **Trade Replay** | bitpin/market_replay.py, event_execution_replay.py | اجزای replay موجود؛ parity نیازمند ممیزی | بازپخش deterministic از رویدادهای نسخه‌بندی‌شده | تست ordering، duplicate events، restart parity; وابستگی: Audit Trail; Broker |
+| 24 | **Performance Analytics** | bitpin/performance.py, strategy_report.py | اجزای گزارش موجود؛ معیارها و محاسبات نیازمند ممیزی | بازده، benchmark، drawdown و ریسک از ledger واقعی Paper | تست حسابداری، timezone، zero/negative edge cases; وابستگی: Paper Trading; Portfolio |
+| 25 | **Portfolio Risk** | bitpin/portfolio_replay.py, capital.py, risk.py | اجزای موجود؛ correlation/concentration coverage نیازمند ممیزی | کنترل exposure، همبستگی، concentration و liquidity budget | تست covariance gaps، concentration و max drawdown; وابستگی: Risk; Performance |
+| 26 | **Strategy Comparison** | bitpin/strategy_report.py, strategy_walkforward.py | اجزای موجود؛ مقایسه استاندارد نیازمند ممیزی | مقایسه روی داده/هزینه/بازه یکسان و out-of-sample | تست fairness و metric reproducibility; وابستگی: Strategy Evaluation; Backtesting |
+| 27 | **Learning from Errors** | bitpin/market_journal.py, replay/report modules | حافظه و journal موجود؛ حلقه یادگیری اندازه‌پذیر تأییدنشده | ثبت خطا، علت، اقدام اصلاحی و مقایسه قبل/بعد با نسخه | تست replayability و no-regression evidence; وابستگی: Audit Trail; Analytics |
+| 28 | **Decision Evidence and Audit Trail** | bitpin/evidence_*.py, decision_report.py, market_journal.py | اجزای evidence موجود؛ completeness نیازمند ممیزی | هر تصمیم به داده، زمان، منبع، نسخه و دلیل وصل باشد | تست serialization, provenance, immutable evidence; وابستگی: All analyzers |
+| 29 | **Dashboard** | bitpin/panel_*.py, panel_web.py | پنل موجود؛ اتصال به قابلیت‌های جدید نیازمند ممیزی | وضعیت بازار/فرصت/ریسک/سیستم از داده واقعی و بدون secrets | تست auth, localization, data freshness, redaction; وابستگی: Research; Portfolio; Health |
+| 30 | **Telegram Reporting** | bitpin/notify.py | خبررسان موجود؛ پوشش گزارش پژوهش نیازمند ممیزی | گزارش خلاصه با منبع، زمان، خطا و بدون اطلاعات محرمانه | تست formatting, delivery failure, redaction; وابستگی: Research Reports; System Health |
+| 31 | **Live Market Monitoring Panel** | bitpin/panel_research.py, panel_web.py | پنل پژوهش موجود؛ live update/freshness نیازمند ممیزی | به‌روزرسانی با timestamp و stale indicator | تست stale status و partial data; وابستگی: WebSocket; Dashboard |
+| 32 | **Portfolio and Positions** | bitpin/panel_web.py, performance.py, wallet_context.py | اجزای موجود؛ تطبیق Paper/Live و source نیازمند ممیزی | نمایش تفکیک‌شدهٔ Paper و Live و position provenance | تست account/mode isolation و ledger consistency; وابستگی: Broker; Performance |
+| 33 | **Strategy Monitoring** | bitpin/strategy_shadow.py, strategy_report.py | اجزای shadow موجود؛ هشدار و status نیازمند ممیزی | نمایش وضعیت، drift و معیارهای سلامت هر strategy | تست state transitions و stale metrics; وابستگی: Strategies; Dashboard |
+| 34 | **System Health Monitoring** | deploy/check_server.py, panel_web.py | ابزارهای health موجود؛ پوشش end-to-end نیازمند ممیزی | health شامل API, data freshness, queue, disk, process و safe failure | تست dependency unavailable و secret-free diagnostics; وابستگی: All services |
+| 35 | **Research Reports** | bitpin/methods_report.py, memecoin_research.py, flow_report.py | گزارش‌های متعدد موجود؛ قالب یکپارچه نیازمند ممیزی | گزارش با timestamp, source, coverage, errors و limitations | تست schema, reproducibility, run identity; وابستگی: Research modules |
+| 36 | **Kimi Integration** | bitpin/llm.py, kimi.example.json, scripts/run_bot.py | مسیر legacy موجود؛ رایگان‌بودن تضمین نیست و در صفرهزینه باید optional/off باشد | عدم وابستگی core به Kimi؛ فعال‌سازی فقط با هزینه صفر تأییدشده | تست disabled/no-key path و timeout/fallback; وابستگی: LLM Abstraction |
+| 37 | **OpenRouter Integration** | bitpin/llm.py, config examples | مسیر legacy موجود؛ پرداختی/هزینه‌دار ممکن است | در حالت صفرهزینه خاموش؛ هیچ کلید یا مصرف پولی | تست provider disabled و cost guard; وابستگی: LLM Abstraction |
+| 38 | **LLM Provider Abstraction** | bitpin/llm.py, news.py | انتزاع provider موجود؛ هزینه صفر و failover نیازمند ممیزی | core بدون LLM کار کند؛ timeout/fallback و provenance ثبت شود | تست no-provider, timeout, malformed output; وابستگی: Kimi; OpenRouter |
+| 39 | **Memecoin Research Module** | bitpin/memecoin_research.py, scripts/memecoin_research.py | ماژول مستقل read-only موجود؛ اتصال به paper runner کامل نیست | گزارش مستقل و safe; هر اتصال paper-only بدون authorization | تست no Broker imports, fail-closed gates, report integrity; وابستگی: Market Scanner; News; Token Risk |
+| 40 | **Automated Testing and CI** | .github/workflows/*, tests/ | CI فعال؛ تعداد/پوشش و معیارهای محصول نیازمند ممیزی | تست‌های Python، امنیت و research با artifact قابل بازبینی | CI matrix 3.11/3.12، security, integration, coverage gaps; وابستگی: All modules |
+
+## موانع و ریسک‌های تأییدشده در baseline
+
+1. مسیرهای LiveBroker و CLI زنده در پروژه وجود دارند؛ این شاخه/مأموریت نباید به‌اشتباه «کل محصول فاقد live» توصیف شود.
+2. پژوهش میم‌کوین مستقل و read-only است و طبق مستندات فعلی به Runner متصل نیست؛ هر integration باید به‌طور اختصاصی به مسیر Paper محدود شود و پیش از هر چرخه broker/mode را مجدداً اعتبارسنجی کند.
+3. گزارش‌های قبلی بازار، turnover و پوشش معاملات محدودیت‌هایی داشته‌اند؛ نمونهٔ bounded یا candle volume نباید به‌عنوان turnover کامل ۲۴ساعته تعبیر شود.
+4. تأیید مستقل ریسک قرارداد هنوز فراهم نیست؛ unknown باید fail-closed باقی بماند.
+5. Kimi/OpenRouter در مسیر legacy وجود دارند، اما هزینهٔ صفر آن‌ها تضمین نیست؛ در مأموریت حاضر باید خاموش/اختیاری باشند مگر رایگان‌بودن واقعی ثابت شود.
+6. README فعلی دربارهٔ معاملات زنده و هزینهٔ مدل توضیح می‌دهد؛ اسناد پروژه باید این تفاوت میان محصول upstream/legacy و دامنهٔ توسعهٔ paper-first را شفاف نگه دارند.
+
+## سیاست به‌روزرسانی
+
+- هر وضعیت فقط با ارجاع به فایل/تابع واقعی، تست و خروجی CI تغییر می‌کند.
+- برای هر ردیف، معیار پذیرش، تست‌ها، وابستگی‌ها و commit باید هنگام پیشرفت تکمیل شوند.
+- «موجود»، «مستند»، «در حال اجرا» یا «تست واحد پاس‌شده» به‌تنهایی به معنی تکمیل end-to-end نیست.
+- درصد پیشرفت محصول از این جدول به‌تنهایی محاسبه نمی‌شود؛ وزن و پذیرش end-to-end هر قابلیت باید پس از ممیزی تعریف شود.
+- تمام داده‌های on-chain/DEX صرفاً شواهد پژوهشی هستند و هرگز مجوز سفارش Bitpin ایجاد نمی‌کنند.
