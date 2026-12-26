@@ -134,10 +134,7 @@ def _rotating_symbol_window(symbols, max_symbols, now, interval_seconds):
     """Backward-compatible single-catalogue rotation helper."""
     if isinstance(max_symbols, bool) or not isinstance(max_symbols, int) or max_symbols < 1:
         raise ValueError("max_symbols must be a positive integer")
-    if (isinstance(interval_seconds, bool)
-            or not isinstance(interval_seconds, (int, float))
-            or not math.isfinite(float(interval_seconds))
-            or float(interval_seconds) <= 0):
+    if isinstance(interval_seconds, bool) or not isinstance(interval_seconds, (int, float)):
         raise ValueError("interval_seconds must be positive and finite")
     if isinstance(now, bool) or not isinstance(now, (int, float)):
         raise ValueError("now must be a finite timestamp")
@@ -146,15 +143,17 @@ def _rotating_symbol_window(symbols, max_symbols, now, interval_seconds):
         interval = float(interval_seconds)
     except (OverflowError, TypeError, ValueError):
         raise ValueError("now and interval_seconds must be finite")
-    if not math.isfinite(stamp) or not math.isfinite(interval):
+    if not math.isfinite(stamp) or not math.isfinite(interval) or interval <= 0:
         raise ValueError("now and interval_seconds must be finite")
     catalogue = tuple(symbols)
     if len(catalogue) <= max_symbols:
         return catalogue
     window = int(stamp // interval)
     start = (window * max_symbols) % len(catalogue)
-    return tuple(catalogue[(start + offset) % len(catalogue)]
-                 for offset in range(max_symbols)
+    return tuple(
+        catalogue[(start + offset) % len(catalogue)]
+        for offset in range(max_symbols)
+    )
 
 
 def _fair_rotating_symbol_window(symbols, max_symbols, now, interval_seconds):
