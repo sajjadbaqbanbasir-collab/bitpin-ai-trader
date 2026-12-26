@@ -537,7 +537,7 @@ def _render_human_summary(payload):
         "Note: selected scan coverage measures this run's bounded window; "
         "successful snapshots are counted separately."
     )
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 def main(argv=None):
@@ -548,7 +548,9 @@ def main(argv=None):
                         help="maximum active markets to snapshot per run (default: 100; hard cap: 100)")
     parser.add_argument("--depth-levels", type=int, default=10,
                         help="public order-book levels per side (1..50)")
-    parser.add_argument("--format", choices=("json", "text"), default="json",\n                        help="output format (default: json; text prints a concise human-readable summary)")\n    parser.add_argument("--require-rss-proxy", action="store_true",
+    parser.add_argument("--format", choices=("json", "text"), default="json",
+                        help="output format (default: json; text prints a concise human-readable summary)")
+    parser.add_argument("--require-rss-proxy", action="store_true",
                         help="require RSS through KIMI_HTTPS_PROXY; fail closed if it is missing")
     args = parser.parse_args(argv)
     if args.max_symbols < 1 or args.max_symbols > 100:
