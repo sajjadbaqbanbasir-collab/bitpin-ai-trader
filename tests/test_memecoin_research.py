@@ -121,26 +121,76 @@ class MemecoinResearchCycleTests(unittest.TestCase):
         self.assertEqual(report.quote_scan_coverage, {
             "IRT": {
                 "catalogue_symbol_count": 2,
-                "scanned_symbol_count": 2,
-                "unscanned_symbol_count": 0,
-                "scan_coverage_pct": 100.0,
-                "snapshot_attempt_count": 2,
-                "snapshot_success_count": 2,
+                "scanned_symbol_count": 1,
+                "unscanned_symbol_count": 1,
+                "scan_coverage_pct": 50.0,
+                "snapshot_attempt_count": 1,
+                "snapshot_success_count": 1,
                 "snapshot_fetch_error_count": 0,
-                "snapshot_success_coverage_pct": 100.0,
+                "snapshot_success_coverage_pct": 50.0,
             },
             "USDT": {
                 "catalogue_symbol_count": 2,
-                "scanned_symbol_count": 0,
-                "unscanned_symbol_count": 2,
-                "scan_coverage_pct": 0.0,
-                "snapshot_attempt_count": 0,
-                "snapshot_success_count": 0,
+                "scanned_symbol_count": 1,
+                "unscanned_symbol_count": 1,
+                "scan_coverage_pct": 50.0,
+                "snapshot_attempt_count": 1,
+                "snapshot_success_count": 1,
                 "snapshot_fetch_error_count": 0,
-                "snapshot_success_coverage_pct": 0.0,
+                "snapshot_success_coverage_pct": 50.0,
             },
         })
         self.assertEqual(report.scan_coverage_pct, 50.0)
+        self.assertEqual(set(report.scanned_symbols), {"DOGE_USDT", "BTC_IRT"})
+
+    def test_scan_cap_rotates_starting_quote_when_capacity_is_smaller_than_quote_count(self):
+        class MultiQuoteMarketData(FakeMarketData):
+            def active_symbols(self):
+                return ("DOGE_USDT", "PEPE_USDT", "BTC_IRT")
+
+        first = MemecoinResearchCycle(
+            MultiQuoteMarketData(), FakeRSS(), clock=lambda: 1000,
+            quote_assets=("IRT", "USDT"), max_symbols=1,
+            rotation_interval_seconds=100,
+        ).run()
+        second = MemecoinResearchCycle(
+            MultiQuoteMarketData(), FakeRSS(), clock=lambda: 1100,
+            quote_assets=("IRT", "USDT"), max_symbols=1,
+            rotation_interval_seconds=100,
+        ).run()
+        self.assertEqual(len(first.scanned_symbols), 1)
+        self.assertEqual(len(second.scanned_symbols), 1)
+        self.assertNotEqual(first.scanned_symbols[0].rsplit("_", 1)[-1],
+                            second.scanned_symbols[0].rsplit("_", 1)[-1])
+
+    def test_unbalanced_quote_catalogue_uses_each_quote_before_extra_slots(self):
+        class UnbalancedMarketData(FakeMarketData):
+            def active_symbols(self):
+                return (
+                    "A_USDT", "B_USDT", "C_USDT", "D_USDT",
+                    "E_USDT", "F_USDT", "G_USDT", "H_USDT",
+                    "X_IRT",
+                )
+
+            def candidate_snapshot(self, symbol):
+                self.snapshots.append(symbol)
+                return {
+                    "symbol": symbol, "observed_at": 995, "fetched_at": 1000,
+                    "spread_bps": Decimal("20"), "quote_volume_24h": Decimal("50000"),
+                    "bid_depth_quote": Decimal("10000"), "ask_depth_quote": Decimal("12000"),
+                }
+
+        market = UnbalancedMarketData()
+        report = MemecoinResearchCycle(
+            market, FakeRSS(), clock=lambda: 1000,
+            quote_assets=("IRT", "USDT"), max_symbols=3,
+            rotation_interval_seconds=100,
+        ).run()
+        scanned_quotes = [symbol.rsplit("_", 1)[-1] for symbol in report.scanned_symbols]
+        self.assertEqual(scanned_quotes.count("IRT"), 1)
+        self.assertEqual(scanned_quotes.count("USDT"), 2)
+        self.assertEqual(set(market.snapshots), set(report.scanned_symbols))
+        self.assertFalse(report.order_authorized)
 
     def test_quote_coverage_distinguishes_snapshot_attempts_from_successes(self):
         class PartialFailureMarketData(FakeMarketData):

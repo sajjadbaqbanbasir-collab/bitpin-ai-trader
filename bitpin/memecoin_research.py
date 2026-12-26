@@ -129,17 +129,47 @@ def _safe_count(value):
     return value
 
 
-def _rotating_symbol_window(symbols, max_symbols, now, interval_seconds):
-    """Select a deterministic, bounded slice that advances across time windows."""
+def _fair_rotating_symbol_window(symbols, max_symbols, now, interval_seconds):
+    """Select a bounded, quote-balanced window and rotate symbols between cycles.
+
+    Each quote asset receives one slot per round while capacity remains. When the
+    cap is smaller than the number of quotes, the starting quote rotates by time
+    window so a quote cannot be starved. Larger quote buckets receive remaining
+    slots after every other non-empty bucket has had a turn.
+    """
     catalogue = tuple(symbols)
     if len(catalogue) <= max_symbols:
         return catalogue
     window = int(float(now) // interval_seconds)
-    offset = (window * max_symbols) % len(catalogue)
-    return tuple(
-        catalogue[(offset + index) % len(catalogue)]
-        for index in range(max_symbols)
-    )
+    buckets = {}
+    for symbol in catalogue:
+        quote = symbol.rsplit("_", 1)[-1].upper()
+        buckets.setdefault(quote, []).append(symbol)
+    quotes = sorted(buckets)
+    if not quotes:
+        return ()
+    start = window % len(quotes)
+    ordered_quotes = quotes[start:] + quotes[:start]
+    cursors = {
+        quote: (window * max(1, (max_symbols + len(quotes) - 1) // len(quotes)))
+        % len(buckets[quote])
+        for quote in quotes
+    }
+    selected = []
+    while len(selected) < max_symbols:
+        added = False
+        for quote in ordered_quotes:
+            bucket = buckets[quote]
+            if cursors[quote] >= len(bucket):
+                continue
+            selected.append(bucket[cursors[quote]])
+            cursors[quote] += 1
+            added = True
+            if len(selected) >= max_symbols:
+                break
+        if not added:
+            break
+    return tuple(selected)
 
 
 class MemecoinResearchCycle:
@@ -272,12 +302,11 @@ class MemecoinResearchCycle:
         for market_symbol in selected:
             quote = market_symbol.rsplit("_", 1)[-1].upper()
             catalogue_by_quote[quote] = catalogue_by_quote.get(quote, 0) + 1
-        # Bound public REST calls per run; when enabled, advance through the full
-        # active catalogue on each time window instead of starving later symbols.
+        # Bound public REST calls per run. With rotation enabled, allocate
+        # capacity fairly across quote assets and advance through each bucket.
         if self.max_symbols is not None:
-            if (self.candidate_bases is None
-                    and self.rotation_interval_seconds is not None):
-                selected = _rotating_symbol_window(
+            if self.rotation_interval_seconds is not None:
+                selected = _fair_rotating_symbol_window(
                     selected, self.max_symbols, stamp,
                     float(self.rotation_interval_seconds),
                 )
