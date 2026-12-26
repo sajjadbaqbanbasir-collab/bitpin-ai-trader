@@ -1,10 +1,27 @@
 # تاریخچهٔ ارتقای کاستوم‌ها
 
+## 2026-12-27 — ممیزی اولیهٔ واقعی مخزن و ثبت شواهد
+- مخزن: `sajjadbaqbanbasir-collab/bitpin-ai-trader`.
+- شاخهٔ هدف: `feature/memecoin-intelligence-paper-first`.
+- HEAD هنگام ممیزی: `82c928faf3795fc6b5abeac0c810c5efaff97075`.
+- شاخهٔ پشتیبان `backup/pre-audit-2026-12-27` پیش از هر تغییر محتوایی از همین HEAD ایجاد شد.
+- PR شمارهٔ ۱ باز، Draft و ادغام‌نشده مشاهده شد؛ تعداد Commitهای PR برابر 746 و تعداد فایل‌های تغییرکردهٔ PR برابر 119 بود.
+- درخت Git شامل 366 entry و 120 فایل تست Python است.
+- GitHub Actions روی HEAD ممیزی‌شده: Python Tests، CodeQL و Free Security Scans با نتیجهٔ success.
+- لاگ Python Tests: 2,821 تست در هر نسخهٔ Python 3.11 و 3.12؛ در هر اجرا 10 skipped و صفر failed؛ مجموع اجراهای تست 5,642، شامل 5,622 passed و 20 skipped.
+- لینک‌ها:
+  - https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/52018386822
+  - https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/52018386682
+  - https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/52018386713
+- ممیزی ایستا نشان داد CLI زنده و LiveBroker همچنان وجود دارند؛ Paper-only بودن کل برنامه تأیید نشده است.
+- چرخهٔ مستقل memecoin research read-only است و از Runner/Broker/LiveBroker استفاده نمی‌کند؛ اتصال end-to-end آن به Runner تأیید نشده است.
+- PaperBroker صف سفارش را کامل مدل نمی‌کند و لمس قیمت ممکن است fill ایجاد کند؛ این محدودیت باید در گزارش نتایج حفظ شود.
+- verifier مستقل معتبر قرارداد در وضعیت فعلی تأیید نشده و contract risk باید unknown/fail-closed بماند.
+- quote turnover 24h و واحد حجم برخی کندل‌ها در داده‌های بررسی‌شده اثبات نشده‌اند؛ تخمین از روی close × volume مجاز نیست.
+- موفقیت CodeQL/Free Security Scans به معنی صفر بودن هشدارها یا اثبات امنیت کامل نیست.
+- این ثبت صرفاً مستندات مدیریتی را به‌روزرسانی می‌کند؛ در این مرحله کد اجرایی تغییر نکرده و تست محلی اجرا نشده است. نتایج CI فقط برای SHA فوق معتبرند.
+
 ## 2026-12-27 — ایجاد مرکز مدیریت و baseline ردیابی
-- شاخهٔ هدف بررسی شد: `feature/memecoin-intelligence-paper-first`.
-- HEAD مشاهده‌شده هنگام شروع: `acfc7e2c95d4375b97065ed11ca74cd64bb99785`.
-- PR شمارهٔ ۱ مشاهده شد: باز، Draft، ادغام‌نشده.
-- سند موجود `docs/PRODUCT_TRACEABILITY_MATRIX_FA.md` بررسی شد و به‌عنوان ماتریس ۴۰ حوزهٔ فنی استفاده شد؛ فهرست دقیق تاریخی ۴۰ انتخاب اولیه در منابع قابل دسترس بازیابی نشد.
-- این مرکز مدیریت برای تفکیک فهرست تاریخی از taxonomy فنی، وضعیت، معیارهای پذیرش، نقشهٔ یکپارچه‌سازی و تاریخچه ایجاد شد.
-- این commit فقط مستندات مدیریتی را اضافه می‌کند؛ هیچ قابلیت نرم‌افزاری یا وضعیت Done را تغییر نمی‌دهد.
-- تست نرم‌افزاری برای تغییر مستندات اجرا نشده است؛ پس از ثبت commit باید وضعیت CI شاخه بررسی شود.
+- سند موجود `docs/PRODUCT_TRACEABILITY_MATRIX_FA.md` به‌عنوان ماتریس ۴۰ حوزهٔ فنی استفاده شد؛ فهرست دقیق تاریخی ۴۰ انتخاب اولیه در منابع قابل دسترس بازیابی نشد.
+- مرکز مدیریت برای تفکیک فهرست تاریخی از taxonomy فنی، وضعیت، معیارهای پذیرش، نقشهٔ یکپارچه‌سازی و تاریخچه ایجاد شد.
+- این اسناد فهرست تاریخی را جعل یا جایگزین نمی‌کنند.
