@@ -6,6 +6,7 @@ from unittest import mock
 
 from bitpin.memecoin_research import (
     MemecoinResearchCycle, _build_paper_candidate_shortlist,
+    _fair_rotating_symbol_window,
 )
 from scripts import memecoin_research as research_cli
 
@@ -64,6 +65,29 @@ class FakeRSS:
 
 
 class MemecoinResearchCycleTests(unittest.TestCase):
+    def test_fair_rotation_covers_full_irt_and_usdt_catalogue_within_12_runs(self):
+        # Mirrors the current public-market catalogue size and 100-symbol
+        # scheduled scan cap (50 slots per quote asset per 15-minute run).
+        symbols = tuple("IRT%04d_IRT" % i for i in range(569)) + tuple(
+            "USDT%04d_USDT" % i for i in range(566)
+        )
+        start_window = 1_998_101
+        covered = set()
+
+        for cycle_index in range(12):
+            now = (start_window + cycle_index) * 15 * 60
+            batch = _fair_rotating_symbol_window(
+                symbols, max_symbols=100, now=now, interval_seconds=15 * 60
+            )
+            with self.subTest(cycle=cycle_index):
+                self.assertEqual(len(batch), 100)
+                self.assertEqual(len(set(batch)), 100)
+                self.assertEqual(sum(symbol.endswith("_IRT") for symbol in batch), 50)
+                self.assertEqual(sum(symbol.endswith("_USDT") for symbol in batch), 50)
+            covered.update(batch)
+
+        self.assertEqual(covered, set(symbols))
+
     def test_constructor_rejects_unbounded_or_malformed_asset_filters(self):
         for quote_assets in ("USDT", None, (), ("USDT", 1), ("USDT", "")):
             with self.subTest(quote_assets=repr(quote_assets)):

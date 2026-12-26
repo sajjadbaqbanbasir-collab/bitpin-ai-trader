@@ -177,20 +177,25 @@ def _fair_rotating_symbol_window(symbols, max_symbols, now, interval_seconds):
         return ()
     start = window % len(quotes)
     ordered_quotes = quotes[start:] + quotes[:start]
-    cursors = {
-        quote: (window * max(1, (max_symbols + len(quotes) - 1) // len(quotes)))
-        % len(buckets[quote])
+    per_quote_window = max(1, (max_symbols + len(quotes) - 1) // len(quotes))
+    starts = {
+        quote: (window * per_quote_window) % len(buckets[quote])
         for quote in quotes
     }
+    selected_counts = {quote: 0 for quote in quotes}
     selected = []
     while len(selected) < max_symbols:
         added = False
         for quote in ordered_quotes:
             bucket = buckets[quote]
-            if cursors[quote] >= len(bucket):
+            # Wrap within each quote catalogue, but never select the same market
+            # twice in one run. If a small bucket is exhausted, remaining slots
+            # are naturally redistributed to the other quote assets.
+            if selected_counts[quote] >= len(bucket):
                 continue
-            selected.append(bucket[cursors[quote]])
-            cursors[quote] += 1
+            index = (starts[quote] + selected_counts[quote]) % len(bucket)
+            selected.append(bucket[index])
+            selected_counts[quote] += 1
             added = True
             if len(selected) >= max_symbols:
                 break
