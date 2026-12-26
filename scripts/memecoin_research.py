@@ -613,7 +613,10 @@ def main(argv=None):
             ),
             "rest_polling": getattr(rest_poll_provider, "diagnostics", None),
         }
-        if args.format == "text":\n            print(_render_human_summary(payload))\n        else:\n            print(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
+        if args.format == "text":
+            print(_render_human_summary(payload))
+        else:
+            print(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
         return 0 if report.status == "completed_with_candidates" else 2
     except Exception as exc:
         # Keep network/provider details out of the report; no secrets are read here.
