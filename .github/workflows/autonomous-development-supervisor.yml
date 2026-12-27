@@ -3,7 +3,7 @@ name: Autonomous development supervisor
 on:
   workflow_dispatch:
   schedule:
-    - cron: "17 */6 * * *"
+    - cron: "17 */12 * * *"
   push:
     branches:
       - feature/memecoin-intelligence-paper-first
