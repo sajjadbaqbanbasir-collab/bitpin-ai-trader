@@ -967,6 +967,7 @@ def check_live_confirmed(sd, user_settings, kcfg, cfg=None):
 
 
 def cmd_live(args):
+    die("Live execution is disabled in this paper-only build; use the paper command.")
     cfg = build_config(args)
     sd = cfg["state_dir"]
     kcfg = load_kimi(args.kimi_config) if args.brain else None
@@ -1064,6 +1065,7 @@ def check_confirmation_only(sd, cfg, user_settings, kcfg):
 def cmd_confirm_live(args):
     """One-time interactive confirmation that allows 'live --i-accept-the-risk --non-interactive'
     (the systemd service) for exactly these settings. No network, no keys needed."""
+    die("Live execution is disabled; live confirmations cannot be created or checked in this build.")
     cfg = build_config(args)
     sd = cfg["state_dir"]
     kcfg = None
@@ -2451,6 +2453,8 @@ def cmd_ladder(args):
 def cmd_cancel_resting(args):
     """Cancel the bot's OWN resting limit orders (all, or one tag) - the bot must be stopped. Foreign
     orders are never touched (the broker refuses orders that are not in its journal / paper state)."""
+    if args.mode == "live":
+        die("Live order cancellation is disabled in this paper-only build.")
     cfg = build_config(args)
     sd = cfg["state_dir"]
     lock = StateLock(sd)
