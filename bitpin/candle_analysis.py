@@ -10,6 +10,9 @@ import math
 _TIMEFRAMES = {"1m": 60, "5m": 300, "15m": 900, "30m": 1800,
                "1h": 3600, "3h": 10800, "4h": 14400, "6h": 21600,
                "1d": 86400, "1w": 604800, "1M": 2592000}
+_ANALYSIS_TIMEFRAMES = ("1m", "5m", "15m", "1h", "4h", "1d")
+_INTRADAY_TIMEFRAMES = ("1m", "5m", "15m")
+_HIGHER_TIMEFRAMES = ("1h", "4h", "1d")
 
 
 def _decimal(value):
@@ -241,14 +244,14 @@ def analyze_multi_timeframe_candles(candles_by_timeframe, now):
     if not isinstance(candles_by_timeframe, dict):
         raise ValueError("candles_by_timeframe must be a mapping")
     results = {}
-    for timeframe in ("1m", "5m", "15m", "1h"):
+    for timeframe in _ANALYSIS_TIMEFRAMES:
         rows = candles_by_timeframe.get(timeframe)
         results[timeframe] = _analyze_one(rows, timeframe, now_value) if rows is not None else {
             "status": "unavailable", "timeframe": timeframe,
             "raw_count": 0, "closed_candle_count": 0,
             "invalid_count": 0, "latest_candle_age_seconds": None,
         }
-    core = ("1m", "5m", "15m")
+    core = _INTRADAY_TIMEFRAMES
     usable = [results[key] for key in core if results[key]["status"] == "available"]
     trends = [row["trend"] for row in usable if row["trend"] != "unknown"]
     aligned = len(usable) == len(core) and len(trends) == len(core) and len(set(trends)) == 1
@@ -332,7 +335,7 @@ def analyze_multi_timeframe_candles(candles_by_timeframe, now):
                         else None
                     ),
                 }
-                for timeframe in (*core, "1h")
+                for timeframe in _ANALYSIS_TIMEFRAMES
             },
             "weighted_trend_total": weighted_trend,
             "available_trend_weight": available_weight,
@@ -347,6 +350,16 @@ def analyze_multi_timeframe_candles(candles_by_timeframe, now):
             "rsi14": hourly.get("rsi14"),
             "atr14_percent": hourly.get("atr14_percent"),
             "meaning": "hourly context only; does not alter intraday score or paper eligibility",
+        },
+        "higher_timeframe_contexts": {
+            timeframe: {
+                "status": results[timeframe].get("status", "unavailable"),
+                "trend": results[timeframe].get("trend", "unknown"),
+                "rsi14": results[timeframe].get("rsi14"),
+                "atr14_percent": results[timeframe].get("atr14_percent"),
+                "meaning": "context only; does not alter the intraday score or paper eligibility",
+            }
+            for timeframe in _HIGHER_TIMEFRAMES
         },
         "momentum_context": {
             "timeframes": momentum_by_timeframe,

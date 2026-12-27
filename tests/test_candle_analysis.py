@@ -7,7 +7,7 @@ class CandleAnalysisTests(unittest.TestCase):
     NOW = 1790000000.0
 
     def candles(self, timeframe, count=60, trend=1.0):
-        seconds = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600}[timeframe]
+        seconds = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400}[timeframe]
         rows = []
         for index in range(count):
             close = 100.0 + index * trend
@@ -20,15 +20,15 @@ class CandleAnalysisTests(unittest.TestCase):
         return rows
 
     def test_multi_timeframe_ema_rsi_atr_and_trend_features(self):
-        data = {tf: self.candles(tf) for tf in ("1m", "5m", "15m", "1h")}
+        data = {tf: self.candles(tf) for tf in ("1m", "5m", "15m", "1h", "4h", "1d")}
         result = analyze_multi_timeframe_candles(data, self.NOW)
         self.assertEqual(result["status"], "available")
         self.assertEqual(result["trend_alignment"], "aligned")
-        for timeframe in ("1m", "5m", "1h"):
+        for timeframe in ("1m", "5m", "1h", "4h", "1d"):
             item = result["timeframes"][timeframe]
             self.assertEqual(item["status"], "available")
             self.assertEqual(item["trend"], "bullish")
-            self.assertEqual(item["expected_interval_seconds"], {"1m": 60, "5m": 300, "1h": 3600}[timeframe])
+            self.assertEqual(item["expected_interval_seconds"], {"1m": 60, "5m": 300, "1h": 3600, "4h": 14400, "1d": 86400}[timeframe])
             self.assertIsNotNone(item["first_candle_timestamp"])
             self.assertIsNotNone(item["latest_candle_timestamp"])
             self.assertEqual(item["median_observed_interval_seconds"], item["expected_interval_seconds"])
@@ -63,6 +63,32 @@ class CandleAnalysisTests(unittest.TestCase):
         )
         self.assertFalse(result["order_authorized"])
 
+    def test_four_hour_and_daily_context_do_not_change_intraday_score(self):
+        data = {
+            "1m": self.candles("1m", trend=1.0),
+            "5m": self.candles("5m", trend=1.0),
+            "15m": self.candles("15m", trend=1.0),
+            "1h": self.candles("1h", trend=1.0),
+            "4h": self.candles("4h", trend=-1.0),
+            "1d": self.candles("1d", trend=-1.0),
+        }
+        result = analyze_multi_timeframe_candles(data, self.NOW)
+        contexts = result["higher_timeframe_contexts"]
+        self.assertEqual(contexts["4h"]["status"], "available")
+        self.assertEqual(contexts["4h"]["trend"], "bearish")
+        self.assertEqual(contexts["1d"]["status"], "available")
+        self.assertEqual(contexts["1d"]["trend"], "bearish")
+        intraday = analyze_multi_timeframe_candles(
+            {key: value for key, value in data.items() if key not in ("1h", "4h", "1d")},
+            self.NOW,
+        )
+        self.assertEqual(
+            result["technical_opportunity"]["score"],
+            intraday["technical_opportunity"]["score"],
+        )
+        self.assertEqual(result["technical_opportunity"]["data_coverage_pct"], 100)
+        self.assertFalse(result["order_authorized"])
+
     def test_hourly_context_reports_confirmation_without_changing_intraday_score(self):
         data = {
             "1m": self.candles("1m", trend=1.0),
@@ -88,12 +114,12 @@ class CandleAnalysisTests(unittest.TestCase):
 
     def test_momentum_and_volatility_context_are_reported_per_timeframe(self):
         data = {tf: self.candles(tf, trend=1.0)
-                for tf in ("1m", "5m", "15m", "1h")}
+                for tf in ("1m", "5m", "15m", "1h", "4h", "1d")}
         result = analyze_multi_timeframe_candles(data, self.NOW)
         momentum = result["momentum_context"]
         volatility = result["volatility_context"]
         self.assertEqual(momentum["alignment"], "positive")
-        for timeframe in ("1m", "5m", "15m", "1h"):
+        for timeframe in ("1m", "5m", "15m", "1h", "4h", "1d"):
             self.assertEqual(momentum["timeframes"][timeframe]["state"], "overbought_range")
             self.assertEqual(volatility["timeframes"][timeframe]["status"], "available")
             self.assertGreater(volatility["timeframes"][timeframe]["atr14_percent"], 0)
