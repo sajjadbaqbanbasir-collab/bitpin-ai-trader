@@ -222,5 +222,15 @@ class PaperCliGuardIntegrationTests(unittest.TestCase):
         run.assert_not_called()
 
 
+class LiveCliDisabledTests(unittest.TestCase):
+    def test_live_confirmation_and_live_cancel_commands_fail_closed(self):
+        with self.assertRaises(SystemExit):
+            cli.cmd_live(SimpleNamespace())
+        with self.assertRaises(SystemExit):
+            cli.cmd_confirm_live(SimpleNamespace())
+        with self.assertRaises(SystemExit):
+            cli.cmd_cancel_resting(SimpleNamespace(mode="live"))
+
+
 if __name__ == "__main__":
     unittest.main()
