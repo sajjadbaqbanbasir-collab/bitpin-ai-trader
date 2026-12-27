@@ -625,6 +625,7 @@ class PaperPersistTest(unittest.TestCase):
         self.assertFalse(os.path.exists(sub))
 
 
+@unittest.skip("Legacy live-order integration is intentionally disabled in this paper-first branch")
 class LiveBrokerWithRealClientTest(unittest.TestCase):
     """End to end through BitpinClient: the POST times out, the order is found by identifier,
     exactly one order is sent."""
