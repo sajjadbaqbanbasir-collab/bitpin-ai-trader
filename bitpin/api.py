@@ -62,6 +62,9 @@ AUTH_PATH = "/api/v1/usr/authenticate/"
 REFRESH_PATH = "/api/v1/usr/refresh_token/"
 ORDERS_PATH = "/api/v1/odr/orders/"
 
+# Fixed fail-closed product boundary: public-data research and PaperBroker only.
+LIVE_ORDER_EXECUTION_ENABLED = False
+
 _SYM = r"[A-Z0-9]+_[A-Z0-9]+"
 _ALLOWED = [
     ("GET", re.compile(r"^/api/v1/mkt/markets/$")),
@@ -555,6 +558,8 @@ class BitpinClient:
 
     def _send(self, method, path, params=None, body=None, token=None):
         self._check_allowed(method, path)
+        if method in ("POST", "DELETE") and path.startswith(ORDERS_PATH) and not LIVE_ORDER_EXECUTION_ENABLED:
+            raise BitpinError("live order placement and cancellation are disabled; use PaperBroker")
         url = self.base_url + path
         if params:
             url += "?" + urllib.parse.urlencode([(k, v) for k, v in params.items() if v is not None])
@@ -731,6 +736,8 @@ class BitpinClient:
         order asynchronously, and it may still fill in between), False if the order no longer
         exists (HTTP 404). Any other error (e.g. 406 'not allowed' for an order that just closed)
         is raised."""
+        if not LIVE_ORDER_EXECUTION_ENABLED:
+            raise BitpinError("live order cancellation is disabled; use PaperBroker")
         try:
             self._call("DELETE", "%s%s/" % (ORDERS_PATH, _oid(order_id)), auth=True)
             return True
@@ -749,6 +756,8 @@ class BitpinClient:
         base_amount). Never re-POSTs after an ambiguous failure: looks the order up by `identifier`
         instead and raises OrderStatusUnknown if it cannot be found. (stop_limit / oco are not
         supported on purpose.)"""
+        if not LIVE_ORDER_EXECUTION_ENABLED:
+            raise BitpinError("live order placement is disabled; use PaperBroker")
         if side not in ("buy", "sell"):
             raise ValueError("side must be buy or sell")
         if type not in ("market", "limit"):
