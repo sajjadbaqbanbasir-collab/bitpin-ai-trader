@@ -21,6 +21,7 @@ _TIME_KEYS = ("timestamp", "updated_at", "time")
 _MAX_ORDER_BOOK_LEVELS = 5000
 _MAX_MARKET_ROWS = 10000
 _MAX_TICKER_AGE_SECONDS = 300.0
+_RESEARCH_TIMEFRAMES = ("1m", "5m", "15m", "1h", "4h", "1d")
 
 
 def _number(value):
@@ -276,7 +277,7 @@ class BitpinReadOnlyMarketData:
         candles_by_timeframe, candle_status = {}, {}
         candle_method = getattr(self.client, "candles", None)
         if callable(candle_method):
-            for timeframe in ("1m", "5m", "15m", "1h"):
+            for timeframe in _RESEARCH_TIMEFRAMES:
                 try:
                     raw_candles = candle_method(symbol, timeframe=timeframe, limit=120)
                     if isinstance(raw_candles, dict):
@@ -289,7 +290,7 @@ class BitpinReadOnlyMarketData:
                 except Exception as exc:
                     candle_status[timeframe] = "unavailable:" + type(exc).__name__
         else:
-            candle_status = {timeframe: "not_configured" for timeframe in ("1m", "5m", "15m", "1h")}
+            candle_status = {timeframe: "not_configured" for timeframe in _RESEARCH_TIMEFRAMES}
 
         stream_diagnostics = getattr(self.trade_stream_provider, "diagnostics", {})
         stream_detail = stream_diagnostics.get(symbol, {}) if isinstance(stream_diagnostics, dict) else {}
