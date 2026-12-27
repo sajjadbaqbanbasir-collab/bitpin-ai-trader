@@ -1,7 +1,7 @@
 # مرز اجرای اجباری Paper-First
 
 ## هدف
-این مرز، نقطه ورود امن برای چرخه‌های تحقیقاتی میم‌کوین است. مسیر عمومی Runner پروژه همچنان قابلیت Paper/Live خود را حفظ می‌کند؛ اما هر گردش کاری که ادعای «paper-first» دارد باید از `run_paper_cycle(runner)` استفاده کند.
+این مرز، نقطه ورود امن برای چرخه‌های تحقیقاتی میم‌کوین است. از 2026-12-27 مسیرهای اجرای سفارش زنده در CLI و Bitpin API این build به‌صورت fail-closed مسدود شده‌اند؛ چرخه‌های Paper همچنان از PaperBroker مستقل استفاده می‌کنند.
 
 ## تضمین‌های این لایه
 - فقط نمونه واقعی `bitpin.broker.PaperBroker` پذیرفته می‌شود؛ brokerهای شبیه‌سازی‌شده با duck typing، broker پایه و LiveBroker رد می‌شوند.
@@ -11,7 +11,10 @@
 - این لایه سفارش واقعی ارسال نمی‌کند و کلید یا اعتبارنامه‌ای نمی‌خواند.
 
 ## محدودیت مهم
-این guard تنها زمانی اعمال می‌شود که ورودی چرخه از `run_paper_cycle` عبور کند. آن را نباید به‌عنوان خاموش‌کننده سراسری تمام مسیرهای Live در برنامه معرفی کرد. ادغام نهایی در entrypoint مستقل memecoin research باید این تابع را به‌عنوان تنها راه اجرای چرخه استفاده کند. Live trading عمومی پروژه دست‌کاری نشده است.
+guard مربوط به Runner به‌تنهایی خاموش‌کننده سراسری نیست. قفل تکمیلی در `scripts/run_bot.py` فرمان‌های `live`، `confirm-live` و `cancel-resting --mode live` را پیش از ساخت client/خواندن credentials متوقف می‌کند. در `bitpin/api.py` نیز `LIVE_ORDER_EXECUTION_ENABLED = False` و کنترل transport، POST/DELETE سفارش را پیش از ارسال مسدود می‌کند. این تضمین محدود به entrypointها و BitpinClient همین مخزن است؛ برنامه خارجی یا دسترسی مستقیم به حساب Bitpin را کنترل نمی‌کند.
 
 ## تست
 `python -m unittest tests.test_paper_first -v`
+
+
+تست API: `python -m unittest tests.test_api -v`؛ تست مرز Runner: `python -m unittest tests.test_paper_first -v`.
