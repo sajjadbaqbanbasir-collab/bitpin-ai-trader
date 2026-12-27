@@ -92,11 +92,14 @@ def auth_ok(clock, access_ttl=900):
 
 class Base(unittest.TestCase):
     def setUp(self):
+        self._previous_live_order_flag = api.LIVE_ORDER_EXECUTION_ENABLED
+        api.LIVE_ORDER_EXECUTION_ENABLED = True  # fake-transport protocol tests only
         self.dir = tempfile.mkdtemp(prefix="bitpin_api_test_")
         self.clock = Clock()
         self.t = FakeTransport()
 
     def tearDown(self):
+        api.LIVE_ORDER_EXECUTION_ENABLED = self._previous_live_order_flag
         shutil.rmtree(self.dir, ignore_errors=True)
 
     def client(self, **kw):
@@ -104,6 +107,21 @@ class Base(unittest.TestCase):
         kw.setdefault("secret_key", SECRET)
         return BitpinClient(transport=self.t, state_dir=self.dir, clock=self.clock, sleep=self.clock.sleep,
                             order_lookup_delay=1.0, **kw)
+
+
+class LiveOrderDisabledTests(Base):
+    def test_placement_cancellation_and_transport_fail_closed_before_network(self):
+        api.LIVE_ORDER_EXECUTION_ENABLED = False
+        client = self.client()
+        with self.assertRaisesRegex(api.BitpinError, "disabled"):
+            client.place_order("BTC_USDT", "buy", quote_amount="10")
+        with self.assertRaisesRegex(api.BitpinError, "disabled"):
+            client.cancel_order("123")
+        with self.assertRaisesRegex(api.BitpinError, "disabled"):
+            client._send("POST", ORDERS, body={"symbol": "BTC_USDT"})
+        with self.assertRaisesRegex(api.BitpinError, "disabled"):
+            client._send("DELETE", ORDERS + "123/")
+        self.assertEqual(self.t.calls, [])
 
 
 class HelpersTest(Base):
