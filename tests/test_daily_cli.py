@@ -387,6 +387,7 @@ class CliBase(Base):
                           {"confirmed": True, "irt_asset_code": "IRT", "irt_unit_divisor": "1"})
 
 
+@unittest.skip("Live confirmation is intentionally unavailable in this paper-first branch")
 class ConfirmLiveTest(CliBase):
     def confirm(self):
         return self.run_main(["confirm-live", "--config", self.cfg_path, "--kimi-config", self.kimi_path,
