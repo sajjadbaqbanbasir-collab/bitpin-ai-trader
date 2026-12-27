@@ -270,3 +270,13 @@ endpoint قرارداد CoinPaprika می‌تواند از ترکیب platform I
 ### به‌روزرسانی DNS pinning در RSS
 
 برای درخواست‌های RSS با route مستقیم، transport جدید `bitpin/pinned_https.py` تمام پاسخ‌های DNS از نوع A/AAAA را fail-closed اعتبارسنجی می‌کند و TCP را به IP دقیقاً تأییدشده متصل می‌کند؛ hostname اصلی برای TLS SNI و اعتبارسنجی گواهی حفظ می‌شود. این transport در مسیر direct مربوط به NewsResearcher و RSS-only استفاده می‌شود. مسیر proxy همچنان به سیاست DNS و egress خود proxy وابسته است و صرفاً با اجبار route، DNS rebinding آن حل‌شده محسوب نمی‌شود.
+
+
+## ممیزی سراسری مسیر سفارش زنده — 2026-12-27
+
+- بازبینی زندهٔ `scripts/run_bot.py` نشان داد فرمان‌های `live` و `confirm-live` و مسیر `cancel-resting --mode live` همچنان وجود داشتند؛ guard قبلی فقط روی Runner مربوط به Paper نصب می‌شد و قفل سراسری نبود.
+- ورود به این فرمان‌ها اکنون در ابتدای handler با fail-closed متوقف می‌شود.
+- در `bitpin/api.py` پرچم ثابت `LIVE_ORDER_EXECUTION_ENABLED = False` اعمال شده است؛ متدهای عمومی place/cancel و لایهٔ transport درخواست POST/DELETE سفارش را پیش از ارسال رد می‌کنند.
+- تست‌های پروتکل قدیمی فقط با fake transport، در setup تست، پرچم را موقتاً فعال می‌کنند؛ تست جدید ثابت می‌کند در حالت پیش‌فرض چهار مسیر بدون هیچ درخواست شبکه‌ای رد می‌شوند.
+- این تغییر مانع سفارش از مسیر BitpinClient همین پروژه است؛ تضمین دربارهٔ برنامه‌های خارجی یا دسترسی مستقیم به حساب Bitpin ادعا نمی‌شود.
+- تا تکمیل CI جدید، این تغییر فقط پیاده‌سازی‌شده است و Accepted محسوب نمی‌شود.
