@@ -4,7 +4,7 @@
 
 The Autonomous development supervisor workflow has been added to GitHub Actions.
 
-- Triggers: manual, changes to its own workflow/docs, and every six hours.
+- Triggers: manual, changes to its own workflow/docs, and every 12 hours (`17 */12 * * *`, at 00:17 and 12:17 UTC).
 - Permissions: read-only (contents: read, pull-requests: read).
 - Fail-closed guardrails: PR #1 must remain open and Draft, target main, use the permitted feature branch, and match the current branch HEAD.
 - Validation: compileall and the complete standard-library test suite.
