@@ -1040,3 +1040,13 @@ provable 24h quote-turnover source) and G10 (owner records). `unknown` stays fai
   short-retention Actions artifacts (N15).
 - No secret, credential, wallet, authenticated endpoint, order path, or paid service was
   used.
+
+
+## Run 4 implementation — durable research forecast journal (2026-12-28)
+
+- Added `bitpin/research_forecast_journal.py`, an opt-in append-only JSONL store for research forecast records. It is isolated from Bitpin clients, brokers, wallets, and order modules.
+- Records include schema version, run identity, Bitpin symbol, issue time, horizon, reference price, forecast return, bounded source provenance, and explicit `execution_mode=paper_only` / `order_authorized=false`.
+- Idempotency is keyed by `(symbol, issued_at)`. An exact duplicate is reported; a conflicting payload is rejected.
+- Malformed complete lines and truncated final lines are reported by `inspect()`; appends refuse corrupt/truncated journals instead of silently dropping data. The owner must explicitly repair or archive the file.
+- Files are created with mode 0600; no absolute path is serialized. Journal size is bounded. This is a persistence primitive, not yet connected to `MemecoinResearchCycle` or the panel, and does not resolve forecast outcomes or calibrate strategy weights.
+- Added focused tests for provenance, idempotency, deterministic records, numeric validation, secret-field rejection, corruption/truncation, and paper-only invariants. CI evidence must be added after this commit's workflows complete.
