@@ -381,3 +381,116 @@ surface is required: `candidate_snapshot` already returns `bid_levels`/`ask_leve
   paper-eligible or that simulated fills are realistic.
 - PR #1 remains blocked from a fully-verified status by the failing `CodeQL` check.
 - No secret, credential, wallet, order endpoint, or paid service was used.
+
+## 10. Fourth read-only pass (run 4, 2026-12-28T05:0xZ)
+
+Scope identical to §1–§9: read-only. No source, test, or workflow file was changed. No
+credential, authenticated endpoint, order path, deposit, withdrawal, transfer, or paid
+service was used. Public read-only data only.
+
+### 10.1 Invariants re-checked
+
+| Check | Evidence | Result |
+|---|---|---|
+| Checked-out branch | `git rev-parse --abbrev-ref HEAD` → `feature/memecoin-intelligence-paper-first` | PASS |
+| Branch HEAD | `a85a475d4b216c5a2c7bcbda639bc4e137d8d1cd` | — |
+| PR #1 state | `pulls/1` → `state=open`, `draft=true`, `merged=false` | PASS |
+| PR #1 base / head | `base.ref=main`, `head.ref=feature/memecoin-intelligence-paper-first` | PASS |
+| Branch HEAD equals PR head | `head.sha=a85a475d...` = local HEAD | PASS |
+| `main` untouched | local `main` = `origin/main` = `fe41db42` | PASS |
+| Working tree before audit | `git status --porcelain` empty | PASS |
+
+### 10.2 Test evidence
+
+Local, this sandbox, Python 3.13.15:
+
+```
+python -m unittest discover -s tests
+Ran 2824 tests in 127.961s
+OK (skipped=21)
+```
+
+CI on HEAD `a85a475` (run started 2026-12-28T04:06Z):
+
+| Check | Result | Link |
+|---|---|---|
+| unittest (3.11) | pass | https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/52221684500/job/161488852342 |
+| unittest (3.12) | pass | https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/52221684500/job/161488851963 |
+| Analyze Python code | pass | https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/52221684504/job/161488851872 |
+| Free security scanners | pass | https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/52221684498/job/161488852119 |
+| CodeQL (PR gate) | **fail** | https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/runs/161489532527 |
+
+Counts: **2824 unique tests**, 2824 local executions (2803 passed, 21 skipped, 0 failed).
+Skipped tests are not counted as passes. The 21-skip census is unchanged from §2.
+
+### 10.3 G0 re-confirmed on `a85a475`
+
+`GET /commits/a85a475/check-runs` → `CodeQL`, `conclusion=failure`.
+`GET /check-runs/161489532527/annotations` → `path=bitpin/api.py`, `start_line=180`,
+`annotation_level=failure`, message repeated three times: *"Sensitive data (password) is
+used in a hashing algorithm (SHA3256) that is insecure for password hashing, since it is
+not a computationally expensive hash function."*
+
+The inline `# codeql[...]` comments at `bitpin/api.py:173-181` still do not suppress the
+query. G0 remains the only blocking verification item.
+
+### 10.4 Gap re-check with exact evidence
+
+| ID | Status on run 4 | Evidence |
+|---|---|---|
+| G0 | Open, blocking | §10.3 |
+| G1 (execution feasibility / round-trip cost) | Open | `grep -rn "notional\|round_trip\|slippage_bps\|execution_feasib" bitpin/memecoin_*.py bitpin/market_integrity.py` → no match |
+| G2 (forecast→outcome calibration) | Open | no research forecast journal exists to resolve |
+| G3 (research→paper fill simulation) | Open | `bitpin/paper_first.py` validates a `Runner`+`PaperBroker` pair only; nothing consumes research results |
+| G4 (live evidence for paper eligibility) | Blocked | `bitpin/memecoin_market_data.py:19` reads turnover from one ticker key only (`_QUOTE_VOLUME_KEYS = ("quote_volume_24h",)`); the row is absent, so `quote_volume_24h=None` → `quote_volume_unknown` rejection in `MemecoinResearchCycle.run` |
+| G5 (panel view) | Open | `grep -rl memecoin bitpin/panel_*.py` → no files |
+| G6 (contract-risk source) | Blocked | `contract_risk_provider` defaults to `"unknown"` → `contract_risk_unknown` rejection |
+| G7 (24h turnover schema) | Blocked | same evidence as G4; no provable turnover field |
+| G8 (durable research history) | Open | `bitpin/market_journal.py` journals market research, not memecoin forecasts; the research CLI prints JSON only |
+| G9 (stale PR body) | Open | PR body still states the live CLI "still exists and is gated by credentials and explicit live confirmation", while `scripts/run_bot.py:969-970` (`cmd_live`) calls `die(...)` on its first line |
+| G10 (historical 40-item list) | Blocked | requires owner records |
+| **G11 (new) research isolation is not tested** | **Open** | no test asserts that `memecoin_*.py`, `market_integrity.py`, `candle_analysis.py`, `news_risk.py`, `token_risk.py`, `contract_evidence.py` avoid broker/API/runner/wallet imports; §4 and §9.4 verified this by manual AST inspection only |
+
+### 10.5 New findings
+
+**N5 — traceability-matrix drift.** `docs/PRODUCT_TRACEABILITY_MATRIX_FA.md` still pins its
+baseline to `641b6f71…`, and row 10 says the CI acceptance of `bitpin/market_regime.py` "must
+still be confirmed". That module and its tests exist and are covered by the green suite at
+`a85a475`. Documentation drift only; no code defect. Refresh it in the run that first closes
+a matrix row.
+
+**N6 — G4/G7 cannot be unblocked by code alone.** The adapter accepts exactly one turnover
+key name. Bitpin's public ticker rows do not carry it, so the value stays `None` and the
+screen fails closed by construction. Any future code change that derives turnover from
+candle volume or a bounded trade sample would be inventing data and must be rejected in
+review.
+
+**N7 — Run 3 (G1) must not reuse `bitpin/markets.py::simulate_leg`.** That helper already
+walks the book with a taker fee, but `bitpin/markets.py:21` does `from .api import
+atomic_write_json, read_json`, so importing it from a research module would transitively
+pull in the credentialed API client and break the research-isolation property. Run 3 must
+implement a self-contained Decimal book walk over the `(price_str, amount_str)` snapshot
+levels. Fee inputs are already available without new configuration:
+`DEFAULT_TAKER_FEE = 0.0035`, `DEFAULT_MAKER_FEE = 0.003`, config `fee_rate = 0.0035`.
+
+**N8 — G11 makes N7 enforceable.** Because isolation is currently proven only by manual
+inspection, the Run 3 change can silently break it. Run 3 therefore also adds an AST-based
+test that pins the research module import allowlist.
+
+### 10.6 Plan for the next run (unchanged ordering, one addition)
+
+Run 2 (P0, next) — remediate G0 exactly as specified in §6 Run 2, with the state-binding
+constraint from N1, verified through the PR check as described in §9.3.
+
+Run 3 (P0) — `bitpin/execution_feasibility.py` per §6 Run 3, plus the N7 self-contained
+book walk and the N8 import-isolation test.
+
+Runs 4–7 and the blocked items are unchanged from §6.
+
+### 10.7 Non-claims
+
+- No capability is marked Done. No product code was changed in this run.
+- The green local suite and the green 3.11/3.12 matrix do not mean any candidate is
+  paper-eligible or that simulated fills would be realistic.
+- PR #1 remains blocked from a fully-verified status by the failing `CodeQL` check.
+- No secret, credential, wallet, order endpoint, or paid service was used.
