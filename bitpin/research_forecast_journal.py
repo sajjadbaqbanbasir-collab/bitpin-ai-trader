@@ -176,7 +176,13 @@ class JsonlResearchForecastJournal:
                 raise ForecastJournalError("corrupt journal; refusing append")
             for prior in existing["records"]:
                 if prior["symbol"] == symbol and prior["issued_at"] == issued_at:
-                    if _canonical(prior) == _canonical(record):
+                    # recorded_at is journal metadata, not forecast identity. A retry
+                    # of the same forecast naturally arrives at a later clock time.
+                    prior_identity = dict(prior)
+                    record_identity = dict(record)
+                    prior_identity.pop("recorded_at", None)
+                    record_identity.pop("recorded_at", None)
+                    if _canonical(prior_identity) == _canonical(record_identity):
                         return {"status": "duplicate", "record": prior,
                                 "execution_mode": "paper_only", "order_authorized": False}
                     raise ForecastJournalError("forecast idempotency key conflicts with existing record")
