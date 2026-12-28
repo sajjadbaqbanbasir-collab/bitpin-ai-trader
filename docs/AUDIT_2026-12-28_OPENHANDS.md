@@ -1,0 +1,227 @@
+# OpenHands read-only audit and prioritized plan — 2026-12-28
+
+Scope: read-only audit of `sajjadbaqbanbasir-collab/bitpin-ai-trader` on the permitted
+branch. No source file was changed. No exchange credential, authenticated endpoint, live
+order path, paid service, deposit, withdrawal, or transfer was used or contacted.
+
+This audit re-verifies the 2026-12-27 audit, corrects one security-status claim, and
+re-orders the next implementation runs. It does not mark any product capability Done.
+
+## 1. Verified invariants
+
+| Check | Evidence | Result |
+|---|---|---|
+| Checked-out branch is permitted | `git rev-parse --abbrev-ref HEAD` → `feature/memecoin-intelligence-paper-first` | PASS |
+| Branch HEAD | `29d901da3f64bed5f56048ae70c1c6f05fd1bd17` | — |
+| PR #1 is open | `GET /repos/.../pulls/1` → `state=open` | PASS |
+| PR #1 remains Draft | `draft=true` | PASS |
+| PR #1 base is `main` | `base.ref=main` | PASS |
+| PR #1 head is the permitted branch | `head.ref=feature/memecoin-intelligence-paper-first` | PASS |
+| Branch HEAD equals PR head SHA | `head.sha=29d901d...` = branch HEAD | PASS |
+| PR #1 is not merged | `merged=false` | PASS |
+| Working tree clean before audit | `git status --porcelain` empty | PASS |
+| `main` not checked out or modified | local branch state unchanged | PASS |
+
+## 2. Test evidence
+
+Local, this sandbox, Python 3.13.15:
+
+```
+python -m unittest discover -s tests -v
+Ran 2824 tests in 127.809s
+OK (skipped=21)
+```
+
+CI on HEAD `29d901d`:
+
+| Workflow | Result | Evidence | Link |
+|---|---|---|---|
+| Python tests (3.11) | success | `Ran 2824 tests in 82.150s`, `OK (skipped=21)` | https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/52164378454 |
+| Python tests (3.12) | success | `Ran 2824 tests in 74.381s`, `OK (skipped=21)` | https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/52164378454 |
+| Free security scans | success | — | https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/52164378376 |
+| CodeQL analysis workflow | success (analysis completed) | — | https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/52164378444 |
+
+Counts: **2824 unique tests**. Local run: 2824 executions (2803 passed, 21 skipped,
+0 failed). CI matrix: 5648 executions (5606 passed, 42 skipped, 0 failed). No skip is
+counted as a pass.
+
+Skipped tests by reason:
+
+| Count | Reason |
+|---:|---|
+| 8 | Linux root-only transaction integration |
+| 6 | Legacy live confirmation behavior disabled in the paper-first build |
+| 3 | Live confirmation intentionally unavailable in the paper-first build |
+| 2 | Legacy live-order integration intentionally disabled |
+| 1 | Server staging path (`research/` not copied to the server) |
+| 1 | Windows junction regression |
+
+## 3. Security-status correction — CodeQL PR check is failing
+
+The 2026-12-27 audit reported security checks as green. That was incomplete: the
+**CodeQL analysis workflow** succeeded, but the GitHub Advanced Security **`CodeQL` PR
+check failed** on both `31c0aa9` and `29d901d`.
+
+Evidence from `gh pr checks 1`:
+
+```
+CodeQL               fail   2s   https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/runs/161305143568
+Analyze Python code  pass         https://github.com/.../actions/runs/52164378444/job/161304486059
+Free security scanners pass      https://github.com/.../actions/runs/52164378376/job/161304486005
+unittest (3.11)      pass         https://github.com/.../actions/runs/52164378454/job/161304486191
+unittest (3.12)      pass         https://github.com/.../actions/runs/52164378454/job/161304486625
+```
+
+Check-run annotation:
+
+- Alert title: **Use of a broken or weak cryptographic hashing algorithm on sensitive data**
+- Rule: `py/weak-sensitive-data-hashing`; severity: **high**; 1 new alert
+- Location: `bitpin/api.py:180`, the `hmac.new(..., hashlib.sha3_256)` call inside
+  `key_fingerprint`
+- The inline `# codeql[py/weak-sensitive-data-hashing]` comments on this branch did not
+  suppress the alert in the PR check.
+
+Impact: PR #1 currently has one failing required check. Any statement that the current
+head is fully verified is incorrect until this check passes.
+
+## 4. Implemented surface verified by inspection
+
+- Market data: `BitpinReadOnlyMarketData` uses public `markets()`, `tickers()`,
+  `orderbook()`, optional `matches()`, and optional `candles()`; it records local fetch
+  time, ticker age, spread, top-of-book depth, bounded book levels, six candle timeframes,
+  REST/WebSocket/rest-poll trade samples, and explicit `volume_status`.
+- Screening: `screen_candidate` enforces symbol membership in the live Bitpin catalogue,
+  Decimal range checks, staleness, spread, 24h quote volume, and both depth thresholds.
+- Research cycle: `MemecoinResearchCycle` composes screening, RSS-only news risk,
+  token-risk gating, multi-timeframe analysis, market integrity, research ranking,
+  catalogue/snapshot coverage, and a shortlist that requires independent paper eligibility.
+- Paper safety: `paper_first.py` re-validates the concrete `Runner` + `PaperBroker` and
+  both `mode == "paper"` values at the cycle boundary. `scripts/run_bot.py::cmd_live`
+  exits immediately. `api.py` sets `LIVE_ORDER_EXECUTION_ENABLED=False` and rejects order
+  POST/DELETE plus `place_order`/`cancel_order`.
+- Research isolation: AST inspection of `memecoin_research.py`, `memecoin_policy.py`,
+  `memecoin_market_data.py`, `market_integrity.py`, `candle_analysis.py`, `news_risk.py`,
+  `token_risk.py`, and `contract_evidence.py` finds no import of broker, runner, API,
+  wallet, or notification modules.
+
+## 5. Gap status versus the 2026-12-27 audit
+
+| ID | Gap | Status on 2026-12-28 |
+|---|---|---|
+| G0 | PR #1 has a failing high-severity CodeQL check | **New / open**; corrected in §3 |
+| G1 | No notional-based order-book execution feasibility or round-trip cost model | Open; no matching module or tests |
+| G2 | No forecast-to-outcome journal or calibration loop | Open; `evidence_statistics.py` scores external rows, not research forecasts |
+| G3 | Research cycle is not connected to any paper fill simulation | Open; documented as a separate prerequisite |
+| G4 | No live evidence-producing path to paper eligibility | Open; `quote_volume_24h` is unknown and contract risk is unverified, so screening fails closed by construction |
+| G5 | Memecoin research absent from panel/dashboard | Open; no `memecoin` reference in `bitpin/panel_*.py` |
+| G6 | Contract-risk source unavailable under zero-cost constraints | Blocked; needs an independently auditable asset→network→contract mapping |
+| G7 | 24h quote-turnover schema unproven | Blocked; ticker rows lack volume fields and candle volume unit is unproven |
+| G8 | No durable research history | Open; CLI prints JSON and CI artifacts expire |
+| G9 | PR #1 body is stale | New; body says the live CLI still exists and is not globally disabled, while the branch disables `cmd_live` and order endpoints |
+| G10 | Historical 40-customization list unrecovered | Scope blocker; the traceability matrix says the list must not be invented |
+
+## 6. Prioritized implementation plan
+
+Each run must keep `execution_mode="paper_only"` and `order_authorized=False`, must not
+weaken fail-closed gates, must not import `LiveBroker`/order paths, and must add focused
+tests plus a full-suite run before committing to the permitted branch.
+
+### Run 2 (P0) — Remediate the CodeQL high-severity alert (G0)
+
+This is a verification blocker, not a product feature. It must be fixed properly, not by
+suppressing or renaming around the query.
+
+Acceptance criteria:
+
+1. `key_fingerprint` no longer feeds a secret into a bare fast hash. Use a recognized slow
+   KDF with an explicit work factor and a documented, fixed domain-separation salt, or
+   replace the cache-identity mechanism with one that does not store or derive from the
+   raw key in a weak form.
+2. Output remains deterministic and stable across restarts, distinct for distinct keys,
+   fixed length, and never contains or logs the raw key.
+3. New tests cover determinism, key separation, output format, and absence of the raw key
+   in the token-cache file and `repr`.
+4. `gh pr checks 1` shows the `CodeQL` check passing.
+5. Python 3.11/3.12 CI green; full local suite green; no new skip; no change to order
+   guards, auth flow, or live-path behaviour.
+
+### Run 3 (P0) — Order-book execution feasibility and round-trip cost (G1)
+
+Add a pure, deterministic module (working name `bitpin/execution_feasibility.py`) that
+consumes an already-collected snapshot and a target notional.
+
+Acceptance criteria:
+
+1. Walks ask levels for a simulated taker buy and bid levels for the simulated exit;
+   reports filled base/quote, VWAP, unfilled remainder, depth-limited partial fill,
+   slippage bps versus mid, modelled taker fee, and total round-trip cost in bps.
+2. Fails closed with a named status (`insufficient_depth`, `invalid_book`, `stale_book`,
+   `unknown_price`, `invalid_notional`) instead of inventing liquidity. No value is
+   derived from base volume or candle volume.
+3. Result carries `execution_mode="paper_only"`, `order_authorized=False`, model version,
+   assumptions, and limitations. It never mutates screening eligibility.
+4. The research report exposes the result per candidate as descriptive data; a test proves
+   changing the notional or depth cannot flip `eligible_for_paper`.
+5. Tests cover full fill, depth-limited partial fill, crossed/empty book, stale
+   observation, non-representable and negative notional, and malformed level rows.
+6. Python 3.11/3.12 CI green; full local suite green; no new skip.
+
+### Run 4 (P0) — Research forecast journal (G8)
+
+Append-only JSONL journal with schema version, run identity, and record-level provenance.
+
+Acceptance criteria: idempotent append keyed by `(symbol, issued_at)`; corrupt or truncated
+lines reported, not silently dropped; every record carries `execution_mode="paper_only"`
+and `order_authorized=false`; no secrets or absolute host paths; deterministic output for
+equal input; state confined to an explicit research directory.
+
+### Run 5 (P1) — Horizon outcome evaluation and calibration (G2)
+
+Resolve journal records whose horizon elapsed against later public closes only.
+
+Acceptance criteria: unresolved records reported as `unresolved_missing_price` or
+`unresolved_stale`, never dropped; reports hit rate, median forward return, rank statistic,
+sample counts, and coverage; refuses a verdict when the sample is too small; explicitly
+states that results are research evidence, not a profitability claim or trade
+authorization.
+
+### Run 6 (P1) — Paper-only staged fill simulation (G3)
+
+Deterministic simulator over recorded snapshots using the Run 3 cost model, with a virtual
+ledger.
+
+Acceptance criteria: fee, slippage, depth cap, partial fill, and latency modelled with
+labelled assumptions; state stored separately from live/paper-runner state; refuses
+non-paper inputs; tests prove no order endpoint or `LiveBroker` is reachable.
+
+### Run 7 (P2) — Panel research/opportunity view and drift reporting (G5)
+
+Read-only dashboard section fed by the journal summary, with freshness/stale indicators,
+no secret display, no order controls, and preserved Paper/Live separation.
+
+### Documentation upkeep
+
+Update the PR #1 body (G9) in the run that changes the described behavior, and keep the
+traceability matrix evidence current. Do not mark a matrix row Done from documentation
+alone.
+
+### Blocked — not schedulable by an agent without owner input or a new verified source
+
+- **G4/G6/G7:** producing genuine paper eligibility needs an auditable asset→network→
+  contract mapping and a provably complete 24h quote-turnover source. Both are currently
+  unavailable under zero-cost, no-credential constraints. `unknown` must stay fail-closed.
+- **G10:** the historical 40-customization list must be recovered from owner records or
+  explicitly replaced by the owner. It must not be invented.
+- **12-hour OpenHands Cloud automation:** requires an owner session and explicit GitHub
+  authorization. The existing read-only `autonomous-development-supervisor.yml` already
+  runs every 12 hours and is independent of this agent.
+
+## 7. Non-claims
+
+- No product capability is marked Done by this audit.
+- A green unit suite does not show that any candidate is paper-eligible, that fills are
+  realistic, or that research ranking has predictive value.
+- The successful CodeQL analysis workflow does not mean the PR security check passed; §3
+  documents the failing check.
+- No API key, token, wallet data, order endpoint, or paid service was used. Public data
+  only.
