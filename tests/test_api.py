@@ -181,7 +181,7 @@ class KeyFingerprintTest(unittest.TestCase):
         self.assertRegex(a, r"^[0-9a-f]{32}$")
 
     def test_distinct_keys_give_distinct_fingerprints(self):
-        keys = (API_KEY, SECRET, "OTHERKEY-123456", "", "APIKEY-1234567890-abcdeX")
+        keys = (API_KEY, SECRET, API_KEY + "x", "", SECRET + "y")
         self.assertEqual(len({api.key_fingerprint(k) for k in keys}), len(keys))
 
     def test_fingerprint_never_contains_the_key(self):
