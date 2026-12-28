@@ -494,3 +494,149 @@ Runs 4–7 and the blocked items are unchanged from §6.
   paper-eligible or that simulated fills would be realistic.
 - PR #1 remains blocked from a fully-verified status by the failing `CodeQL` check.
 - No secret, credential, wallet, order endpoint, or paid service was used.
+
+## 11. Fifth read-only pass and next-run plan (run 5, 2026-12-28T07:06Z)
+
+Scope: read-only. No product source, test, or workflow file was changed. No credential,
+authenticated endpoint, order path, deposit, withdrawal, transfer, or paid service was
+used. Public read-only data only.
+
+### 11.1 Invariants re-checked
+
+| Check | Evidence | Result |
+|---|---|---|
+| Checked-out branch | `git rev-parse --abbrev-ref HEAD` → `feature/memecoin-intelligence-paper-first` | PASS |
+| Branch HEAD | `27c5974b3185fa79faccccdcb3d8445774d85be9` | — |
+| PR #1 state | `pulls/1` → `state=open`, `draft=true` | PASS |
+| PR #1 base / head | `base.ref=main`, `head.ref=feature/memecoin-intelligence-paper-first` | PASS |
+| Branch HEAD equals PR head | `head.sha=27c5974b...` = local HEAD | PASS |
+| `main` untouched | local `main` = `origin/main` = `fe41db420f1d95ffd14de9c38930e99591db5dd7` | PASS |
+| Working tree before audit | `git status --porcelain` empty | PASS |
+
+### 11.2 Test evidence
+
+Local, this sandbox, Python 3.13.15:
+
+```
+python -m unittest discover -s tests -v
+Ran 2830 tests in 131.289s
+OK (skipped=21)
+```
+
+CI on HEAD `27c5974` (run created 2026-12-28T06:14:58Z):
+
+| Check | Result | Evidence | Link |
+|---|---|---|---|
+| unittest (3.11) | pass | `Ran 2830 tests in 59.894s`, `OK (skipped=21)` | https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/52237837570/job/161540194580 |
+| unittest (3.12) | pass | `Ran 2830 tests in 79.632s`, `OK (skipped=21)` | https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/52237837570/job/161540194301 |
+| Analyze Python code | pass | — | https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/52237837636/job/161540195147 |
+| Free security scanners | pass | — | https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/52237837697/job/161540194988 |
+| CodeQL (PR gate) | pass | — | https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/runs/161540787833 |
+
+Counts: **2830 unique tests**. Local: 2830 executions (2809 passed, 21 skipped, 0 failed).
+CI matrix: 5660 executions (5618 passed, 42 skipped, 0 failed). No skip is counted as a
+pass. The 21-skip census is unchanged from §2.
+
+### 11.3 G0 is closed
+
+`bitpin/api.py::key_fingerprint` now derives the cache identity with
+`hashlib.pbkdf2_hmac("sha256", ..., FINGERPRINT_SALT, FINGERPRINT_ITERATIONS=210_000,
+dklen=16)`. The weak construct was removed, not suppressed: no `codeql[...]` annotation
+remains, and `tests/test_api.py` pins the work factor, the domain-separation salt,
+determinism, the 32-hex format, key separation, and the absence of the raw key. The
+`CodeQL` PR check passes on `27c5974`. Run 2 acceptance criteria (§6) 1–5 are met. `main`
+still reports the old digest behaviour; the change is only on the permitted branch.
+
+### 11.4 Gap status re-checked by inspection
+
+| ID | Status on run 5 | Evidence |
+|---|---|---|
+| G0 (CodeQL high alert) | **Closed** | §11.3 |
+| G1 (order-book feasibility / round-trip cost) | Open | no `bitpin/execution_feasibility.py`; the only `notional` hits in `bitpin/` are the price-model backtests in `bitpin/backtest.py`, none walks the snapshot book |
+| G2 (forecast→outcome calibration) | Open | no calibration/forecast module under `bitpin/`; `evidence_statistics.py` scores externally supplied rows |
+| G3 (research→paper fill simulation) | Open | `bitpin/paper_first.py` validates a `Runner` + `PaperBroker` pair only; no research consumer |
+| G4 / G7 (live paper eligibility, 24h turnover) | Blocked | `bitpin/memecoin_market_data.py:19` reads one ticker key (`quote_volume_24h`); the public row lacks it → `quote_volume_unknown` rejection by construction |
+| G5 (panel/dashboard research view) | Open | `grep -rl memecoin bitpin/panel_*.py bitpin/static/*.js` → no files |
+| G6 (contract-risk source) | Blocked | `contract_risk_provider=None` → `contract_risk_unknown` |
+| G8 (durable research history) | Open | no research journal module; `scripts/memecoin_research.py` exposes only `--format json|text` and no output path |
+| G9 (stale PR body) | **Closed in this run** | PR #1 body corrected to describe the paper-only build (§11.8) |
+| G10 (historical 40-item list) | Blocked | requires owner records |
+| G11 (research isolation untested) | Open | no runtime or AST isolation test; see §11.5 |
+
+### 11.5 New finding N9 — the isolation invariant needs an exact definition
+
+Manual import edges of the research modules: `memecoin_research` imports only
+`.candle_analysis`, `.contract_evidence`, `.market_integrity`, `.memecoin_policy`,
+`.news_risk`, `.token_risk`; `news_risk` imports `.memecoin_policy` and `.news`;
+`memecoin_market_data` imports `.markets` (`parse_book`, `parse_symbol`). Because
+`bitpin/markets.py:21` does `from .api import atomic_write_json, read_json`,
+`bitpin.memecoin_market_data` transitively loads `bitpin.api`, whose order methods are
+gated by `LIVE_ORDER_EXECUTION_ENABLED = False`.
+
+Measured in this sandbox:
+
+```
+import bitpin.memecoin_research
+  → bitpin.broker / bitpin.runner / bitpin.notify / bitpin.paper_first / bitpin.llm: absent
+  → bitpin.api: absent, bitpin.markets: absent
+import bitpin.memecoin_market_data
+  → bitpin.api: present (through .markets)
+```
+
+So §4's phrasing ("no import of ... API ... modules") is imprecise for the adapter. The
+enforceable invariant for the G11 test is: after importing every research module, none of
+`bitpin.broker`, `bitpin.runner`, `bitpin.notify`, `bitpin.paper_first`, `bitpin.llm`,
+`bitpin.capital`, `bitpin.risk` is in `sys.modules`. A "no `bitpin.api`" assertion would be
+false today and would push a future agent to break the adapter instead of pinning the real
+boundary.
+
+### 11.6 Plan for the next run (Run 3, P0) — G1 + G11
+
+Add `bitpin/execution_feasibility.py`: a pure, deterministic, stdlib-only Decimal function
+over an already-collected snapshot and a target notional. It must not import
+`bitpin.markets`, `bitpin.api`, `bitpin.broker`, or `bitpin.runner` (N7), and must not
+fetch anything.
+
+Acceptance criteria:
+
+1. Simulated taker buy walks `ask_levels`; simulated exit walks `bid_levels`. The result
+   reports filled base and quote, entry VWAP, exit VWAP, unfilled remainder, partial-fill
+   flag, slippage bps versus `mid_price` on both legs, modelled taker fee, and total
+   round-trip cost in bps.
+2. Fails closed with a named status (`invalid_book`, `crossed_book`, `empty_book`,
+   `stale_book`, `unknown_price`, `invalid_notional`, `insufficient_depth`) instead of
+   inventing liquidity. Nothing is derived from base volume, candle volume, or the
+   bounded trade sample.
+3. Output carries `execution_mode="paper_only"`, `order_authorized=False`, a model version,
+   explicit assumptions, and a limitations list; it never mutates screening eligibility.
+4. `MemecoinResearchCycle` exposes the result per candidate as descriptive data (notional
+   optional; when unset the status is `not_simulated`), and a test proves that changing the
+   notional or the depth cannot change `eligible_for_paper` or `order_authorized`.
+5. Tests cover: full fill, depth-limited partial fill, empty book, crossed book, stale
+   observation, zero/negative/NaN/non-Decimal notional, malformed level rows, and fee
+   monotonicity. Decimal accepted as `str`/`Decimal` only; floats rejected.
+6. G11 isolation test: after importing all research modules, none of
+   `bitpin.broker`, `bitpin.runner`, `bitpin.notify`, `bitpin.paper_first`, `bitpin.llm`,
+   `bitpin.capital`, `bitpin.risk` appears in `sys.modules`; direct-import allowlist pinned
+   for `bitpin/execution_feasibility.py`.
+7. Full local suite green, no new skip, no change to order guards, auth, or live paths;
+   Python 3.11/3.12 CI green; PR #1 still open, Draft, base `main`.
+
+Runs 4–7 (G8 research journal, G2 calibration, G3 paper fill simulation, G5 panel view)
+keep the criteria in §6. G4/G6/G7/G10 stay blocked exactly as in §6.
+
+### 11.7 Non-claims
+
+- No product capability is marked Done. No product code was changed in this run.
+- 2830 green tests do not show that any candidate is paper-eligible, that fills are
+  realistic, or that research ranking has predictive value.
+- G0 being closed removes a verification blocker; it is not evidence about trading quality.
+- No secret, credential, wallet, order endpoint, or paid service was used.
+
+### 11.8 Documentation upkeep in this run
+
+PR #1's body claimed the upstream `live` CLI "still exists and is gated by credentials and
+explicit live confirmation". On this branch `scripts/run_bot.py::cmd_live` exits on its
+first line and `bitpin/api.py` rejects order POST/DELETE and `place_order`/`cancel_order`
+with `LIVE_ORDER_EXECUTION_ENABLED = False`. The bullet was corrected so the description
+matches the branch. No other PR body section changed, and the PR remains open and Draft.
