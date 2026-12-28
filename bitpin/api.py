@@ -37,7 +37,6 @@ Safety properties (this module is the only code that talks to the authenticated 
 """
 import base64
 import hashlib
-import hmac
 import http.client
 import json
 import logging
@@ -169,16 +168,31 @@ def mask(secret):
     return "<set>" if secret else "<not set>"
 
 
+FINGERPRINT_SALT = b"bitpin-ai-trader/token-cache-fingerprint/v2"
+FINGERPRINT_ITERATIONS = 210_000     # explicit PBKDF2-HMAC-SHA256 work factor
+FINGERPRINT_HEX_LEN = 32             # 16-byte digest, lowercase hex
+
+
 def key_fingerprint(api_key):
-    """Short one-way fingerprint so cached tokens are not reused with different keys."""
-    # codeql[py/weak-sensitive-data-hashing] API keys are high-entropy credentials;
-    # this HMAC is only a private token-cache identity, never password verification/storage.
-    return hmac.new(
-        b"bitpin-bot-cache-fingerprint-v1",
-        # codeql[py/weak-sensitive-data-hashing] API keys are high-entropy credentials;
-        # this HMAC is a cache-key identity, not password storage or verification.
-        (api_key or "").encode("utf-8"), hashlib.sha3_256
-    ).hexdigest()[:16]
+    """Short one-way fingerprint so cached tokens are not reused with different keys.
+
+    PBKDF2-HMAC-SHA256 with a fixed, documented domain-separation salt and work factor:
+    the API key never passes through a bare fast hash. Deterministic across processes and
+    restarts, distinct per key, fixed length, and never reversible to the key.
+
+    The salt is not per-user: the input is a high-entropy API key and the output is a local
+    cache identity, never a password verifier. Changing this scheme invalidates the cached
+    token (`bitpin_token.json`) and any live state-dir account binding once; both then
+    re-authenticate / re-bind rather than reuse a stale identity.
+    """
+    digest = hashlib.pbkdf2_hmac(
+        "sha256",
+        (api_key or "").encode("utf-8"),
+        FINGERPRINT_SALT,
+        FINGERPRINT_ITERATIONS,
+        dklen=16,
+    )
+    return digest.hex()
 
 
 def jwt_claims(token):

@@ -171,6 +171,30 @@ class HelpersTest(Base):
         self.assertEqual(bad, [])
 
 
+class KeyFingerprintTest(unittest.TestCase):
+    """The cache-identity fingerprint: slow KDF, deterministic, key-separating, non-reversible."""
+
+    def test_deterministic_and_fixed_length_hex(self):
+        a, b = api.key_fingerprint(API_KEY), api.key_fingerprint(API_KEY)
+        self.assertEqual(a, b)
+        self.assertEqual(len(a), api.FINGERPRINT_HEX_LEN)
+        self.assertRegex(a, r"^[0-9a-f]{32}$")
+
+    def test_distinct_keys_give_distinct_fingerprints(self):
+        keys = (API_KEY, SECRET, "OTHERKEY-123456", "", "APIKEY-1234567890-abcdeX")
+        self.assertEqual(len({api.key_fingerprint(k) for k in keys}), len(keys))
+
+    def test_fingerprint_never_contains_the_key(self):
+        for key in (API_KEY, SECRET):
+            fp = api.key_fingerprint(key)
+            self.assertNotIn(key, fp)
+            self.assertNotIn(key.lower(), fp)
+
+    def test_uses_a_slow_kdf_with_an_explicit_work_factor(self):
+        self.assertGreaterEqual(api.FINGERPRINT_ITERATIONS, 100_000)
+        self.assertIn(b"token-cache-fingerprint", api.FINGERPRINT_SALT)
+
+
 class AuthTest(Base):
     def test_lazy_auth_caches_tokens_not_keys(self):
         self.t.add("POST", AUTH, auth_ok(self.clock)).add("GET", WALLETS, (200, []))
@@ -189,6 +213,15 @@ class AuthTest(Base):
         c2 = self.client()
         c2.wallets()
         self.assertEqual(self.t.count("POST", AUTH), 1)
+
+    def test_token_cache_stores_the_fingerprint_not_the_key(self):
+        self.t.add("POST", AUTH, auth_ok(self.clock)).add("GET", WALLETS, (200, []))
+        self.client().wallets()
+        with open(os.path.join(self.dir, api.TOKEN_FILE)) as f:
+            text = f.read()
+        self.assertEqual(json.loads(text)["key_fp"], api.key_fingerprint(API_KEY))
+        self.assertNotIn(API_KEY, text)
+        self.assertNotIn(SECRET, text)
 
     def test_cached_token_not_reused_with_other_keys(self):
         self.t.add("POST", AUTH, auth_ok(self.clock)).add("GET", WALLETS, (200, []))
