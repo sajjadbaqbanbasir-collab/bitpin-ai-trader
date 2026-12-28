@@ -270,3 +270,114 @@ an existing snapshot, keeping the research path offline and testable without moc
 
 The prioritized plan in §6 is unchanged: Run 2 (G0) is still the only blocking item, and
 Run 3 (G1) is the highest-value product capability that is safe to build with public data.
+
+## 9. Third read-only pass (run 3)
+
+Scope identical to §1–§8: read-only. No source file, workflow, or test was changed in
+this run. No credential, authenticated endpoint, order path, deposit, withdrawal,
+transfer, or paid service was used.
+
+### 9.1 Invariants re-checked
+
+| Check | Evidence | Result |
+|---|---|---|
+| Checked-out branch | `git rev-parse --abbrev-ref HEAD` → `feature/memecoin-intelligence-paper-first` | PASS |
+| Branch HEAD | `1c1a06cf8f158b0f1959ff50b9caf8b52ee910a8` | — |
+| PR #1 state | API `pulls/1` → `state=open`, `draft=true`, `merged=false` | PASS |
+| PR #1 base / head | `base.ref=main`, `head.ref=feature/memecoin-intelligence-paper-first` | PASS |
+| Branch HEAD equals PR head | `head.sha=1c1a06c...` = local HEAD | PASS |
+| `main` untouched | local `main` = `origin/main` = `fe41db4` | PASS |
+| Working tree before audit | `git status --porcelain` empty | PASS |
+
+### 9.2 Test evidence
+
+Local, this sandbox, Python 3.13.15:
+
+```
+python -m unittest discover -s tests
+Ran 2824 tests in 127.507s
+OK (skipped=21)
+```
+
+Focused memecoin/paper surface:
+
+```
+python -m unittest tests.test_memecoin_market_data tests.test_memecoin_policy \
+    tests.test_memecoin_research tests.test_memecoin_research_cli tests.test_paper_first
+Ran 112 tests in 0.078s
+OK
+```
+
+CI on HEAD `1c1a06c` (run started 2026-12-28T03:11Z, about 53 minutes before this audit):
+
+| Check | Result | Link |
+|---|---|---|
+| unittest (3.11) | pass | https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/52214796901/job/161466778599 |
+| unittest (3.12) | pass | https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/52214796901/job/161466778196 |
+| Analyze Python code | pass | https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/52214796868/job/161466778176 |
+| Free security scanners | pass | https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/52214796934/job/161466778569 |
+| CodeQL (PR gate) | **fail** | https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/runs/161467284446 |
+
+Counts: **2824 unique tests**, 2824 local executions (2803 passed, 21 skipped, 0 failed).
+Skipped tests are not counted as passes. The 21-skip census is unchanged from §2.
+
+### 9.3 G0 re-confirmed with the check-run annotation
+
+`GET /check-runs/161467284446` → `name=CodeQL`, `conclusion=failure`,
+`output.title="1 new alert including 1 high severity security vulnerability"`.
+`GET /check-runs/161467284446/annotations` → `path=bitpin/api.py`, `start_line=180`,
+`level=failure`, message "*Sensitive data (password) is used in a hashing algorithm
+(SHA3256) ... not a computationally expensive hash function*".
+
+Additional operational note: `GET /repos/.../code-scanning/alerts` returns
+`403 Resource not accessible by integration` for the token available to this agent.
+Therefore acceptance criterion 4 of Run 2 must be verified through `gh pr checks 1`
+plus the check-run annotation, not through the alerts API.
+
+### 9.4 Gap status re-checked by inspection
+
+| ID | Status on run 3 | Evidence |
+|---|---|---|
+| G0 | Open, blocking | §9.3 |
+| G1 (execution feasibility / round-trip cost) | Open | `grep -n "notional\|execution_feasib\|round_trip\|slippage_bps" bitpin/memecoin_*.py bitpin/market_integrity.py scripts/memecoin_research.py` → no match |
+| G2 (forecast→outcome calibration) | Open | no research forecast journal exists to resolve |
+| G3 (research→paper fill simulation) | Open | `paper_first.py` guards the Runner cycle only; no research-driven simulation |
+| G4 (live evidence for paper eligibility) | Blocked | token-risk and 24h turnover stay unknown, so eligibility fails closed by construction |
+| G5 (panel view) | Open | `grep -rl memecoin bitpin/` → only market-data, policy, research, news_risk modules |
+| G6 / G7 | Blocked | need an auditable contract mapping and a provable 24h quote-turnover source |
+| G8 (durable research history) | Open | no JSONL research journal module; CLI prints JSON only |
+| G9 (stale PR body) | Open | PR body still describes the live CLI as available |
+| G10 (historical 40-item list) | Blocked | requires owner records |
+
+### 9.5 New finding
+
+**N4 — the memecoin research workflow is scheduled every 15 minutes.**
+`.github/workflows/memecoin-research-manual.yml` uses `cron: "*/15 * * * *"`, i.e. up to
+96 full-market research cycles per day. Each cycle issues real public Bitpin REST and
+WebSocket requests across up to 100 symbols. This is zero-cost on a public repository, but
+it is a real external side effect and a politeness/rate-limit risk, and it is far more
+frequent than the 12-hour mission cadence. It is documented here, not changed: modifying
+the schedule is a separate, owner-visible decision and is unrelated to the next product
+capability.
+
+### 9.6 Plan for the next runs (unchanged ordering)
+
+Run 2 (P0, next) — remediate G0 in `bitpin/api.py::key_fingerprint` without suppressing
+the CodeQL query, keeping one shared implementation so `account_fingerprint`
+(`scripts/run_bot.py:255`) stays consistent, and adding a test that the state-dir account
+binding still fails closed when the fingerprint changes (see N1). Acceptance criteria are
+§6 Run 2, with criterion 4 verified through the PR check as described in §9.3.
+
+Run 3 (P0) — `bitpin/execution_feasibility.py`, a pure function over an existing
+`candidate_snapshot`. Acceptance criteria are §6 Run 3. N3 confirms no new network
+surface is required: `candidate_snapshot` already returns `bid_levels`/`ask_levels`,
+`best_bid`, `best_ask`, `mid_price`, `observed_at`, `ticker_age_seconds`, and
+`depth_levels`, and the research report already embeds that snapshot per candidate.
+
+### 9.7 Non-claims
+
+- No capability is marked Done. No code was changed in this run.
+- The green unit suite and the green 3.11/3.12 matrix do not mean any candidate is
+  paper-eligible or that simulated fills are realistic.
+- PR #1 remains blocked from a fully-verified status by the failing `CodeQL` check.
+- No secret, credential, wallet, order endpoint, or paid service was used.
