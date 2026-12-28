@@ -640,3 +640,167 @@ explicit live confirmation". On this branch `scripts/run_bot.py::cmd_live` exits
 first line and `bitpin/api.py` rejects order POST/DELETE and `place_order`/`cancel_order`
 with `LIVE_ORDER_EXECUTION_ENABLED = False`. The bullet was corrected so the description
 matches the branch. No other PR body section changed, and the PR remains open and Draft.
+
+## 12. Sixth read-only pass (first run of the continuous mission) — 2026-12-28T08:0xZ
+
+Scope: read-only audit. No product source, test, or workflow file was changed by this
+pass. No exchange credential, authenticated endpoint, order path, deposit, withdrawal,
+transfer, or paid service was used or contacted. Public read-only data only.
+
+Purpose: independently re-verify the state after Run 3 (`7fd264e`), confirm which gaps
+from §11 are genuinely closed, and pin the next run's scope and acceptance criteria.
+
+### 12.1 Invariants re-checked
+
+| Check | Evidence | Result |
+|---|---|---|
+| Checked-out branch | `git rev-parse --abbrev-ref HEAD` → `feature/memecoin-intelligence-paper-first` | PASS |
+| Branch HEAD | `7fd264eadf98b593793589f52b7035058d195c59` | — |
+| PR #1 state | `GET /pulls/1` → `state=open`, `draft=true`, `merged=false` | PASS |
+| PR #1 base / head | `base.ref=main`, `head.ref=feature/memecoin-intelligence-paper-first` | PASS |
+| Branch HEAD equals PR head | `head.sha=7fd264e…` = local HEAD | PASS |
+| `main` untouched | local `main` = `origin/main` = `fe41db420f1d95ffd14de9c38930e99591db5dd7` | PASS |
+| Working tree before audit | `git status --porcelain` empty | PASS |
+| No credential-bearing file touched | audit read only; no `config.json`, `api.txt`, token cache read | PASS |
+
+### 12.2 Test evidence
+
+Local, this sandbox, Python 3.13.15:
+
+```
+python -m unittest discover -s tests
+Ran 2864 tests in 132.042s
+OK (skipped=21)          # exit 0
+```
+
+Verbose re-run for the skip census: `Ran 2864 tests in 131.771s`, `OK (skipped=21)`.
+
+Counts: **2864 unique tests**; 2864 local executions = 2843 passed + 21 skipped, 0
+failed, 0 errors. A skip is never counted as a pass. Run 3 added 34 tests to the 2830
+recorded in §11.2 (24 in `tests/test_execution_feasibility.py`, 4 in
+`tests/test_research_isolation.py`, remainder in the research-cycle tests).
+
+Skip census (21, unchanged from §2/§11.6): 8 Linux root-only transaction integration,
+6 legacy live confirmation disabled in the paper-first branch, 3 live confirmation
+intentionally unavailable, 2 legacy live-order integration disabled, 1 `research/` not
+copied to the server, 1 Windows junction regression. No new skip.
+
+CI on HEAD `7fd264e` (all workflows completed successfully):
+
+| Check | Result | Link |
+|---|---|---|
+| unittest (3.11) | pass | https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/52247869771/job/161572031687 |
+| unittest (3.12) | pass | https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/52247869771/job/161572032027 |
+| Analyze Python code | pass | https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/52247869583/job/161572031423 |
+| Free security scanners | pass | https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/52247869594/job/161572031493 |
+| CodeQL (PR gate) | pass | https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/runs/161572736914 |
+| Public market and RSS research | success | https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/52247863420/job/161572011555 |
+
+### 12.3 Gap status after Run 3
+
+| ID | Gap | Status on this pass | Evidence |
+|---|---|---|---|
+| G0 | CodeQL high-severity alert | **Closed** | CodeQL PR gate green on `7fd264e` (§12.2) |
+| G1 | Order-book feasibility / round-trip cost | **Closed** | `bitpin/execution_feasibility.py` (365 lines) + 24 tests; wired into `MemecoinResearchCycle`; fee constant pinned to `bitpin.markets.DEFAULT_TAKER_FEE` |
+| G2 | Forecast→outcome calibration | Open | `evidence_statistics.py` scores caller-supplied 3-class rows (`score_predictions`); no research forecast exists to resolve |
+| G3 | Research→paper fill simulation | Open | `paper_first.py` exposes `validate_paper_runner`/`guard_paper_runner`/`run_paper_cycle` only; no research consumer, no virtual ledger |
+| G4 / G7 | Live turnover, 24h schema | Blocked | unchanged from §11.4 |
+| G5 | Panel/dashboard research view | Open | `grep -rl memecoin bitpin/panel_*.py bitpin/static` → no files |
+| G6 | Contract-risk source | Blocked | unchanged from §11.4 |
+| G8 | Durable research history | Open | no research journal module; `scripts/memecoin_research.py` still exposes only `--quote/--max-symbols/--depth-levels/--format/--require-rss-proxy` and prints to stdout |
+| G9 | Stale PR body | **Closed** | PR #1 body ends with the Run 3 section and the `7fd264e` validation links |
+| G10 | Historical 40-item list | Blocked | requires owner records |
+| G11 | Research isolation untested | **Closed** | `tests/test_research_isolation.py`: AST import allowlist per research module + subprocess `sys.modules` proof |
+
+### 12.4 New findings
+
+**N10 — the Run 3 model is reachable in tests but not in any real run.** The CLI has no
+notional option, so `MemecoinResearchCycle` is constructed with `execution_notional_quote=None`
+in `scripts/memecoin_research.py::build_report` and every production report therefore
+records `execution_feasibility.status = "not_simulated"`. The capability is correct but
+unobservable in the workflow artifact until a notional can be supplied. Adding that input
+is small and adds no network surface.
+
+**N11 — a feasibility result cannot be re-verified from the report.** The result records
+`mid_price`, `entry_levels_consumed`, `exit_levels_consumed`, but not the input book
+extent (`best_bid`, `best_ask`, `len(bid_levels)`, `len(ask_levels)`, `depth_levels`).
+A later reader (or a journal record) cannot confirm which visible depth produced the
+VWAP. Any journal built on this result must carry those fields to be auditable.
+
+**N12 — snapshot depth is truncated by the adapter, so partial fills are structural.**
+`BitpinReadOnlyMarketData` stores only `depth_levels` (default 10) pairs per side. The
+simulator correctly reports `insufficient_depth` instead of inventing depth, but a
+"partial fill" in a real report will usually mean "the snapshot was truncated", not
+"the market was thin". The report and any journal must state `depth_levels` alongside the
+result so the two are never conflated.
+
+**N13 — `simulate_round_trip` measures exit cost against the same snapshot.** An entry
+that is immediately exited at the same book cannot be negative-cost except through the
+mid-based symmetry; results are a cost floor, never a profit estimate. Already stated in
+`LIMITATIONS`; it must stay stated in every downstream consumer (journal, calibration,
+panel) rather than being re-summarised as an expected return.
+
+### 12.5 Prioritized plan and acceptance criteria
+
+Every run keeps `execution_mode="paper_only"` and `order_authorized=False`, adds focused
+tests, runs the full suite, reports unique tests vs executions, and stops on any failed
+invariant.
+
+**Run 4 (P0) — G8 durable research forecast journal.** New stdlib-only module
+`bitpin/research_journal.py` plus an opt-in `--journal <path>` CLI flag.
+
+Acceptance criteria:
+
+1. Append-only JSONL with `schema_version`, run identity, and per-record provenance
+   (symbol, `issued_at`, `observed_at`, `mid_price`, rank, scores, `depth_levels`,
+   screening status and reasons, feasibility status).
+2. Idempotent append keyed by `(symbol, issued_at)`; a duplicate append is a no-op that
+   reports `duplicate`, not a second record.
+3. Corrupt or truncated existing lines are reported to the caller (count + line numbers),
+   never silently dropped or overwritten; the journal refuses to write into a file it
+   cannot validate.
+4. Every record carries `execution_mode="paper_only"` and `order_authorized=false`; the
+   writer rejects a record whose values disagree.
+5. No secrets, no absolute host paths, no credentials; state confined to an explicit
+   configured directory; restrictive file mode like `JsonlMarketJournal`.
+6. Deterministic output for equal input (record key order and encoding fixed); a
+   `Clock`/path is injectable for tests.
+7. `bitpin/research_journal.py` is added to the isolation allowlist in
+   `tests/test_research_isolation.py` with no intra-package imports beyond allowed ones.
+8. Writing the journal never changes `eligible_for_paper`, `order_authorized`, screening
+   reasons, or the shortlist; a test proves it.
+
+**Run 4b (P0, small) — N10/N11/N12 observability.** Add optional
+`--execution-notional` to `scripts/memecoin_research.py` (str/Decimal only, rejected when
+not positive) and add the input book extent (`best_bid`, `best_ask`, available level
+counts, `depth_levels`) to the feasibility result. Tests: CLI rejects a float/invalid
+notional; a report with a notional shows a non-`not_simulated` status; changing the
+notional still cannot change eligibility. This remains descriptive data only.
+
+**Run 5 (P1) — G2 horizon outcome evaluation.** Resolve journal records against later
+public closes only; unresolved records reported (`unresolved_missing_price`,
+`unresolved_stale`), never dropped; report hit rate, median forward return, rank
+statistic, sample counts, coverage; refuse a verdict on a small sample; state explicitly
+that the output is research evidence, not a profitability claim or authorization.
+
+**Run 6 (P1) — G3 paper-only staged fill simulation.** Deterministic simulator over
+recorded snapshots reusing the Run 3 cost model with a virtual ledger stored apart from
+runner/broker state; labelled latency and queue assumptions; refuses non-paper inputs;
+tests prove no order endpoint or `LiveBroker` is reachable.
+
+**Run 7 (P2) — G5 read-only panel research view** fed by the journal summary, with
+freshness/stale indicators, no secret display, no order controls, Paper/Live separation
+preserved.
+
+**Blocked, unchanged:** G4/G6/G7 (need an auditable asset→network→contract mapping and a
+provable 24h quote-turnover source), G10 (owner records), and any 12-hour Cloud
+automation (needs an owner session and explicit GitHub authorization).
+
+### 12.6 Non-claims
+
+- No product capability is marked Done. This pass changed documentation only.
+- 2864 green tests do not show that any candidate is paper-eligible, that simulated fills
+  are realistic, or that research ranking has predictive value.
+- The green CodeQL gate removes a verification blocker; it says nothing about trading
+  quality.
+- No secret, credential, wallet, order endpoint, or paid service was used.
