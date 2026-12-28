@@ -116,6 +116,9 @@ class JsonlResearchForecastJournal:
             lines = data.splitlines()
             corrupt, records = [], []
             for number, raw in enumerate(lines, 1):
+                if truncated and number == len(lines):
+                    corrupt.append(number)
+                    continue
                 try:
                     record = json.loads(raw.decode("utf-8"))
                     self._validate_record(record)
@@ -123,11 +126,6 @@ class JsonlResearchForecastJournal:
                     corrupt.append(number)
                     continue
                 records.append(record)
-            if truncated and lines:
-                # The last line is never accepted as durable, even if it parses.
-                if len(lines) not in corrupt:
-                    corrupt.append(len(lines))
-                records = records[:-1]
             return {"records": records, "corrupt_lines": sorted(set(corrupt)),
                     "truncated_final_line": truncated,
                     "status": "corrupt" if corrupt or truncated else "clean",

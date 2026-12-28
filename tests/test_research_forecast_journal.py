@@ -79,6 +79,8 @@ class ResearchForecastJournalTests(unittest.TestCase):
         state = self.journal.inspect()
         self.assertTrue(state["truncated_final_line"])
         self.assertEqual(state["status"], "corrupt")
+        self.assertEqual(len(state["records"]), 1,
+                         "valid complete records before a truncated tail must be preserved")
         with self.assertRaises(ForecastJournalError):
             self.add_one(symbol="PEPE_USDT", issued_at=901.0)
 
