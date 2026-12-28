@@ -112,7 +112,7 @@ class JsonlResearchForecastJournal:
                 return {"records": [], "corrupt_lines": [], "truncated_final_line": False,
                         "status": "empty", "execution_mode": "paper_only",
                         "order_authorized": False}
-            truncated = not data.endswith(b"\\n")
+            truncated = not data.endswith(b"\n")
             lines = data.splitlines()
             corrupt, records = [], []
             for number, raw in enumerate(lines, 1):
@@ -162,12 +162,12 @@ class JsonlResearchForecastJournal:
             "execution_mode": "paper_only", "order_authorized": False,
         }
         self._validate_record(record)
-        encoded = (_canonical(record) + "\\n").encode("utf-8")
+        encoded = (_canonical(record) + "\n").encode("utf-8")
         if len(encoded) > 256 * 1024:
             raise ForecastJournalError("forecast record exceeds size limit")
         with self._lock:
             data = self._read_bytes()
-            if data and not data.endswith(b"\\n"):
+            if data and not data.endswith(b"\n"):
                 raise ForecastJournalError("truncated final line; inspect and repair manually")
             if len(data) + len(encoded) > self.max_bytes:
                 raise ForecastJournalError("journal size limit reached; rotate explicitly")
