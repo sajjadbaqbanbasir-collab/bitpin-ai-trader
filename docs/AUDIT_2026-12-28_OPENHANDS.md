@@ -225,3 +225,48 @@ alone.
   documents the failing check.
 - No API key, token, wallet data, order endpoint, or paid service was used. Public data
   only.
+
+## 8. Independent re-verification (run 2, later same day)
+
+A second read-only pass re-verified §1–§6 against HEAD `c208507` and found the audit still
+accurate. No source file was changed. Re-verified evidence:
+
+| Check | Evidence | Result |
+|---|---|---|
+| Branch / PR head match | `git rev-parse HEAD` = PR `head.sha` = `c208507` | PASS |
+| PR #1 open + Draft + base `main` | `state=open`, `draft=true`, `base.ref=main` | PASS |
+| `main` untouched | local `main` = `origin/main` = `fe41db4` | PASS |
+| Full suite | `Ran 2824 tests in 129.179s`, `OK (skipped=21)` | PASS |
+| `CodeQL` PR check | still `fail`, `bitpin/api.py:180`, `py/weak-sensitive-data-hashing`, high | FAIL (G0 open) |
+
+Exact skip census (21, unchanged): 8 Linux root-only transaction integration, 6 legacy live
+confirmation disabled, 3 live confirmation intentionally unavailable, 2 legacy live-order
+integration disabled, 1 `research/` not copied to server, 1 Windows junction regression.
+
+### New findings not covered by §1–§7
+
+**N1 — The G0 fix has a state-migration coupling that §6 omits.** `key_fingerprint` is not
+only the token-cache tag (`TokenManager._fp`, `bitpin/api.py:349`); `account_fingerprint`
+(`scripts/run_bot.py:255`) derives the live state-dir account binding from it and stores it
+in `state_dir/<account file>`. Changing the digest algorithm therefore invalidates any
+existing binding and would hard-stop with a "different account" error on a future live
+deployment. No test pins a literal digest (`tests/test_runner.py` asserts only determinism,
+order-independence and distinctness), so the suite will stay green and cannot catch this.
+Run 2 must therefore: keep one shared implementation, document the one-time re-bind, and
+add a test asserting the binding mismatch path still fails closed rather than silently
+accepting a changed digest.
+
+**N2 — The 15-minute research cron is zero-cost but not free of external effects.** The
+repository is public, so Actions minutes are not billed. Remaining real limits: scheduled
+workflows are auto-disabled after 60 days of repository inactivity, and each run issues
+real public Bitpin REST/WebSocket requests (observed runtimes 3–23 min). No action needed
+this run; it must not be described as "free compute" without the public-repo condition.
+
+**N3 — Run 3 (G1) needs no new network surface.** `candidate_snapshot` already returns
+`bid_levels`/`ask_levels` as `(price_str, amount_str)` tuples plus `best_bid`, `best_ask`,
+`mid_price`, `observed_at`, `ticker_age_seconds`, `depth_levels`, `execution_mode`, and
+`order_authorized`. An execution-feasibility module can therefore be a pure function over
+an existing snapshot, keeping the research path offline and testable without mocks.
+
+The prioritized plan in §6 is unchanged: Run 2 (G0) is still the only blocking item, and
+Run 3 (G1) is the highest-value product capability that is safe to build with public data.
