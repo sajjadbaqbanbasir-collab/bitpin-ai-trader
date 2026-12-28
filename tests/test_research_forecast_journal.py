@@ -86,7 +86,7 @@ class ResearchForecastJournalTests(unittest.TestCase):
 
     def test_malformed_complete_line_is_reported_and_append_refused(self):
         with open(self.path, "wb") as stream:
-            stream.write(b"{not-json}\\n")
+            stream.write(b"{not-json}\n")
         state = self.journal.inspect()
         self.assertEqual(state["corrupt_lines"], [1])
         self.assertEqual(state["status"], "corrupt")
