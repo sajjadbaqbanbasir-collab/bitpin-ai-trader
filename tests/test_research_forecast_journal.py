@@ -46,6 +46,24 @@ class ResearchForecastJournalTests(unittest.TestCase):
         with self.assertRaises(ForecastJournalError):
             self.add_one(forecast_return=0.05)
 
+    def test_retry_with_later_recorded_at_is_idempotent(self):
+        ticks = iter((1000.0, 1005.0))
+        journal = JsonlResearchForecastJournal(self.path, clock=lambda: next(ticks))
+        first = journal.append(
+            run_id="run-1", symbol="DOGE_USDT", issued_at=900.0,
+            horizon_seconds=3600, reference_price=0.25,
+            forecast_return=0.04, source={"provider": "bitpin_public"},
+        )
+        retry = journal.append(
+            run_id="run-1", symbol="DOGE_USDT", issued_at=900.0,
+            horizon_seconds=3600, reference_price=0.25,
+            forecast_return=0.04, source={"provider": "bitpin_public"},
+        )
+        self.assertEqual(first["status"], "appended")
+        self.assertEqual(retry["status"], "duplicate")
+        self.assertEqual(retry["record"]["recorded_at"], 1000.0)
+        self.assertEqual(len(journal.inspect()["records"]), 1)
+
     def test_deterministic_record_for_equal_input(self):
         first = self.add_one()
         other_path = os.path.join(self.temp.name, "other.jsonl")
