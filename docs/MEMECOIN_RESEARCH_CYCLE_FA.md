@@ -16,7 +16,13 @@
 ## قرارداد اجرا
 کلاس `MemecoinResearchCycle` با یک `BitpinReadOnlyMarketData` و `RSSOnlyResearcher` ساخته می‌شود. متد `run()` یک `MemecoinResearchReport` می‌سازد که شامل نمادهای فعال، نمادهای اسکن‌شده، snapshotها، نتایج غربالگری، ریسک خبر و خطاهای هر نماد است.
 
-این چرخه هنوز PaperBroker را برای شبیه‌سازی fill اجرا نمی‌کند؛ خروجی آن فقط گزارش تحقیق و غربالگری است. شبیه‌ساز سفارش مرحله‌ای جداگانه است و تا تکمیل مدل کارمزد، لغزش، partial fill، latency و persistence نباید به این چرخه متصل شود.
+این چرخه هنوز PaperBroker را برای شبیه‌سازی fill اجرا نمی‌کند و هیچ سفارشی نمی‌سازد؛ خروجی آن گزارش تحقیق، غربالگری و یک برآورد توصیفی هزینه است. شبیه‌ساز سفارش مرحله‌ای با ledger مجازی همچنان کار جداگانه‌ای است.
+
+## برآورد توصیفی قابلیت اجرا روی snapshot
+
+اگر `execution_notional_quote` (رشته یا `Decimal`، هرگز float) به سازنده داده شود، برای هر نامزد ماژول خالص `bitpin.execution_feasibility` روی همان snapshot جمع‌آوری‌شده اجرا می‌شود: خرید taker با پیمایش `ask_levels` و خروج با پیمایش `bid_levels`. نتیجه شامل base/quote پرشده، VWAP ورود و خروج، باقی‌ماندهٔ پرشده‌نشده، پرچم partial fill، لغزش بر حسب بیسیس‌پوینت نسبت به `mid_price` در هر دو پا، کارمزد taker مدل‌شده و هزینهٔ رفت‌وبرگشت کل است. اگر سهمیه تعیین نشده باشد وضعیت `not_simulated` است.
+
+این ماژول نه داده می‌گیرد و نه `markets`/`api`/`broker`/`runner` را import می‌کند؛ نقدینگی فقط از سطوحی که واقعاً پیموده می‌شوند خوانده می‌شود و هرگز از حجم پایه، حجم کندل یا نمونهٔ محدود معاملات استنتاج نمی‌شود. ورودی نامعتبر با وضعیت‌های `invalid_notional`، `invalid_book`، `empty_book`، `crossed_book`، `unknown_price`، `stale_book` یا `insufficient_depth` بسته می‌شود. نتیجه همیشه `execution_mode=paper_only` و `order_authorized=false` دارد و هیچ اثری بر `eligible_for_paper` یا رتبهٔ تحقیق ندارد.
 
 ## سنجش پوشش کاتالوگ در هر چرخه
 

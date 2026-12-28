@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from decimal import Decimal
 from unittest import mock
 
+from bitpin import memecoin_research as research_module
 from bitpin.memecoin_research import (
     MemecoinResearchCycle, _build_paper_candidate_shortlist,
     _fair_rotating_symbol_window,
@@ -860,6 +861,186 @@ class MemecoinResearchCycleTests(unittest.TestCase):
         )
         self.assertEqual(payload["execution_mode"], "paper_only")
         self.assertFalse(payload["order_authorized"])
+
+
+class LevelSnapshotMarketData:
+    """Public-data adapter double with real two-sided levels for feasibility tests."""
+
+    def __init__(self, ask_levels=(("100", "10"), ("101", "20")),
+                 bid_levels=(("99", "10"), ("98", "20")), mid_price="99.5"):
+        self.ask_levels, self.bid_levels, self.mid_price = (
+            ask_levels, bid_levels, mid_price
+        )
+
+    def active_symbols(self):
+        return ("DOGE_USDT",)
+
+    def candidate_snapshot(self, symbol):
+        return {
+            "symbol": symbol, "base": "DOGE", "quote": "USDT",
+            "observed_at": 995.0, "fetched_at": 1000.0, "ticker_age_seconds": 5.0,
+            "spread_bps": Decimal("20"), "quote_volume_24h": Decimal("50000"),
+            "bid_depth_quote": Decimal("10000"), "ask_depth_quote": Decimal("12000"),
+            "best_bid": Decimal("99"), "best_ask": Decimal("100"),
+            "mid_price": Decimal(self.mid_price),
+            "bid_levels": tuple(self.bid_levels),
+            "ask_levels": tuple(self.ask_levels),
+            "recent_trades": (), "candles_by_timeframe": {}, "depth_levels": 10,
+            "execution_mode": "paper_only", "order_authorized": False,
+        }
+
+
+def _clear_contract_provider(snapshot):
+    return {
+        "risk_status": "clear", "bitpin_currency_code": snapshot["base"],
+        "network_code": "dogecoin", "network_name": "Dogecoin", "chain_id": "1",
+        "contract_address": "0xabcdef1234567890",
+        "official_source_url": "https://example.org/official",
+        "explorer_verification_url": "https://example.org/explorer",
+        "bitpin_network_source_url": "https://example.org/bitpin-network",
+        "source_type": "bitpin_official_network_mapping",
+        "bitpin_network_confirmed": True, "explorer_verified": True,
+        "evidence_timestamp": 995,
+    }
+
+
+def _clean_token_provider(snapshot):
+    return {
+        "token_code": snapshot["base"], "source_verified": True,
+        "source_url": "https://example.org/token-evidence",
+        "evidence_timestamp": 995, "mint_authority": False,
+        "freeze_authority": False, "blacklist_control": False,
+        "pause_control": False, "upgradeable": False, "owner_control": False,
+        "top_holder_pct": 1, "top10_holder_pct": 10,
+    }
+
+
+def _eligible_baseline_report(market_data, **kwargs):
+    """Run a cycle whose screening gate is genuinely paper-eligible.
+
+    RSS headline coverage is `unknown` by design and can never clear a candidate
+    (audit G4), so only that single news veto is neutralised to reach an eligible
+    baseline. Every other gate — including contract and token verification — stays real.
+    """
+    with mock.patch.object(
+        research_module, "apply_rss_only_news_risk",
+        lambda screening, news_risk: screening,
+    ):
+        return MemecoinResearchCycle(
+            market_data, FakeRSS(), clock=lambda: 1000,
+            contract_risk_provider=_clear_contract_provider,
+            contract_evidence_verifier=lambda evidence, snapshot: True,
+            token_risk_provider=_clean_token_provider,
+            token_risk_verifier=lambda item: True,
+            **kwargs
+        ).run()
+
+
+class ExecutionFeasibilityIntegrationTests(unittest.TestCase):
+    def test_notional_is_not_simulated_when_unset(self):
+        report = MemecoinResearchCycle(
+            LevelSnapshotMarketData(), FakeRSS(), clock=lambda: 1000
+        ).run()
+        for row in report.candidates:
+            result = row["execution_feasibility"]
+            self.assertEqual(result["status"], "not_simulated")
+            self.assertIsNone(result["target_notional_quote"])
+            self.assertEqual(result["execution_mode"], "paper_only")
+            self.assertFalse(result["order_authorized"])
+
+    def test_notional_produces_descriptive_round_trip_cost(self):
+        report = MemecoinResearchCycle(
+            LevelSnapshotMarketData(), FakeRSS(), clock=lambda: 1000,
+            execution_notional_quote="50",
+        ).run()
+        row = report.candidates[0]
+        result = row["execution_feasibility"]
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["target_notional_quote"], Decimal("50"))
+        self.assertEqual(result["spent_quote"], Decimal("50"))
+        self.assertGreater(result["total_round_trip_cost_bps"], 0)
+        self.assertIsNotNone(result["entry_vwap"])
+        self.assertIsNotNone(result["exit_vwap"])
+        payload = research_cli.json.dumps(
+            asdict(report), ensure_ascii=False, default=str
+        )
+        decoded = research_cli.json.loads(payload)
+        self.assertEqual(decoded["candidates"][0]["execution_feasibility"]["status"], "ok")
+        self.assertFalse(decoded["candidates"][0]["execution_feasibility"]["order_authorized"])
+
+    def test_notional_and_depth_never_change_paper_eligibility(self):
+        baseline = _eligible_baseline_report(LevelSnapshotMarketData())
+        baseline_row = baseline.candidates[0]
+        self.assertTrue(baseline_row["screening"].eligible_for_paper)
+        baseline_screen = baseline_row["screening"]
+
+        variants = {
+            "small_notional": (LevelSnapshotMarketData(), "10"),
+            "target_notional": (LevelSnapshotMarketData(), "50"),
+            "depth_limited": (LevelSnapshotMarketData(), "100000"),
+            "thin_entry_book": (
+                LevelSnapshotMarketData(ask_levels=(("100", "0.25"),)), "50"
+            ),
+            "thin_exit_book": (
+                LevelSnapshotMarketData(bid_levels=(("99", "0.25"),)), "50"
+            ),
+        }
+        statuses = set()
+        for label, (market_data, notional) in variants.items():
+            with self.subTest(label=label):
+                report = _eligible_baseline_report(
+                    market_data, execution_notional_quote=notional
+                )
+                row = report.candidates[0]
+                statuses.add(row["execution_feasibility"]["status"])
+                self.assertEqual(row["screening"], baseline_screen)
+                self.assertIs(row["screening"].eligible_for_paper, True)
+                self.assertIs(row["screening"].order_authorized, False)
+                self.assertEqual(report.eligible_for_paper_count, 1)
+                self.assertFalse(report.order_authorized)
+                self.assertEqual(report.paper_candidate_shortlist,
+                                 baseline.paper_candidate_shortlist)
+        # The sweep must actually reach different feasibility outcomes, otherwise
+        # the invariance claim above would be vacuous.
+        self.assertIn("ok", statuses)
+        self.assertIn("insufficient_depth", statuses)
+
+    def test_malformed_snapshot_levels_fail_closed_without_touching_eligibility(self):
+        baseline = _eligible_baseline_report(LevelSnapshotMarketData())
+        report = _eligible_baseline_report(
+            LevelSnapshotMarketData(ask_levels=(("100",),)),
+            execution_notional_quote="50",
+        )
+        result = report.candidates[0]["execution_feasibility"]
+        self.assertEqual(result["status"], "invalid_book")
+        self.assertIsNone(result["total_round_trip_cost_bps"])
+        self.assertEqual(report.candidates[0]["screening"],
+                         baseline.candidates[0]["screening"])
+
+    def test_missing_levels_in_a_minimal_snapshot_fail_closed(self):
+        report = MemecoinResearchCycle(
+            FakeMarketData(), FakeRSS(), clock=lambda: 1000,
+            execution_notional_quote="25",
+        ).run()
+        for row in report.candidates:
+            self.assertEqual(row["execution_feasibility"]["status"], "invalid_book")
+            self.assertFalse(row["screening"].order_authorized)
+
+    def test_execution_notional_configuration_accepts_only_str_or_decimal(self):
+        for value in (50.0, 50, True, "0", "-1", "NaN", "inf", ""):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    MemecoinResearchCycle(
+                        LevelSnapshotMarketData(), FakeRSS(), clock=lambda: 1000,
+                        execution_notional_quote=value,
+                    )
+        for value, expected in (("50", Decimal("50")), (Decimal("2.5"), Decimal("2.5"))):
+            with self.subTest(value=value):
+                cycle = MemecoinResearchCycle(
+                    LevelSnapshotMarketData(), FakeRSS(), clock=lambda: 1000,
+                    execution_notional_quote=value,
+                )
+                self.assertEqual(cycle.execution_notional_quote, expected)
 
 
 if __name__ == "__main__":

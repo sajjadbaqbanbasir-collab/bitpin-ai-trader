@@ -17,6 +17,9 @@ from .market_integrity import analyze_market_integrity
 from .candle_analysis import analyze_multi_timeframe_candles
 from .contract_evidence import is_verified_bitpin_contract_evidence
 from .token_risk import assess_token_risk
+from .execution_feasibility import (
+    not_simulated_feasibility, parse_notional, simulate_round_trip,
+)
 
 
 @dataclass(frozen=True)
@@ -211,7 +214,8 @@ class MemecoinResearchCycle:
                  quote_assets=("USDT",), screening_config=None,
                  contract_risk_provider=None, max_symbols=None, candidate_bases=None,
                  contract_evidence_verifier=None, token_risk_provider=None,
-                 token_risk_verifier=None, rotation_interval_seconds=None):
+                 token_risk_verifier=None, rotation_interval_seconds=None,
+                 execution_notional_quote=None):
         if market_data is None or rss_researcher is None:
             raise ValueError("market_data and rss_researcher are required")
         if (not isinstance(quote_assets, (list, tuple, set, frozenset))
@@ -253,6 +257,16 @@ class MemecoinResearchCycle:
             self.candidate_bases = tuple(dict.fromkeys(x.strip().upper() for x in candidate_bases))
         else:
             self.candidate_bases = None
+        if execution_notional_quote is None:
+            self.execution_notional_quote = None
+        else:
+            # Paper-only feasibility input: str/Decimal only, never a binary float.
+            notional = parse_notional(execution_notional_quote)
+            if notional is None:
+                raise ValueError(
+                    "execution_notional_quote must be a positive finite str/Decimal value"
+                )
+            self.execution_notional_quote = notional
 
     def _contract_risk(self, snapshot, now_ts):
         if self.contract_risk_provider is None:
@@ -415,6 +429,15 @@ class MemecoinResearchCycle:
                     snapshot.get("ask_levels", ()),
                     screen_now,
                 )
+                # Descriptive paper-only cost model over the collected snapshot. It is
+                # computed after the screening gate and never feeds back into it.
+                if self.execution_notional_quote is None:
+                    execution_feasibility = not_simulated_feasibility()
+                else:
+                    execution_feasibility = simulate_round_trip(
+                        snapshot, self.execution_notional_quote, screen_now,
+                        max_age_seconds=self.screening_config.max_data_age_seconds,
+                    )
                 public_snapshot = {
                     key: value for key, value in snapshot.items()
                     if key not in ("recent_trades", "bid_levels", "ask_levels",
@@ -434,6 +457,7 @@ class MemecoinResearchCycle:
                     "screening": screened,
                     "news_risk": news_risk,
                     "market_integrity": integrity,
+                    "execution_feasibility": execution_feasibility,
                     "technical_analysis": technical,
                     # Surface the new diagnostics in the candidate report so downstream
                     # dashboards need not reinterpret raw indicator fields. These are
