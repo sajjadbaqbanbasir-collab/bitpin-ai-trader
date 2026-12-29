@@ -22,7 +22,7 @@ def candle(ts, close):
 class ForecastGovernanceTests(unittest.TestCase):
     def setUp(self):
         self.records = [record(i) for i in range(20)]
-        self.candles = {"DOGE_USDT": [candle(1020 + i * 60, 101 + i)
+        self.candles = {"DOGE_USDT": [candle(1020 + i * 60, 101 + i if i < 3 else 90)
                                       for i in range(20)]}
 
     def test_equal_windows_have_zero_deltas_and_never_promote(self):
@@ -32,9 +32,9 @@ class ForecastGovernanceTests(unittest.TestCase):
         self.assertEqual(promotion_gate(result)["status"], "not_promoted")
 
     def test_later_window_can_report_degradation(self):
-        result = compare_windows(self.records, self.candles, 1500, 100000)
+        result = compare_windows(self.records, self.candles, 1200, 3000, min_sample=3)
         self.assertEqual(result["status"], "compared")
-        self.assertLess(result["deltas"]["coverage"], 0)
+        self.assertLess(result["deltas"]["hit_rate"], 0)
 
     def test_insufficient_earlier_window_refuses_comparison(self):
         result = compare_windows(self.records, self.candles, 1100, 100000)
