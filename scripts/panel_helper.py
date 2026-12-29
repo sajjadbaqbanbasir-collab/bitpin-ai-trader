@@ -28,8 +28,9 @@ side is not trusted). What they may touch:
   owner typed in the panel;
 * v3.8.2 panel_cert: the panel's certificate and its renewal timer, read only (the Cloudflare token of
   'bitpin-bot panel-cert' is never read);
-* research: five fixed public collector snapshots and packaged aggregate research results only,
-  bounded regular files without symlinks, no arguments and no network or execution calls.
+* research: six fixed public snapshots (including the stored memecoin research snapshot) and
+  packaged aggregate research results only, bounded regular files without symlinks, no
+  arguments and no network or execution calls.
 
 Every command is logged to the journal (its name and result, never an argument value). Changes and
 panel logins are relayed to the Telegram notifier as small JSON files in its state directory

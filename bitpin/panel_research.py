@@ -8,19 +8,32 @@ import html
 import json
 import math
 import os
+import re
 import stat
 from datetime import datetime, timezone
 
 from .panel_i18n import Text, tr
 from .personal_wallets import WALLETS
+from .research_snapshot import COMPLETED_REPORT_STATUSES
+from .research_snapshot import SCHEMA_VERSION as RESEARCH_SNAPSHOT_SCHEMA_VERSION
 
 MAX_BYTES = 2 * 1024 * 1024
+RESEARCH_SNAPSHOT_MAX_AGE = 12 * 3600
+MAX_RESEARCH_CANDIDATES_SHOWN = 20
+MAX_RESEARCH_SHORTLIST_SHOWN = 10
+MAX_RESEARCH_REASONS_SHOWN = 8
+MAX_REASON_HISTOGRAM_SHOWN = 16
+_MAX_SYMBOL = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,39}$')
+_IDENTIFIER = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.:+/@-]{0,79}$')
+_REASON = re.compile(r'^[a-z][a-z0-9_]{0,63}$')
+_CONTROL = re.compile(r'[\x00-\x1f\x7f]')
 PUBLIC_PATHS = {
     'flow': '/var/lib/bitpin-flow-public/snapshot.json',
     'defi': '/var/lib/bitpin-defi-shadow/defi-daily.json',
     'whale': '/var/lib/bitpin-whale-shadow/whale-shadow.json',
     'personal_whale': '/var/lib/bitpin-personal-whale-shadow/personal-whale-shadow.json',
     'strategy': '/var/lib/bitpin-strategy-shadow/strategy-shadow.json',
+    'memecoin_research': '/var/lib/bitpin-memecoin-research/research.json',
 }
 LIVE_STATUS_PATH = '/var/lib/bitpin-bot/live-evidence-status.json'
 PAPER_REPLAY_REPORT_PATH = '/var/lib/bitpin-bot/paper-portfolio-replay-report.json'
@@ -73,6 +86,7 @@ NAMES = {
     'whale': Text('آدرس‌های امانی بیت‌کوین', 'BTC custody addresses'),
     'personal_whale': Text('آدرس‌های اتریوم منتسب به افراد', 'Publicly attributed ETH addresses'),
     'strategy': Text('آرشیو شواهد', 'Evidence archive'),
+    'memecoin_research': Text('اسنپ‌شات پژوهش میم‌کوین', 'Memecoin research snapshot'),
     'technical': Text('قیمت و روند', 'Price and trend'),
     'macro': Text('شرایط کلان و دیفای', 'Macro and DeFi conditions'),
     'news': Text('اخبار', 'News'),
@@ -91,6 +105,7 @@ STATES = {
     'partial': Text('پوشش ناقص', 'Partial coverage'), 'error': Text('خطای منبع', 'Source error'),
     'disagreement': Text('عدم توافق منابع', 'Provider disagreement'),
     'collecting': Text('در حال دریافت', 'Collecting'), 'cooldown': Text('انتظار برای منبع', 'Provider cooldown'),
+    'accepted': Text('پذیرفته‌شدهٔ پژوهشی، نه مجوز', 'Accepted research evidence, not an authorization'),
     'unknown': Text('نامشخص', 'Unknown'),
 }
 
@@ -234,15 +249,149 @@ def _evaluation(doc):
     return result
 
 
+def _safe_token(value, pattern):
+    return value if isinstance(value, str) and pattern.match(value) else None
+
+
+def _safe_text(value, limit=100):
+    text = _text(value, limit)
+    return '' if _CONTROL.search(text) else text
+
+
+def _snapshot_universe(value):
+    value = _obj(value)
+    universe = {key: _int(value.get(key)) for key in (
+        'active_symbol_count', 'catalogue_symbol_count', 'scanned_symbol_count',
+        'unscanned_symbol_count', 'screened_count', 'eligible_for_paper_count',
+        'rejected_count', 'error_count')}
+    universe['scan_coverage_pct'] = _num(value.get('scan_coverage_pct'))
+    return universe
+
+
+def _snapshot_candidates(value):
+    rows = value if isinstance(value, list) else []
+    projected, skipped = [], 0
+    for row in rows:
+        if not isinstance(row, dict) or _safe_token(row.get('symbol'), _MAX_SYMBOL) is None:
+            skipped += 1
+            continue
+        raw_reasons = row.get('rejection_reasons')
+        reasons = []
+        if isinstance(raw_reasons, list):
+            reasons = [reason for reason in (_safe_token(item, _REASON) for item in raw_reasons)
+                       if reason is not None][:MAX_RESEARCH_REASONS_SHOWN]
+        projected.append({'symbol': row['symbol'],
+                          'screening_status': _safe_text(row.get('screening_status'), 64),
+                          'eligible_for_paper': row.get('eligible_for_paper') is True,
+                          'screening_score': _int(row.get('screening_score')),
+                          'research_priority_rank': _int(row.get('research_priority_rank'), True),
+                          'rejection_reasons': reasons})
+    return projected, skipped
+
+
+def _snapshot_shortlist(value):
+    rows = value if isinstance(value, list) else []
+    projected, skipped = [], 0
+    for row in rows:
+        if not isinstance(row, dict) or _safe_token(row.get('symbol'), _MAX_SYMBOL) is None:
+            skipped += 1
+            continue
+        projected.append({'symbol': row['symbol'],
+                          'research_priority_rank': _int(row.get('research_priority_rank'), True),
+                          'technical_score': _num(row.get('technical_score')),
+                          'data_coverage_pct': _num(row.get('data_coverage_pct')),
+                          'paper_eligible': row.get('paper_eligible') is True})
+    return projected, skipped
+
+
+def _snapshot_reason_counts(value):
+    rows = []
+    for key, count in _obj(value).items():
+        reason, number = _safe_token(key, _REASON), _int(count)
+        if reason is not None and number is not None:
+            rows.append((reason, number))
+    rows.sort(key=lambda item: (-item[1], item[0]))
+    return dict(rows[:MAX_REASON_HISTOGRAM_SHOWN]), len(rows) > MAX_REASON_HISTOGRAM_SHOWN
+
+
+def _snapshot_journal(value):
+    value = _obj(value)
+    if not value or value.get('execution_mode') != 'paper_only' or value.get('order_authorized') is not False:
+        return None
+    return {'status': _safe_text(value.get('status'), 64),
+            'run_id': _safe_token(value.get('run_id'), _IDENTIFIER) or '',
+            'horizon_seconds': _int(value.get('horizon_seconds')),
+            'issued_count': _int(value.get('issued_count')),
+            'not_issued_count': _int(value.get('not_issued_count')),
+            'appended_count': _int(value.get('appended_count')),
+            'duplicate_count': _int(value.get('duplicate_count')),
+            'write_error_count': _int(value.get('write_error_count'))}
+
+
+def _research_snapshot(doc, read_status, now):
+    """Validate a stored research snapshot and project it through an allowlist.
+
+    Acceptance is fail-closed. A missing file stays ``missing`` and is never
+    rendered as "no candidates"; an accepted snapshot is never rendered green
+    and never authorizes an order.
+    """
+    snapshot = {'status': 'invalid', 'generated_at': _num(doc.get('generated_at')),
+                'universe': {}, 'candidates': [], 'shortlist': [],
+                'candidates_truncated': False, 'shortlist_truncated': False,
+                'skipped_candidate_count': 0, 'skipped_shortlist_count': 0,
+                'rejection_reason_counts': {}, 'reasons_truncated': False,
+                'forecast_journal': None}
+    if read_status != 'ok':
+        snapshot['status'] = read_status
+        return snapshot
+    if (_int(doc.get('schema_version')) != RESEARCH_SNAPSHOT_SCHEMA_VERSION or
+            doc.get('execution_mode') != 'paper_only' or
+            doc.get('order_authorized') is not False or
+            not isinstance(doc.get('status'), str) or
+            doc.get('status') not in COMPLETED_REPORT_STATUSES):
+        return snapshot
+    if not _fresh(snapshot['generated_at'], now, RESEARCH_SNAPSHOT_MAX_AGE):
+        snapshot['status'] = 'stale'
+        return snapshot
+    candidates, skipped_candidates = _snapshot_candidates(doc.get('screened_candidates'))
+    shortlist, skipped_shortlist = _snapshot_shortlist(doc.get('shortlist'))
+    reasons, reasons_truncated = _snapshot_reason_counts(doc.get('rejection_reason_counts'))
+    snapshot.update({
+        'status': 'accepted',
+        'universe': _snapshot_universe(doc.get('universe')),
+        'candidates': candidates[:MAX_RESEARCH_CANDIDATES_SHOWN],
+        'shortlist': shortlist[:MAX_RESEARCH_SHORTLIST_SHOWN],
+        'candidates_truncated': doc.get('screened_candidates_truncated') is True or
+                                len(candidates) > MAX_RESEARCH_CANDIDATES_SHOWN,
+        'shortlist_truncated': doc.get('shortlist_truncated') is True or
+                               len(shortlist) > MAX_RESEARCH_SHORTLIST_SHOWN,
+        'skipped_candidate_count': skipped_candidates,
+        'skipped_shortlist_count': skipped_shortlist,
+        'rejection_reason_counts': reasons,
+        'reasons_truncated': reasons_truncated,
+        'forecast_journal': _snapshot_journal(doc.get('forecast_journal')),
+    })
+    return snapshot
+
+
 def collect(app_dir, now):
-    """Five public snapshots, sanitized delivery receipt, and installed results."""
+    """Six public snapshots, sanitized delivery receipt, and installed results."""
     from .live_evidence import read_delivery_status
     result = {'generated_at': now, 'sources': {}, 'flow': [], 'defi': [], 'wallets': [], 'btc_wallets': [],
               'weights': {}, 'receipt_count': None, 'live_delivery': read_delivery_status(LIVE_STATUS_PATH, now),
-              'paper_replay': _paper_replay(PAPER_REPLAY_REPORT_PATH)}
+              'paper_replay': _paper_replay(PAPER_REPLAY_REPORT_PATH),
+              'research_snapshot': {'status': 'missing'}}
     docs = {}
     for key, path in PUBLIC_PATHS.items():
         doc, read_status = _read(path)
+        if key == 'memecoin_research':
+            snapshot = _research_snapshot(doc, read_status, now)
+            result['research_snapshot'] = snapshot
+            result['sources'][key] = {'status': snapshot['status'],
+                                      'generated_at': snapshot.get('generated_at'),
+                                      'received_at': None}
+            docs[key] = doc
+            continue
         status = _state(doc, read_status, now, 900 if key == 'flow' else 9000,
                         receipt=key in ('whale', 'personal_whale'))
         if status == 'ok' and ((key == 'flow' and not isinstance(doc.get('markets'), dict)) or
@@ -442,6 +591,93 @@ def _delivery(value):
            'A returned response does not prove the model acted on the facts or earned a profit. Missing delivery records do not establish that settings are off.'))
 
 
+def _snapshot_detail(snapshot):
+    status = snapshot.get('status')
+    if status == 'missing':
+        return '<p class="research-empty">%s</p>' % _t(
+            'در مسیر ثابت پنل هیچ اسنپ‌شات پژوهشی پیدا نشد. نبود فایل به معنی «هیچ کاندیدی نیست» یا عملکرد صفر نیست؛ یعنی تولیدکنندهٔ تحقیق هنوز این فایل را نساخته است.',
+            'No research snapshot was found at the fixed panel path. Missing is not "no candidates" and not zero performance; it means no producer has written the file yet.')
+    if status == 'stale':
+        return '<p class="research-empty">%s</p>' % _t(
+            'فایل وجود دارد اما زمان ساخت آن بیرون از پنجرهٔ ۱۲ ساعته است؛ اعداد آن شاهد تازه‌ای برای تصمیم نیست.',
+            'The file exists but its generated_at is outside the 12-hour window; its numbers are not fresh evidence.')
+    if status == 'invalid':
+        return '<p class="research-empty">%s</p>' % _t(
+            'فایل وجود دارد اما اعتبارسنجی پنل را رد نکرد. فقط schema_version=1، execution_mode=paper_only، order_authorized=false و وضعیت تکمیل‌شده پذیرفته می‌شود.',
+            'The file exists but failed panel validation. Only schema_version 1, execution_mode paper_only, order_authorized false and a completed status are accepted.')
+    return '<p class="research-empty">%s</p>' % _t(
+        'وضعیت اسنپ‌شات نامشخص است؛ هیچ عددی از آن نمایش داده نمی‌شود.',
+        'Snapshot status is unknown; none of its numbers are shown.')
+
+
+def _research_snapshot_section(snapshot):
+    snapshot = _obj(snapshot)
+    status = snapshot.get('status') if snapshot.get('status') in STATES else 'unknown'
+    inner = [_snapshot_detail(snapshot)]
+    if status == 'accepted':
+        universe = _obj(snapshot.get('universe'))
+        journal = _obj(snapshot.get('forecast_journal'))
+        meta = ('<div class="research-result-meta"><span>%s: %s</span><span>%s: %s</span><span>%s: %s</span>'
+                '<span>%s: %s</span><span>%s: %s</span></div>') % (
+            _t('زمان ساخت', 'Generated'), _stamp(snapshot.get('generated_at')),
+            _t('نمادهای کاتالوگ', 'Catalogue symbols'), _number(universe.get('catalogue_symbol_count'), 0),
+            _t('اسکن‌شده', 'Scanned'), _number(universe.get('scanned_symbol_count'), 0),
+            _t('ردشده', 'Rejected'), _number(universe.get('rejected_count'), 0),
+            _t('واجد شرایط paper', 'Paper-eligible'), _number(universe.get('eligible_for_paper_count'), 0))
+        if journal:
+            meta += '<p>%s: %s · %s: %s · %s: %s · %s: %s</p>' % (
+                _t('پیش‌بینی صادرشده', 'Forecasts issued'), _number(journal.get('issued_count'), 0),
+                _t('صادرنشده', 'Not issued'), _number(journal.get('not_issued_count'), 0),
+                _t('تکراری', 'Duplicates'), _number(journal.get('duplicate_count'), 0),
+                _t('خطای نوشتن', 'Write errors'), _number(journal.get('write_error_count'), 0))
+        reason_rows = [[_e(reason), _number(count, 0)]
+                       for reason, count in _obj(snapshot.get('rejection_reason_counts')).items()]
+        histogram = _table([_t('دلیل رد', 'Rejection reason'), _t('تعداد', 'Count')], reason_rows) if reason_rows else (
+            '<p class="research-empty">%s</p>' % _t('هیچ دلیلی برای رد ثبت نشده است.', 'No rejection reason was recorded.'))
+        shortlist_rows = []
+        for row in snapshot.get('shortlist', []):
+            shortlist_rows.append(['<bdi dir="ltr">%s</bdi>' % _e(row.get('symbol', '')),
+                                   _number(row.get('research_priority_rank'), 0),
+                                   _number(row.get('technical_score'), 3),
+                                   _number(row.get('data_coverage_pct'), 1, '%'),
+                                   _t('بله', 'Yes') if row.get('paper_eligible') else _t('خیر', 'No')])
+        shortlist = _table([_t('نماد', 'Symbol'), _t('رتبه', 'Rank'), _t('امتیاز فنی', 'Technical score'),
+                            _t('پوشش داده', 'Data coverage'), _t('واجد شرایط paper', 'Paper-eligible')],
+                           shortlist_rows) if shortlist_rows else (
+            '<p class="research-empty">%s</p>' % _t('فهرست کوتاه معتبری ثبت نشده است.', 'No valid shortlist was recorded.'))
+        candidate_rows = []
+        for row in snapshot.get('candidates', []):
+            candidate_rows.append(['<bdi dir="ltr">%s</bdi>' % _e(row.get('symbol', '')),
+                                   _e(row.get('screening_status', '')),
+                                   _number(row.get('screening_score'), 0),
+                                   _number(row.get('research_priority_rank'), 0),
+                                   ' '.join('<bdi dir="ltr">%s</bdi>' % _e(reason)
+                                            for reason in row.get('rejection_reasons', []))])
+        candidates = _table([_t('نماد', 'Symbol'), _t('وضعیت غربالگری', 'Screening status'),
+                             _t('امتیاز', 'Score'), _t('رتبه', 'Rank'), _t('دلایل رد', 'Rejection reasons')],
+                            candidate_rows) if candidate_rows else (
+            '<p class="research-empty">%s</p>' % _t(
+                'کاندید معتبری در اسنپ‌شات نیست؛ این با «هیچ کاندیدی وجود ندارد» یکی نیست.',
+                'No valid candidate is stored; this is not the same as "no candidate exists".'))
+        notes = []
+        if snapshot.get('candidates_truncated') or snapshot.get('shortlist_truncated') or snapshot.get('reasons_truncated'):
+            notes.append(_t('برخی ردیف‌ها برای اندازهٔ صفحه کوتاه شده‌اند.', 'Some rows were truncated to bound the page.'))
+        if snapshot.get('skipped_candidate_count') or snapshot.get('skipped_shortlist_count'):
+            notes.append(_t('ردیف‌های دارای نماد یا متن نامعتبر کنار گذاشته شدند.', 'Rows with an invalid symbol or text were dropped.'))
+        inner.append(meta + '<div class="research-snapshot-grid"><div><h3>%s</h3>%s</div><div><h3>%s</h3>%s</div></div>'
+                     '<h3>%s</h3>%s%s' % (
+            _t('تاریخچهٔ دلایل رد', 'Rejection reason histogram'), histogram,
+            _t('فهرست کوتاه', 'Shortlist'), shortlist,
+            _t('کاندیدهای غربال‌شده', 'Screened candidates'), candidates,
+            ''.join('<p>%s</p>' % note for note in notes)))
+    inner.append('<p class="research-caveat">%s</p>' % _t(
+        'این اسنپ‌شات فقط شواهد ذخیره‌شده را نشان می‌دهد: نه مجوز معامله، نه اثبات واجد شرایط بودن paper و نه ادعای دقت پیش‌بینی. این بخش فقط‌خواندنی است و هیچ کنترل سفارش یا فعال‌سازی ندارد.',
+        'This snapshot displays stored evidence only: not an order authorization, not proof of paper eligibility and not a forecast-accuracy claim. This view is read-only and has no order or activation control.'))
+    return ('<section class="research-section" id="research-memecoin-snapshot"><div class="research-heading">'
+            '<h2>%s</h2>%s</div>%s</section>') % (
+        _t('اسنپ‌شات پژوهش میم‌کوین', 'Memecoin research snapshot'), _badge(status), ''.join(inner))
+
+
 def render(data, currency='IRT', period='holdout'):
     """Authenticated panel content; all remote fields are escaped, no inline CSS/JS."""
     data = _obj(data)
@@ -459,6 +695,7 @@ def render(data, currency='IRT', period='holdout'):
         source_cards.append('<article class="research-source"><h3>%s</h3>%s<p>%s</p></article>' % (
             _label(key, NAMES), _badge(row.get('status', 'missing')), _stamp(row.get('generated_at'))))
     out.append('<div class="research-sources">%s</div>' % ''.join(source_cards))
+    out.append(_research_snapshot_section(data.get('research_snapshot')))
     out.append(_delivery(data.get('live_delivery')))
     weight_cards = []
     for key, cap in CAPS.items():
