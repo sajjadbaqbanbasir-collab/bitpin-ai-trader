@@ -56,6 +56,8 @@ class MemecoinResearchReport:
     unscanned_symbol_count: int = 0
     scan_coverage_pct: Optional[float] = None
     quote_scan_coverage: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    execution_notional_quote: Optional[str] = None
+    execution_feasibility_status_counts: Dict[str, int] = field(default_factory=dict)
     execution_mode: str = "paper_only"
     order_authorized: bool = False
 
@@ -533,6 +535,7 @@ class MemecoinResearchCycle:
         rejection_reason_counts = {}
         market_integrity_status_counts = {}
         technical_timeframe_status_counts = {}
+        execution_feasibility_status_counts = {}
         for row in results:
             for reason in getattr(row["screening"], "reasons", ()):
                 key = str(reason)
@@ -540,6 +543,12 @@ class MemecoinResearchCycle:
             integrity_status = str(row["market_integrity"].get("status", "unknown"))
             market_integrity_status_counts[integrity_status] = (
                 market_integrity_status_counts.get(integrity_status, 0) + 1
+            )
+            feasibility_status = str(
+                row["execution_feasibility"].get("status", "unknown")
+            )
+            execution_feasibility_status_counts[feasibility_status] = (
+                execution_feasibility_status_counts.get(feasibility_status, 0) + 1
             )
             timeframes = row["technical_analysis"].get("timeframes", {})
             if isinstance(timeframes, dict):
@@ -676,4 +685,9 @@ class MemecoinResearchCycle:
                 }
                 for quote, total in sorted(catalogue_by_quote.items())
             },
+            execution_notional_quote=(
+                str(self.execution_notional_quote)
+                if self.execution_notional_quote is not None else None
+            ),
+            execution_feasibility_status_counts=execution_feasibility_status_counts,
         )

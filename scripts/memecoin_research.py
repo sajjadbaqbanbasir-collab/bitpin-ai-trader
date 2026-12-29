@@ -19,6 +19,7 @@ from dataclasses import asdict
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from bitpin.api import BitpinClient  # noqa: E402
+from bitpin.execution_feasibility import parse_notional  # noqa: E402
 from bitpin.memecoin_market_data import BitpinReadOnlyMarketData  # noqa: E402
 from bitpin.memecoin_research import MemecoinResearchCycle  # noqa: E402
 from bitpin.news_rss_only import RSSOnlyResearcher  # noqa: E402
@@ -483,7 +484,7 @@ def collect_public_rest_poll(client, selected_symbols, rounds=PUBLIC_REST_POLL_R
 def build_report(client, rss_researcher, quote_assets=("USDT",), depth_levels=10, now=None,
                  max_symbols=12, candidate_bases=MEMECOIN_BASES,
                  trade_stream_provider=None, trade_rest_poll_provider=None,
-                 rotation_interval_seconds=None):
+                 rotation_interval_seconds=None, execution_notional_quote=None):
     """Build a report using injected public-data dependencies (no credentials)."""
     market_data = BitpinReadOnlyMarketData(
         client, depth_levels=depth_levels,
@@ -495,8 +496,24 @@ def build_report(client, rss_researcher, quote_assets=("USDT",), depth_levels=10
         market_data, rss_researcher, quote_assets=quote_assets,
         max_symbols=max_symbols, candidate_bases=candidate_bases,
         rotation_interval_seconds=rotation_interval_seconds,
+        execution_notional_quote=execution_notional_quote,
     )
     return cycle.run(now=now)
+
+
+def _notional_argument(value):
+    """argparse type: a positive finite decimal string, never a binary float."""
+    notional = parse_notional(value)
+    try:
+        representable = notional is not None and math.isfinite(float(notional))
+    except (OverflowError, ValueError):
+        representable = False
+    if not representable:
+        raise argparse.ArgumentTypeError(
+            "must be a positive finite decimal string such as 250000 or 5.5; "
+            "zero, negative, NaN, and non-numeric values are rejected"
+        )
+    return notional
 
 
 def _render_human_summary(payload):
@@ -533,6 +550,16 @@ def _render_human_summary(payload):
     symbols = shortlist.get("top_ranked_symbols", []) if isinstance(shortlist, dict) else []
     lines.append("  " + (", ".join(str(x) for x in symbols) if symbols else "none"))
     lines.append(f"Paper-eligible candidates: {payload.get('eligible_for_paper_count', 'unknown')}")
+    notional = payload.get("execution_notional_quote")
+    status_counts = payload.get("execution_feasibility_status_counts")
+    if isinstance(status_counts, dict) and status_counts:
+        rendered = ", ".join(
+            f"{status}={count}" for status, count in sorted(status_counts.items())
+        )
+        lines.append(
+            f"Execution feasibility (paper-only cost floor, not a return forecast): "
+            f"notional={notional or 'not configured'}; {rendered}"
+        )
     lines.append(
         "Note: selected scan coverage measures this run's bounded window; "
         "successful snapshots are counted separately."
@@ -552,6 +579,10 @@ def main(argv=None):
                         help="output format (default: json; text prints a concise human-readable summary)")
     parser.add_argument("--require-rss-proxy", action="store_true",
                         help="require RSS through KIMI_HTTPS_PROXY; fail closed if it is missing")
+    parser.add_argument("--execution-notional", type=_notional_argument, default=None,
+                        metavar="QUOTE_AMOUNT",
+                        help="quote notional for the paper-only round-trip cost floor; "
+                             "omit to record not_simulated")
     args = parser.parse_args(argv)
     if args.max_symbols < 1 or args.max_symbols > 100:
         parser.error("--max-symbols must be between 1 and 100")
@@ -588,6 +619,7 @@ def main(argv=None):
             trade_stream_provider=stream_provider,
             trade_rest_poll_provider=rest_poll_provider,
             rotation_interval_seconds=15 * 60,
+            execution_notional_quote=args.execution_notional,
         )
         payload = asdict(report)
         payload["collection_selection"] = {
@@ -612,6 +644,18 @@ def main(argv=None):
                 getattr(stream_provider, "selection_diagnostics", ())
             ),
             "rest_polling": getattr(rest_poll_provider, "diagnostics", None),
+        }
+        payload["execution_feasibility_config"] = {
+            "execution_notional_quote": (
+                str(args.execution_notional) if args.execution_notional is not None else None
+            ),
+            "configured_depth_levels": args.depth_levels,
+            "meaning": (
+                "descriptive paper-only round-trip cost floor over the visible book; "
+                "not a return forecast, trade signal, or order authorization"
+            ),
+            "execution_mode": "paper_only",
+            "order_authorized": False,
         }
         if args.format == "text":
             print(_render_human_summary(payload))

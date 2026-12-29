@@ -51,6 +51,8 @@ LIMITATIONS = (
     "no market impact beyond the visible levels is modelled",
     "liquidity is never inferred from base volume, candle volume, or trade samples",
     "an exit that reuses the same snapshot does not model intervening book changes",
+    "a partial fill can mean the snapshot was truncated at depth_levels, "
+    "not that the market itself was thin",
     "the result is descriptive paper-only research data, never an order instruction",
 )
 
@@ -152,8 +154,41 @@ def _monotonic(levels, descending):
     return all(left <= right for left, right in pairs)
 
 
+def _book_extent(snapshot):
+    """Visible book extent behind a result, computed without raising.
+
+    The recorded extent is the depth this model could actually see, so a later
+    reader can re-verify which levels produced a VWAP. `depth_levels` is the
+    adapter's per-side truncation bound, kept beside the counts so a partial
+    fill is never mistaken for proven market thinness.
+    """
+    if not isinstance(snapshot, dict):
+        return {"best_bid": None, "best_ask": None, "bid_level_count": None,
+                "ask_level_count": None, "depth_levels": None}
+
+    def top_of_side(key):
+        rows = snapshot.get(key)
+        if not isinstance(rows, (list, tuple)):
+            return None, None
+        top = None
+        for row in rows:
+            if isinstance(row, (list, tuple)) and len(row) >= 2:
+                top = _decimal(row[0])
+                break
+        return top, len(rows)
+
+    best_bid, bid_count = top_of_side("bid_levels")
+    best_ask, ask_count = top_of_side("ask_levels")
+    depth = snapshot.get("depth_levels")
+    if isinstance(depth, bool) or not isinstance(depth, int) or depth < 1:
+        depth = None
+    return {"best_bid": best_bid, "best_ask": best_ask,
+            "bid_level_count": bid_count, "ask_level_count": ask_count,
+            "depth_levels": depth}
+
+
 def _base_result(status, reason, snapshot, notional, mid, fee_rate, max_age):
-    return {
+    result = {
         "model_version": MODEL_VERSION,
         "status": status,
         "reason": reason,
@@ -186,6 +221,8 @@ def _base_result(status, reason, snapshot, notional, mid, fee_rate, max_age):
         "assumptions": ASSUMPTIONS,
         "limitations": LIMITATIONS,
     }
+    result.update(_book_extent(snapshot))
+    return result
 
 
 def not_simulated_feasibility():

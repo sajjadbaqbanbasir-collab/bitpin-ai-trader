@@ -219,6 +219,73 @@ class FailClosedStatusTests(unittest.TestCase):
                 self.assertIsNone(parse_notional(rejected))
 
 
+class BookExtentTests(unittest.TestCase):
+    """N11/N12: every result records the visible depth it could actually see."""
+
+    def test_ok_result_records_the_visible_book_extent(self):
+        result = simulate_round_trip(
+            _snapshot(depth_levels=10), "150", 1000)
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["best_bid"], Decimal("99"))
+        self.assertEqual(result["best_ask"], Decimal("100"))
+        self.assertEqual(result["bid_level_count"], 2)
+        self.assertEqual(result["ask_level_count"], 2)
+        self.assertEqual(result["depth_levels"], 10)
+        self.assertFalse(result["order_authorized"])
+
+    def test_extent_is_recorded_even_when_the_simulation_fails_closed(self):
+        stale = simulate_round_trip(_snapshot(observed_at=800.0), "150", 1000)
+        self.assertEqual(stale["status"], "stale_book")
+        self.assertEqual(stale["best_ask"], Decimal("100"))
+        self.assertEqual(stale["ask_level_count"], 2)
+        empty = simulate_round_trip(_snapshot(ask_levels=()), "150", 1000)
+        self.assertEqual(empty["status"], "empty_book")
+        self.assertEqual(empty["ask_level_count"], 0)
+        self.assertIsNone(empty["best_ask"])
+        not_simulated = not_simulated_feasibility()
+        self.assertIsNone(not_simulated["best_bid"])
+        self.assertIsNone(not_simulated["bid_level_count"])
+
+    def test_malformed_snapshots_report_unknown_extent_without_raising(self):
+        cases = {
+            "no_sides": ({"bid_levels": (), "ask_levels": ()}, 0, None),
+            "text_side": ({"bid_levels": "99x1"}, 2, Decimal("100")),
+            "none_side": ({"ask_levels": None}, None, None),
+            "non_numeric_top": ({"ask_levels": (("abc", "1"),)}, 1, None),
+            "depth_bool": ({"depth_levels": True}, 2, Decimal("100")),
+            "depth_zero": ({"depth_levels": 0}, 2, Decimal("100")),
+            "depth_text": ({"depth_levels": "10"}, 2, Decimal("100")),
+        }
+        for label, (overrides, ask_count, best_ask) in cases.items():
+            with self.subTest(label=label):
+                result = simulate_round_trip(_snapshot(**overrides), "150", 1000)
+                self.assertIn(result["status"],
+                              feasibility.FAIL_CLOSED_STATUSES | {"ok"})
+                self.assertEqual(result["ask_level_count"], ask_count)
+                self.assertEqual(result["best_ask"], best_ask)
+                self.assertIsNone(result["depth_levels"])
+        non_mapping = simulate_round_trip(["not", "a", "mapping"], "150", 1000)
+        self.assertEqual(non_mapping["status"], "invalid_book")
+        self.assertIsNone(non_mapping["best_bid"])
+
+    def test_extent_recording_does_not_change_any_derived_metric(self):
+        baseline = simulate_round_trip(_snapshot(), "150", 1000)
+        annotated = simulate_round_trip(
+            _snapshot(depth_levels=1, quote_volume_24h=Decimal("500")), "150", 1000)
+        for key in ("status", "filled_base", "spent_quote", "entry_vwap",
+                    "received_quote", "exit_vwap", "net_quote",
+                    "total_round_trip_cost_bps", "entry_levels_consumed",
+                    "exit_levels_consumed", "order_authorized"):
+            self.assertEqual(baseline[key], annotated[key], key)
+
+    def test_limitations_distinguish_truncated_depth_from_thin_market(self):
+        result = simulate_round_trip(_snapshot(), "150", 1000)
+        self.assertTrue(any(
+            "depth_levels" in text and "truncated" in text
+            for text in result["limitations"]
+        ))
+
+
 class OutputContractTests(unittest.TestCase):
     def test_never_uses_volume_or_trade_samples_as_liquidity(self):
         baseline = simulate_round_trip(_snapshot(), "150", 1000)

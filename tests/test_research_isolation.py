@@ -25,7 +25,7 @@ FORBIDDEN_MODULES = (
 RESEARCH_MODULES = (
     "memecoin_research", "memecoin_policy", "memecoin_market_data",
     "market_integrity", "candle_analysis", "news_risk", "token_risk",
-    "contract_evidence", "execution_feasibility",
+    "contract_evidence", "execution_feasibility", "research_forecast_journal",
 )
 
 ALLOWED_INTRA_PACKAGE_IMPORTS = {
@@ -41,6 +41,7 @@ ALLOWED_INTRA_PACKAGE_IMPORTS = {
     "token_risk": (),
     "contract_evidence": (),
     "execution_feasibility": (),
+    "research_forecast_journal": (),
 }
 
 

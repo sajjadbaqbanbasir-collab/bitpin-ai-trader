@@ -477,5 +477,157 @@ class MemecoinResearchCLITests(unittest.TestCase):
         self.assertIn("orders authorized: False", rendered)
         self.assertIn("BTC_IRT", rendered)
 
+
+class ExecutionNotionalOptionTests(unittest.TestCase):
+    """N10: the cost-floor input is explicit, validated, and cannot authorize orders."""
+
+    @mock.patch.dict(os.environ, {}, clear=True)
+    @mock.patch("scripts.memecoin_research.build_report")
+    @mock.patch("scripts.memecoin_research.create_public_market_client")
+    def test_cli_rejects_an_unusable_notional_before_any_market_call(
+            self, client_factory, report_factory):
+        for value in ("0", "-5", "nan", "inf", "Infinity", "abc", "", "1e999",
+                      "0.0", "  ", "1,5"):
+            with self.subTest(value=value):
+                with self.assertRaises(SystemExit) as raised:
+                    main(["--execution-notional", value])
+                self.assertEqual(raised.exception.code, 2)
+        client_factory.assert_not_called()
+        report_factory.assert_not_called()
+
+    @mock.patch.dict(os.environ, {}, clear=True)
+    @mock.patch("scripts.memecoin_research.print")
+    @mock.patch("scripts.memecoin_research.asdict", return_value={"status": "completed_with_candidates"})
+    @mock.patch("scripts.memecoin_research.build_report")
+    @mock.patch("scripts.memecoin_research.collect_public_rest_poll")
+    @mock.patch("scripts.memecoin_research.collect_public_trade_stream")
+    @mock.patch("scripts.memecoin_research.RSSOnlyResearcher")
+    @mock.patch("scripts.memecoin_research.create_public_market_client")
+    def test_cli_passes_a_decimal_notional_to_the_report_builder(
+            self, client_factory, rss_factory, stream_factory, poll_factory,
+            report_factory, asdict_mock, _print):
+        stream_factory.return_value = SimpleNamespace(
+            selected_symbols=("DOGE_USDT",), selection_diagnostics=()
+        )
+        poll_factory.return_value = SimpleNamespace(diagnostics={})
+        report_factory.return_value = SimpleNamespace(status="completed_with_candidates")
+        self.assertEqual(main(["--execution-notional", "250000.5"]), 0)
+        self.assertEqual(
+            report_factory.call_args.kwargs["execution_notional_quote"],
+            Decimal("250000.5"),
+        )
+        config = asdict_mock.return_value["execution_feasibility_config"]
+        self.assertEqual(config["execution_notional_quote"], "250000.5")
+        self.assertEqual(config["execution_mode"], "paper_only")
+        self.assertIs(config["order_authorized"], False)
+
+    @mock.patch.dict(os.environ, {}, clear=True)
+    @mock.patch("scripts.memecoin_research.print")
+    @mock.patch("scripts.memecoin_research.asdict", return_value={"status": "completed_with_candidates"})
+    @mock.patch("scripts.memecoin_research.build_report")
+    @mock.patch("scripts.memecoin_research.collect_public_rest_poll")
+    @mock.patch("scripts.memecoin_research.collect_public_trade_stream")
+    @mock.patch("scripts.memecoin_research.RSSOnlyResearcher")
+    @mock.patch("scripts.memecoin_research.create_public_market_client")
+    def test_cli_without_the_option_records_no_notional(
+            self, client_factory, rss_factory, stream_factory, poll_factory,
+            report_factory, asdict_mock, _print):
+        stream_factory.return_value = SimpleNamespace(
+            selected_symbols=("DOGE_USDT",), selection_diagnostics=()
+        )
+        poll_factory.return_value = SimpleNamespace(diagnostics={})
+        report_factory.return_value = SimpleNamespace(status="completed_with_candidates")
+        self.assertEqual(main([]), 0)
+        self.assertIsNone(
+            report_factory.call_args.kwargs["execution_notional_quote"]
+        )
+        self.assertIsNone(
+            asdict_mock.return_value["execution_feasibility_config"][
+                "execution_notional_quote"
+            ]
+        )
+
+    def test_build_report_with_a_notional_records_a_cost_floor_and_no_authorization(self):
+        report = build_report(PublicOnlyClient(), QuietRSS(), now=1000,
+                              execution_notional_quote="150")
+        row = report.candidates[0]
+        self.assertEqual(report.execution_notional_quote, "150")
+        self.assertNotEqual(row["execution_feasibility"]["status"], "not_simulated")
+        self.assertEqual(
+            report.execution_feasibility_status_counts,
+            {row["execution_feasibility"]["status"]: 1},
+        )
+        self.assertEqual(row["execution_feasibility"]["target_notional_quote"],
+                         Decimal("150"))
+        self.assertIs(row["execution_feasibility"]["order_authorized"], False)
+        self.assertEqual(report.execution_mode, "paper_only")
+        self.assertIs(report.order_authorized, False)
+        self.assertEqual(report.eligible_for_paper_count, 0)
+
+    def test_report_without_a_notional_stays_explicitly_not_simulated(self):
+        report = build_report(PublicOnlyClient(), QuietRSS(), now=1000)
+        self.assertIsNone(report.execution_notional_quote)
+        self.assertEqual(report.candidates[0]["execution_feasibility"]["status"],
+                         "not_simulated")
+        self.assertEqual(report.execution_feasibility_status_counts,
+                         {"not_simulated": 1})
+
+    def test_notional_and_depth_cannot_change_eligibility_or_the_shortlist(self):
+        class DeepBookClient(PublicOnlyClient):
+            def orderbook(self, symbol):
+                self.calls.append(("orderbook", symbol))
+                return {
+                    "bids": [["0.100", "1000"], ["0.099", "1000"], ["0.098", "1000"]],
+                    "asks": [["0.101", "1000"], ["0.102", "1000"], ["0.103", "1000"]],
+                }
+
+        reports = [
+            build_report(DeepBookClient(), QuietRSS(), now=1000),
+            build_report(DeepBookClient(), QuietRSS(), now=1000,
+                         execution_notional_quote="150"),
+            build_report(DeepBookClient(), QuietRSS(), now=1000,
+                         execution_notional_quote="250000", depth_levels=1),
+        ]
+        baseline = reports[0]
+        simulated = reports[1].candidates[0]["execution_feasibility"]
+        self.assertEqual(simulated["status"], "ok")
+        self.assertLess(simulated["net_quote"], 0)
+        for report in reports:
+            self.assertEqual(report.eligible_for_paper_count,
+                             baseline.eligible_for_paper_count)
+            self.assertEqual(report.rejected_count, baseline.rejected_count)
+            self.assertEqual(report.paper_candidate_shortlist,
+                             baseline.paper_candidate_shortlist)
+            self.assertIs(report.order_authorized, False)
+            for row, base_row in zip(report.candidates, baseline.candidates):
+                self.assertEqual(row["screening"].reasons, base_row["screening"].reasons)
+                self.assertEqual(row["screening"].eligible_for_paper,
+                                 base_row["screening"].eligible_for_paper)
+                self.assertEqual(row["research_priority_rank"],
+                                 base_row["research_priority_rank"])
+
+    def test_cycle_rejects_a_float_or_unusable_notional(self):
+        from bitpin.memecoin_research import MemecoinResearchCycle
+        from bitpin.memecoin_market_data import BitpinReadOnlyMarketData
+        market_data = BitpinReadOnlyMarketData(PublicOnlyClient())
+        for value in (150.0, 0, -1, "0", "nan", "", True):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    MemecoinResearchCycle(market_data, QuietRSS(),
+                                          execution_notional_quote=value)
+
+    def test_text_summary_reports_the_cost_floor_without_a_profit_claim(self):
+        from scripts.memecoin_research import _render_human_summary
+        rendered = _render_human_summary({
+            "status": "completed_with_candidates",
+            "execution_notional_quote": "150",
+            "execution_feasibility_status_counts": {"ok": 2, "not_simulated": 1},
+            "research_priority_summary": {"top_ranked_symbols": ["DOGE_USDT"]},
+        })
+        self.assertIn("not a return forecast", rendered)
+        self.assertIn("notional=150", rendered)
+        self.assertIn("ok=2", rendered)
+        self.assertIn("not_simulated=1", rendered)
+
 if __name__ == "__main__":
     unittest.main()
