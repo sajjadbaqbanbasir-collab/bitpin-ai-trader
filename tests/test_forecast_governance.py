@@ -39,7 +39,8 @@ class ForecastGovernanceTests(unittest.TestCase):
     def test_insufficient_earlier_window_refuses_comparison(self):
         result = compare_windows(self.records, self.candles, 1100, 100000)
         self.assertEqual(result["status"], "insufficient_sample")
-        self.assertEqual(result["deltas"]["hit_rate"], "unavailable")
+        for metric in ("hit_rate", "median_forward_return", "rank_statistic", "coverage"):
+            self.assertEqual(result["deltas"][metric], "unavailable", metric)
         self.assertEqual(promotion_gate(result)["status"], "insufficient_evidence")
 
     def test_insufficient_later_window_refuses_comparison(self):

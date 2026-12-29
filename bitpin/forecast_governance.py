@@ -63,7 +63,10 @@ def compare_windows(records, candles_by_symbol, earlier_at, later_at,
     deltas = {}
     for metric in METRICS:
         a, b = left[metric], right[metric]
-        deltas[metric] = (b - a) if a is not None and b is not None else "unavailable"
+        # Never publish partial deltas when either window is below the verdict
+        # threshold: doing so turns an explicitly insufficient sample into a
+        # misleading numeric comparison.
+        deltas[metric] = (b - a) if enough and a is not None and b is not None else "unavailable"
     return {
         "status": "compared" if enough else "insufficient_sample",
         "reason": "both_windows_meet_minimum" if enough else "one_or_both_windows_below_minimum",
