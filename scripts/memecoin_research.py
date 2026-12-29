@@ -2,9 +2,12 @@
 
 Usage: python scripts/memecoin_research.py [--quote IRT] [--quote USDT]
        [--max-symbols 100] [--depth-levels 10] [--require-rss-proxy]
+       [--journal PATH] [--forecast-horizon-seconds 900]
 This command scans active Bitpin markets across supported quote assets. It reads
 public market data and trusted RSS headlines only; it never loads credentials
-or imports an order/broker/runner path.
+or imports an order/broker/runner path. With ``--journal`` it also appends the
+deterministic research-baseline forecast for each candidate to a local JSONL
+evidence file; that file is research evidence, not an order authorization.
 """
 import argparse
 import json
@@ -23,6 +26,13 @@ from bitpin.execution_feasibility import parse_notional  # noqa: E402
 from bitpin.memecoin_market_data import BitpinReadOnlyMarketData  # noqa: E402
 from bitpin.memecoin_research import MemecoinResearchCycle  # noqa: E402
 from bitpin.news_rss_only import RSSOnlyResearcher  # noqa: E402
+from bitpin.research_forecast import (  # noqa: E402
+    DEFAULT_HORIZON_SECONDS, MAX_HORIZON_SECONDS, MIN_HORIZON_SECONDS,
+    emit_report_forecasts,
+)
+from bitpin.research_forecast_journal import (  # noqa: E402
+    ForecastJournalError, JsonlResearchForecastJournal,
+)
 
 
 MEMECOIN_BASES = ["DOGE","SHIB","PEPE","BONK","FLOKI","WIF","TURBO","POPCAT","BRETT","BOME","PNUT","PENGU","MEW","MOG","GOAT","FARTCOIN","BABYDOGE","DOGS","ELON","MEME","NOT","MOODENG","CHEEMS","CHILLGUY","PONKE","TOSHI","USELESS","MUBARAK","PIPPIN","NEIROCTO","BANANA","BROCCOLI","SPX","ACT","CATI","WHY"]
@@ -567,6 +577,40 @@ def _render_human_summary(payload):
     return "\n".join(lines)
 
 
+def _append_forecasts(payload, report, journal_path, horizon_seconds):
+    """Append research-baseline forecasts and surface failures on stderr.
+
+    Returns ``True`` when the journal could not be opened or a write failed, so the
+    caller can return a non-zero exit code while still emitting the report on stdout.
+    """
+    try:
+        journal = JsonlResearchForecastJournal(journal_path)
+        summary = emit_report_forecasts(report, horizon_seconds, journal)
+    except ForecastJournalError as exc:
+        print(
+            "forecast journal error: %s: %s" % (type(exc).__name__, exc),
+            file=sys.stderr,
+        )
+        payload["forecast_journal"] = {
+            "status": "write_failed",
+            "error": type(exc).__name__,
+            "execution_mode": "paper_only",
+            "order_authorized": False,
+            "meaning": (
+                "research baseline forecast evidence only; not a profit estimate, "
+                "trade signal, or order authorization"
+            ),
+        }
+        return True
+    payload["forecast_journal"] = summary
+    for failure in summary["write_errors"]:
+        print(
+            "forecast journal error: %s: %s" % (failure["error"], failure["symbol"]),
+            file=sys.stderr,
+        )
+    return summary["status"] != "ok"
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--quote", action="append", dest="quotes",
@@ -583,11 +627,25 @@ def main(argv=None):
                         metavar="QUOTE_AMOUNT",
                         help="quote notional for the paper-only round-trip cost floor; "
                              "omit to record not_simulated")
+    parser.add_argument("--journal", default=None, metavar="PATH",
+                        help="opt in to appending research-baseline forecasts to this "
+                             "local JSONL evidence file; omit to write nothing")
+    parser.add_argument("--forecast-horizon-seconds", type=int,
+                        default=DEFAULT_HORIZON_SECONDS, metavar="SECONDS",
+                        help="forecast horizon recorded in the journal "
+                             "(default: %d); requires --journal" % DEFAULT_HORIZON_SECONDS)
     args = parser.parse_args(argv)
     if args.max_symbols < 1 or args.max_symbols > 100:
         parser.error("--max-symbols must be between 1 and 100")
     if not 1 <= args.depth_levels <= 50:
         parser.error("--depth-levels must be between 1 and 50")
+    if args.journal is None and args.forecast_horizon_seconds != DEFAULT_HORIZON_SECONDS:
+        parser.error("--forecast-horizon-seconds requires --journal")
+    if not MIN_HORIZON_SECONDS <= args.forecast_horizon_seconds <= MAX_HORIZON_SECONDS:
+        parser.error(
+            "--forecast-horizon-seconds must be between %d and %d"
+            % (MIN_HORIZON_SECONDS, MAX_HORIZON_SECONDS)
+        )
 
     # Deliberately instantiate without api_key, secret_key, or state_dir.
     client = create_public_market_client()
@@ -657,10 +715,17 @@ def main(argv=None):
             "execution_mode": "paper_only",
             "order_authorized": False,
         }
+        journal_failed = False
+        if args.journal is not None:
+            journal_failed = _append_forecasts(
+                payload, report, args.journal, args.forecast_horizon_seconds
+            )
         if args.format == "text":
             print(_render_human_summary(payload))
         else:
             print(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
+        if journal_failed:
+            return 3
         return 0 if report.status == "completed_with_candidates" else 2
     except Exception as exc:
         # Keep network/provider details out of the report; no secrets are read here.
