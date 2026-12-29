@@ -1050,3 +1050,69 @@ provable 24h quote-turnover source) and G10 (owner records). `unknown` stays fai
 - Malformed complete lines and truncated final lines are reported by `inspect()`; appends refuse corrupt/truncated journals instead of silently dropping data. The owner must explicitly repair or archive the file.
 - Files are created with mode 0600; no absolute path is serialized. Journal size is bounded. This is a persistence primitive, not yet connected to `MemecoinResearchCycle` or the panel, and does not resolve forecast outcomes or calibrate strategy weights.
 - Added focused tests for provenance, idempotency, deterministic records, numeric validation, secret-field rejection, corruption/truncation, and paper-only invariants. CI evidence must be added after this commit's workflows complete.
+
+## Run 4b implementation — cost-floor observability (2026-12-29)
+
+Scope: Run 4b of §13.7 (N10/N11/N12). Paper-only research observability only. No
+exchange credential, authenticated endpoint, order path, deposit, withdrawal, transfer,
+or paid service was used or contacted. PR #1 stayed open and Draft; `main` was not
+touched.
+
+### What changed
+
+- `bitpin/execution_feasibility.py`: every result, including fail-closed ones, now records
+  the visible book extent it actually saw — `best_bid`, `best_ask`, `bid_level_count`,
+  `ask_level_count`, and the adapter's per-side `depth_levels` bound (N11). The extent is
+  derived from the same level rows the VWAP walked and never raises on a malformed
+  snapshot. `LIMITATIONS` now states that a partial fill can mean the snapshot was
+  truncated at `depth_levels` rather than that the market was thin (N12).
+- `bitpin/memecoin_research.py`: `MemecoinResearchReport` carries
+  `execution_notional_quote` and `execution_feasibility_status_counts`, so a reader can
+  see whether a simulation ran without inspecting every candidate (N10).
+- `scripts/memecoin_research.py`: opt-in `--execution-notional QUOTE_AMOUNT` validated by
+  `parse_notional` plus a float-representability check. Zero, negative, NaN, infinity,
+  empty, non-numeric, and out-of-range values exit 2 from argparse before any client is
+  constructed. The payload records `execution_feasibility_config` with
+  `execution_mode=paper_only` and `order_authorized=false`; the text summary shows the
+  cost floor and explicitly denies a return-forecast meaning.
+- `tests/test_research_isolation.py`: `research_forecast_journal` is now inside the
+  pinned research isolation allowlist with no intra-package imports (Run 4 criterion 7).
+
+### Acceptance criteria status
+
+| Criterion (§13.7 Run 4b) | Status | Evidence |
+|---|---|---|
+| Notional accepts positive `str`/`Decimal` only; float/zero/negative/NaN/non-numeric exits non-zero without simulating | Met | `ExecutionNotionalOptionTests.test_cli_rejects_an_unusable_notional_before_any_market_call`, `test_cycle_rejects_a_float_or_unusable_notional` |
+| Feasibility result records input book extent | Met | `BookExtentTests` (5 tests) |
+| A supplied notional yields a non-`not_simulated` status and cannot change eligibility | Met | `test_build_report_with_a_notional_records_a_cost_floor_and_no_authorization`, `test_notional_and_depth_cannot_change_eligibility_or_the_shortlist` |
+| `LIMITATIONS` keeps the cost-floor wording | Met | `test_limitations_distinguish_truncated_depth_from_thin_market` |
+| No new skip; full suite green | Met | local run below |
+
+### Test evidence (local, Python 3.13.15)
+
+```
+python -m unittest discover -s tests
+Ran 2887 tests in 128.702s
+OK (skipped=21)
+```
+
+Baseline before this run on `950c958`: `Ran 2874 tests`, `OK (skipped=21)`. This run adds
+13 tests (5 feasibility, 8 CLI). Skip census unchanged (21). CI evidence is added to the
+PR after the pushed commit's workflows complete.
+
+### Not claimed
+
+- No candidate becomes paper-eligible. The cost floor is a snapshot-level lower bound on
+  round-trip cost, never an expected return, and it is still not connected to any fill
+  simulator or ledger.
+- The scheduled workflow still calls the CLI without `--execution-notional`, so scheduled
+  artifacts keep reporting `not_simulated`. Choosing a per-quote notional (IRT and USDT
+  differ by orders of magnitude) is an owner policy decision, not an agent default.
+
+### Next task
+
+Run 5 (§13.7, P1, G2): resolve journal records against later public closes only, report
+`unresolved_missing_price`/`unresolved_stale` instead of dropping rows, publish hit rate,
+median forward return, rank statistic, sample counts and coverage, and refuse a verdict on
+a small sample. Blocked items G4/G6/G7/G10 are unchanged.
+
