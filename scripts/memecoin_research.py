@@ -42,6 +42,9 @@ from bitpin.research_forecast import (  # noqa: E402
 from bitpin.research_forecast_journal import (  # noqa: E402
     ForecastJournalError, JsonlResearchForecastJournal,
 )
+from bitpin.research_snapshot import (  # noqa: E402
+    SAVE_EXIT_CODE, ResearchSnapshotError, save_research_snapshot,
+)
 
 
 MEMECOIN_BASES = ["DOGE","SHIB","PEPE","BONK","FLOKI","WIF","TURBO","POPCAT","BRETT","BOME","PNUT","PENGU","MEW","MOG","GOAT","FARTCOIN","BABYDOGE","DOGS","ELON","MEME","NOT","MOODENG","CHEEMS","CHILLGUY","PONKE","TOSHI","USELESS","MUBARAK","PIPPIN","NEIROCTO","BANANA","BROCCOLI","SPX","ACT","CATI","WHY"]
@@ -775,6 +778,10 @@ def main(argv=None):
                         default=MIN_SAMPLE_FOR_VERDICT, metavar="N",
                         help="resolved forecasts required before any verdict "
                              "(default: %d)" % MIN_SAMPLE_FOR_VERDICT)
+    parser.add_argument("--save", default=None, metavar="PATH",
+                        help="atomically write a validated, paper-only research "
+                             "snapshot JSON to PATH after a completed report; "
+                             "omit to write nothing")
     args = parser.parse_args(argv)
     if args.max_symbols < 1 or args.max_symbols > 100:
         parser.error("--max-symbols must be between 1 and 100")
@@ -787,11 +794,15 @@ def main(argv=None):
             "--forecast-horizon-seconds must be between %d and %d"
             % (MIN_HORIZON_SECONDS, MAX_HORIZON_SECONDS)
         )
+    if args.save is not None and not args.save.strip():
+        parser.error("--save requires a non-empty path")
     if args.evaluate_journal is not None:
         if args.journal is not None:
             parser.error("--evaluate-journal cannot be combined with --journal")
         if args.execution_notional is not None:
             parser.error("--evaluate-journal cannot be combined with --execution-notional")
+        if args.save is not None:
+            parser.error("--evaluate-journal cannot be combined with --save")
         if not 1 <= args.evaluation_candle_limit <= 500:
             parser.error("--evaluation-candle-limit must be between 1 and 500")
         if not 1 <= args.evaluation_max_symbols <= MAX_EVALUATION_SYMBOLS:
@@ -892,6 +903,15 @@ def main(argv=None):
             print(_render_human_summary(payload))
         else:
             print(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
+        if args.save is not None:
+            try:
+                save_research_snapshot(payload, args.save)
+            except ResearchSnapshotError as exc:
+                print(
+                    "research snapshot error: %s: %s" % (exc.code, exc),
+                    file=sys.stderr,
+                )
+                return SAVE_EXIT_CODE
         if journal_failed:
             return 3
         return 0 if report.status == "completed_with_candidates" else 2

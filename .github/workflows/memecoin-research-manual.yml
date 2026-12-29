@@ -17,6 +17,16 @@ on:
       - "bitpin/news_*.py"
       - "bitpin/news.py"
       - "bitpin/pinned_https.py"
+      - "bitpin/research_snapshot.py"
+      - "bitpin/research_forecast.py"
+      - "bitpin/research_forecast_journal.py"
+      - "bitpin/forecast_evaluation.py"
+      - "bitpin/execution_feasibility.py"
+      - "bitpin/paper_fill_simulation.py"
+      - "bitpin/market_integrity.py"
+      - "bitpin/token_risk.py"
+      - "bitpin/contract_evidence.py"
+      - "scripts/paper_fill_sim.py"
 
 permissions:
   contents: read

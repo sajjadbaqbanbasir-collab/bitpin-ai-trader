@@ -4,7 +4,9 @@
 
 The Autonomous development supervisor workflow has been added to GitHub Actions.
 
-- Triggers: manual, changes to its own workflow/docs, and every 12 hours (`17 */12 * * *`, at 00:17 and 12:17 UTC).
+- Triggers: manual (`workflow_dispatch`) and pushes that touch its own workflow or this document on the permitted feature branch.
+- The `schedule` entry (`17 */12 * * *`) is present but **inert**: GitHub only runs schedule triggers from the default branch. While this workflow exists only on `feature/memecoin-intelligence-paper-first`, no 12-hour run occurs. Activation would require an owner-authorized default-branch copy; no agent may create or modify that copy.
+- The research workflow's `*/15` schedule is inert for the same reason. See `docs/AUDIT_2026-12-29_OPENHANDS.md` N24/N28.
 - Permissions: read-only (contents: read, pull-requests: read).
 - Fail-closed guardrails: PR #1 must remain open and Draft, target main, use the permitted feature branch, and match the current branch HEAD.
 - Validation: compileall and the complete standard-library test suite.
