@@ -3,11 +3,15 @@
 Usage: python scripts/memecoin_research.py [--quote IRT] [--quote USDT]
        [--max-symbols 100] [--depth-levels 10] [--require-rss-proxy]
        [--journal PATH] [--forecast-horizon-seconds 900]
+       [--evaluate-journal PATH]
 This command scans active Bitpin markets across supported quote assets. It reads
 public market data and trusted RSS headlines only; it never loads credentials
 or imports an order/broker/runner path. With ``--journal`` it also appends the
 deterministic research-baseline forecast for each candidate to a local JSONL
 evidence file; that file is research evidence, not an order authorization.
+With ``--evaluate-journal`` it instead resolves already journaled forecasts
+against later public candle closes and prints a calibration report. That mode
+performs no research scan, writes nothing, and authorizes no order.
 """
 import argparse
 import json
@@ -23,7 +27,12 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from bitpin.api import BitpinClient  # noqa: E402
 from bitpin.execution_feasibility import parse_notional  # noqa: E402
-from bitpin.memecoin_market_data import BitpinReadOnlyMarketData  # noqa: E402
+from bitpin.forecast_evaluation import (  # noqa: E402
+    MAX_MIN_SAMPLE, MIN_SAMPLE_FOR_VERDICT, TIMEFRAME_SECONDS, evaluate_forecasts,
+)
+from bitpin.memecoin_market_data import (  # noqa: E402
+    BitpinReadOnlyMarketData, MarketDataUnavailable,
+)
 from bitpin.memecoin_research import MemecoinResearchCycle  # noqa: E402
 from bitpin.news_rss_only import RSSOnlyResearcher  # noqa: E402
 from bitpin.research_forecast import (  # noqa: E402
@@ -611,6 +620,120 @@ def _append_forecasts(payload, report, journal_path, horizon_seconds):
     return summary["status"] != "ok"
 
 
+EVALUATION_EXIT_UNREADABLE_JOURNAL = 4
+MAX_EVALUATION_SYMBOLS = 100
+
+
+def _evaluation_failure(status, error):
+    return {
+        "status": status,
+        "error": error,
+        "resolved_count": 0,
+        "record_count": 0,
+        "execution_mode": "paper_only",
+        "order_authorized": False,
+        "meaning": (
+            "research calibration evidence only; not a profitability claim, "
+            "trade signal, or order authorization"
+        ),
+    }
+
+
+def _evaluate_journal(client, journal_path, timeframe, candle_limit,
+                      min_sample, max_symbols, evaluated_at):
+    """Resolve journaled forecasts against later public closes; write nothing.
+
+    Returns ``(payload, exit_code)``. A corrupt or unreadable journal is refused
+    instead of being partially evaluated, so evidence is never silently truncated.
+    """
+    try:
+        inspection = JsonlResearchForecastJournal(journal_path).inspect()
+    except ForecastJournalError as exc:
+        return (_evaluation_failure("journal_unreadable", type(exc).__name__),
+                EVALUATION_EXIT_UNREADABLE_JOURNAL)
+    except ValueError as exc:
+        return (_evaluation_failure("journal_unreadable", type(exc).__name__),
+                EVALUATION_EXIT_UNREADABLE_JOURNAL)
+    if inspection["status"] == "corrupt":
+        payload = _evaluation_failure("journal_corrupt", "ForecastJournalError")
+        payload["corrupt_lines"] = inspection["corrupt_lines"]
+        payload["truncated_final_line"] = inspection["truncated_final_line"]
+        return payload, EVALUATION_EXIT_UNREADABLE_JOURNAL
+
+    records = inspection["records"]
+    symbols = sorted({
+        record["symbol"] for record in records
+        if isinstance(record, dict) and isinstance(record.get("symbol"), str)
+    })
+    selected = symbols[:max_symbols]
+    adapter = BitpinReadOnlyMarketData(client, depth_levels=1)
+    candles_by_symbol, read_errors = {}, {}
+    for symbol in selected:
+        try:
+            candles_by_symbol[symbol] = adapter.public_candles(
+                symbol, timeframe=timeframe, limit=candle_limit)
+        except (MarketDataUnavailable, ValueError) as exc:
+            read_errors[symbol] = type(exc).__name__
+    try:
+        report = evaluate_forecasts(records, candles_by_symbol, evaluated_at,
+                                    timeframe=timeframe, min_sample=min_sample)
+    except ValueError as exc:
+        return (_evaluation_failure("evaluation_unavailable", type(exc).__name__), 2)
+    report["status"] = "evaluated"
+    report["journal"] = {
+        "inspect_status": inspection["status"],
+        "symbols_evaluated": selected,
+        "symbols_skipped_due_to_limit": max(0, len(symbols) - len(selected)),
+        "candle_read_errors": read_errors,
+        "candle_limit": candle_limit,
+        "writes_performed": False,
+    }
+    return report, 0
+
+
+def _render_evaluation_summary(payload):
+    lines = ["Forecast calibration (research evidence only, not a profitability claim):"]
+    lines.append("  status: %s" % payload.get("status"))
+    if payload.get("status") != "evaluated":
+        lines.append("  error: %s" % payload.get("error"))
+        if payload.get("corrupt_lines"):
+            lines.append("  corrupt lines: %s" % payload["corrupt_lines"])
+        return "\n".join(lines)
+    lines.append(
+        "  timeframe=%s; evaluated_at=%s; rule=%s"
+        % (payload.get("timeframe"), payload.get("evaluated_at"),
+           payload.get("resolution_rule"))
+    )
+    lines.append(
+        "  records=%s; resolved=%s; unresolved=%s; coverage=%.4f"
+        % (payload.get("record_count"), payload.get("resolved_count"),
+           payload.get("unresolved_count"), payload.get("coverage") or 0.0)
+    )
+    counts = payload.get("status_counts") or {}
+    lines.append("  status counts: %s" % (
+        ", ".join("%s=%s" % item for item in sorted(counts.items())) or "none"))
+    lines.append(
+        "  hit_rate=%s; median_forward_return=%s; rank_statistic=%s (%s)"
+        % (payload.get("hit_rate"), payload.get("median_forward_return"),
+           payload.get("rank_statistic"), payload.get("rank_statistic_status"))
+    )
+    lines.append(
+        "  verdict=%s (%s)" % (payload.get("verdict"), payload.get("verdict_reason")))
+    journal = payload.get("journal") or {}
+    if journal.get("symbols_skipped_due_to_limit"):
+        lines.append(
+            "  symbols skipped by the per-run limit: %s"
+            % journal["symbols_skipped_due_to_limit"])
+    if journal.get("candle_read_errors"):
+        lines.append(
+            "  candle read errors: %s"
+            % ", ".join(sorted(journal["candle_read_errors"])))
+    lines.append(
+        "Note: coverage is reported with every metric; an insufficient sample "
+        "refuses a verdict.")
+    return "\n".join(lines)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--quote", action="append", dest="quotes",
@@ -634,6 +757,24 @@ def main(argv=None):
                         default=DEFAULT_HORIZON_SECONDS, metavar="SECONDS",
                         help="forecast horizon recorded in the journal "
                              "(default: %d); requires --journal" % DEFAULT_HORIZON_SECONDS)
+    parser.add_argument("--evaluate-journal", default=None, metavar="PATH",
+                        help="resolve previously journaled forecasts against later public "
+                             "candle closes and print a calibration report; runs no "
+                             "research scan and writes nothing")
+    parser.add_argument("--evaluation-timeframe", choices=tuple(TIMEFRAME_SECONDS),
+                        default="1m",
+                        help="public candle resolution used to resolve a horizon "
+                             "(default: 1m)")
+    parser.add_argument("--evaluation-candle-limit", type=int, default=500, metavar="N",
+                        help="public candles requested per symbol while evaluating "
+                             "(1..500; default: 500)")
+    parser.add_argument("--evaluation-max-symbols", type=int, default=50, metavar="N",
+                        help="maximum distinct journal symbols resolved per evaluation "
+                             "(1..%d; default: 50)" % MAX_EVALUATION_SYMBOLS)
+    parser.add_argument("--min-evaluation-sample", type=int,
+                        default=MIN_SAMPLE_FOR_VERDICT, metavar="N",
+                        help="resolved forecasts required before any verdict "
+                             "(default: %d)" % MIN_SAMPLE_FOR_VERDICT)
     args = parser.parse_args(argv)
     if args.max_symbols < 1 or args.max_symbols > 100:
         parser.error("--max-symbols must be between 1 and 100")
@@ -646,9 +787,36 @@ def main(argv=None):
             "--forecast-horizon-seconds must be between %d and %d"
             % (MIN_HORIZON_SECONDS, MAX_HORIZON_SECONDS)
         )
+    if args.evaluate_journal is not None:
+        if args.journal is not None:
+            parser.error("--evaluate-journal cannot be combined with --journal")
+        if args.execution_notional is not None:
+            parser.error("--evaluate-journal cannot be combined with --execution-notional")
+        if not 1 <= args.evaluation_candle_limit <= 500:
+            parser.error("--evaluation-candle-limit must be between 1 and 500")
+        if not 1 <= args.evaluation_max_symbols <= MAX_EVALUATION_SYMBOLS:
+            parser.error(
+                "--evaluation-max-symbols must be between 1 and %d"
+                % MAX_EVALUATION_SYMBOLS
+            )
+        if not 1 <= args.min_evaluation_sample <= MAX_MIN_SAMPLE:
+            parser.error(
+                "--min-evaluation-sample must be between 1 and %d" % MAX_MIN_SAMPLE
+            )
 
     # Deliberately instantiate without api_key, secret_key, or state_dir.
     client = create_public_market_client()
+    if args.evaluate_journal is not None:
+        payload, exit_code = _evaluate_journal(
+            client, args.evaluate_journal, args.evaluation_timeframe,
+            args.evaluation_candle_limit, args.min_evaluation_sample,
+            args.evaluation_max_symbols, time.time(),
+        )
+        if args.format == "text":
+            print(_render_evaluation_summary(payload))
+        else:
+            print(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
+        return exit_code
     # The standalone CLI does not load Kimi config or API credentials. It can
     # reuse only the explicit proxy environment variable; strict mode is opt-in.
     researcher = RSSOnlyResearcher(

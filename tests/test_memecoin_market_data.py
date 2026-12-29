@@ -409,6 +409,63 @@ class ReadOnlyMarketDataTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             BitpinReadOnlyMarketData(FakePublicClient(), depth_levels=True)
 
+    def test_public_candles_use_only_the_bounded_public_read(self):
+        class CandleClient(FakePublicClient):
+            def candles(self, symbol, timeframe="1m", limit=500):
+                self.calls.append(("candles", symbol, timeframe, limit))
+                return [{"ts": 1, "close": "1"}]
+
+        client = CandleClient()
+        adapter = BitpinReadOnlyMarketData(client, clock=lambda: 1790000000)
+        self.assertEqual(adapter.public_candles("doge_usdt", timeframe="1m", limit=500),
+                         ({"ts": 1, "close": "1"},))
+        self.assertEqual(client.calls, [("candles", "DOGE_USDT", "1m", 500)])
+
+    def test_public_candles_reject_invalid_arguments_without_calling_the_client(self):
+        client = FakePublicClient()
+        adapter = BitpinReadOnlyMarketData(client, clock=lambda: 1790000000)
+        for kwargs in ({"timeframe": "7m"}, {"limit": 0}, {"limit": 501},
+                       {"limit": True}):
+            with self.subTest(**{key: str(value) for key, value in kwargs.items()}):
+                with self.assertRaises(ValueError):
+                    adapter.public_candles("DOGE_USDT", **kwargs)
+        with self.assertRaises(ValueError):
+            adapter.public_candles("not a symbol")
+        self.assertEqual(client.calls, [])
+
+    def test_public_candles_are_absent_when_the_client_has_no_read(self):
+        adapter = BitpinReadOnlyMarketData(FakePublicClient(), clock=lambda: 1790000000)
+        with self.assertRaises(MarketDataUnavailable):
+            adapter.public_candles("DOGE_USDT")
+
+    def test_public_candles_report_client_failures_and_bad_payloads(self):
+        class Broken(FakePublicClient):
+            def candles(self, symbol, timeframe="1m", limit=500):
+                raise RuntimeError("network down")
+
+        with self.assertRaises(MarketDataUnavailable):
+            BitpinReadOnlyMarketData(
+                Broken(), clock=lambda: 1790000000).public_candles("DOGE_USDT")
+
+        class Garbage(FakePublicClient):
+            def candles(self, symbol, timeframe="1m", limit=500):
+                return "nope"
+
+        with self.assertRaises(MarketDataUnavailable):
+            BitpinReadOnlyMarketData(
+                Garbage(), clock=lambda: 1790000000).public_candles("DOGE_USDT")
+
+    def test_public_candles_normalize_a_results_envelope(self):
+        class Enveloped(FakePublicClient):
+            def candles(self, symbol, timeframe="1m", limit=500):
+                return {"results": [{"ts": 1, "close": "2"}]}
+
+        self.assertEqual(
+            BitpinReadOnlyMarketData(
+                Enveloped(), clock=lambda: 1790000000).public_candles("DOGE_USDT"),
+            ({"ts": 1, "close": "2"},),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

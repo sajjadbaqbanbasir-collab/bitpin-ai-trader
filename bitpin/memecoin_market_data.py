@@ -22,6 +22,9 @@ _MAX_ORDER_BOOK_LEVELS = 5000
 _MAX_MARKET_ROWS = 10000
 _MAX_TICKER_AGE_SECONDS = 300.0
 _RESEARCH_TIMEFRAMES = ("1m", "5m", "15m", "1h", "4h", "1d")
+DEFAULT_CANDLE_TIMEFRAME = "1m"
+# Mirrors BitpinClient.candles: no caller may widen the public request bound.
+_MAX_CANDLE_LIMIT = 500
 
 
 def _number(value):
@@ -157,6 +160,36 @@ class BitpinReadOnlyMarketData:
             if tradable is True and row.get("suspended", False) is not True and quote in ("IRT", "USDT"):
                 active.append("%s_%s" % (base, quote))
         return tuple(sorted(set(active)))
+
+    def public_candles(self, symbol, timeframe=DEFAULT_CANDLE_TIMEFRAME, limit=500):
+        """Read bounded public OHLCV candles for one market.
+
+        This is the same unauthenticated ``candles()`` read the snapshot path uses;
+        it exposes no order, account, or authenticated surface.
+        """
+        if not isinstance(symbol, str):
+            raise ValueError("symbol must be text")
+        symbol = symbol.strip().upper()
+        try:
+            parse_symbol(symbol)
+        except ValueError:
+            raise ValueError("invalid Bitpin market symbol")
+        if timeframe not in _RESEARCH_TIMEFRAMES:
+            raise ValueError("unsupported research candle timeframe")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= _MAX_CANDLE_LIMIT:
+            raise ValueError("candle limit must be an integer from 1 to %d" % _MAX_CANDLE_LIMIT)
+        method = getattr(self.client, "candles", None)
+        if not callable(method):
+            raise MarketDataUnavailable("public candle read is not configured")
+        try:
+            rows = method(symbol, timeframe=timeframe, limit=limit)
+        except Exception as exc:
+            raise MarketDataUnavailable("public candle read failed: %s" % type(exc).__name__)
+        if isinstance(rows, dict):
+            rows = rows.get("results", rows.get("candles", ()))
+        if not isinstance(rows, (list, tuple)):
+            raise MarketDataUnavailable("public candle response is invalid")
+        return tuple(rows[:limit])
 
     def candidate_snapshot(self, symbol):
         if not isinstance(symbol, str):
