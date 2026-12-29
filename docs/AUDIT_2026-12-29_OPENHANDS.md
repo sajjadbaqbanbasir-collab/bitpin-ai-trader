@@ -218,3 +218,208 @@ display, no order controls, and Paper/Live separation preserved.
   that it is not.
 - No secret, credential, wallet, authenticated endpoint, order path, or paid service was
   used. Public read-only data only.
+
+## 8. Re-audit at HEAD `1dedf90` (after Runs 5a, 5b and 6)
+
+Read-only pass on the same day, four commits after the audit above. It re-verifies the
+invariants, re-measures the test evidence, corrects two documentation claims that the
+next runs must not repeat, and re-scopes the next capability. No source file was changed
+by this pass.
+
+### 8.1 Verified invariants
+
+| Check | Evidence | Result |
+|---|---|---|
+| Checked-out branch is permitted | `git rev-parse --abbrev-ref HEAD` → `feature/memecoin-intelligence-paper-first` | PASS |
+| Branch HEAD | `1dedf90ad77f5714620e333665ef908bd4b5475f` | — |
+| PR #1 is open | `GET /repos/.../pulls/1` → `"state": "open"` | PASS |
+| PR #1 remains Draft | `"draft": true` | PASS |
+| PR #1 base is `main` | `base.ref=main` | PASS |
+| PR #1 head is the permitted branch | `head.ref=feature/memecoin-intelligence-paper-first` | PASS |
+| Branch HEAD equals PR head SHA | `head.sha=1dedf90…` = `git rev-parse HEAD` | PASS |
+| PR #1 is not merged | `"merged": false`, `mergeable: true` | PASS |
+| `main` untouched | `origin/main` = `fe41db420f1d95ffd14de9c38930e99591db5dd7`; not checked out | PASS |
+| Working tree clean before the pass | `git status --porcelain` empty | PASS |
+
+### 8.2 Test and CI evidence at `1dedf90`
+
+Local, this sandbox, Python 3.13.15:
+
+```
+python -m unittest discover -s tests -v
+Ran 3006 tests in 132.156s
+OK (skipped=21)
+```
+
+Counts: **3006 unique tests**; local executions 3006 (2985 passed, 21 skipped, 0 failed).
+CI matrix executions 6012 (5970 passed, 42 skipped, 0 failed). Skip census unchanged:
+8 Linux root-only transaction integration, 6 legacy live confirmation disabled, 3 live
+confirmation unavailable, 2 legacy live-order integration disabled, 1 `research/` not
+staged on the server, 1 Windows junction regression.
+
+Focused reruns of the modules added since the previous audit, all green:
+
+| Command | Result |
+|---|---|
+| `-p "test_research_forecast*.py"` | `Ran 31 tests`, OK |
+| `-p "test_forecast_evaluation.py"` | `Ran 34 tests`, OK |
+| `-p "test_paper_fill_sim*.py"` | `Ran 58 tests`, OK |
+| `-p "test_research_isolation.py"` | `Ran 5 tests`, OK |
+
+CI on `1dedf90` — five checks, all success:
+
+| Check | Result | Link |
+|---|---|---|
+| `unittest (3.11)` — `Ran 3006 tests`, `OK (skipped=21)` | success | https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/52488414221/job/162380148054 |
+| `unittest (3.12)` — `Ran 3006 tests`, `OK (skipped=21)` | success | https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/52488414221/job/162380148721 |
+| `Analyze Python code` | success | https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/52488414248/job/162380147542 |
+| `CodeQL` (PR check) | success | https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/runs/162381348766 |
+| `Free security scanners` | success | https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/52488414326/job/162380148516 |
+
+### 8.3 Capability status correction
+
+Three plan items from §6 are now implemented and tested; they are still not "Done"
+because no real journal sample, real snapshot or operator deployment exists yet.
+
+| Plan item | State on `1dedf90` | Evidence |
+|---|---|---|
+| Run 5a — forecast emission + opt-in journal | Implemented | `bitpin/research_forecast.py`; `--journal`/`--forecast-horizon-seconds` in `scripts/memecoin_research.py`; `docs/RESEARCH_FORECAST_JOURNAL_FA.md`; 31 + CLI tests |
+| Run 5b — horizon resolution + calibration report | Implemented | `bitpin/forecast_evaluation.py`; `--evaluate-journal`; 34 tests including "every record accounted for exactly once" and "evaluation does not mutate records" |
+| Run 6 — paper-only staged fill simulation | Implemented | `bitpin/paper_fill_simulation.py`, `scripts/paper_fill_sim.py`; 58 tests; imports only `execution_feasibility` |
+| G5 — memecoin research in the panel | **Open** | `grep -rli memecoin bitpin/panel_*.py bitpin/static/` returns no file |
+| Run 7 — read-only panel research view | **Not started, blocked on an input** | see N25 |
+
+### 8.4 New findings
+
+**N24 — Every `schedule:` trigger in this repository is inert.** Workflows exist only on
+`feature/memecoin-intelligence-paper-first`; `git ls-tree -r origin/main | grep
+'.github/workflows'` returns nothing, and GitHub starts scheduled workflows only from the
+default branch. `GET /actions/runs?event=schedule` returns `total_count: 0` for the whole
+repository history. Consequences: the research workflow's `*/15 * * * *` and the
+supervisor's `17 */12 * * *` have never fired. Per-workflow event counts for the
+supervisor: `push` 3, `schedule` 0, `workflow_dispatch` 0. Any claim of a running 12-hour supervisor
+or a 15-minute research cadence is unverified. A 12-hour agent cadence therefore requires
+an owner-authorized OpenHands automation or a default-branch workflow change, neither of
+which an agent on this branch may perform. Treat scheduling as an external blocker.
+
+**N25 — Research still has no durable, panel-readable output.** `scripts/memecoin_research.py`
+has no `--save`/`--output` flag (`grep -c 'add_argument("--save|--output|--write'` → 0); its
+report exists only on stdout. The research workflow persists it with a shell redirect and
+a 7-day artifact. `bitpin/panel_research.py` reads five fixed `/var/lib/...` snapshots
+(`PUBLIC_PATHS`) plus two `/var/lib/bitpin-bot/...` files, none of them research. So the
+panel view (Run 7) has no validated input today, and the "saved research report" accepted
+by `scripts/paper_fill_sim.py` can only come from an operator redirect.
+
+**N26 — The research smoke workflow no longer covers the research modules it exercises.**
+`memecoin-research-manual.yml` path filters list `scripts/memecoin_research.py`,
+`bitpin/memecoin_*.py`, `bitpin/news*.py`, `bitpin/candle_analysis.py`, `bitpin/api.py`,
+`bitpin/pinned_https.py`. They omit `bitpin/research_forecast.py`,
+`bitpin/research_forecast_journal.py`, `bitpin/forecast_evaluation.py`,
+`bitpin/paper_fill_simulation.py` and `scripts/paper_fill_sim.py`, all of which the research
+CLI imports or runs. Evidence: the `1dedf90` push produced `Python tests`, `CodeQL`,
+`Free security scans` but no research run; the last research run is `bef03d7`
+(https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/52470930121).
+A syntax- or import-level break in those modules would reach the branch with only unit-test
+coverage.
+
+**N27 — PR #1 body is two audits behind.** The body's last section is "Audit pass 6 —
+2026-12-28 … Commit `e9669a2…`". It does not mention the 2026-12-29 audit, the forecast
+emitter/journal, horizon evaluation or the fill simulation. This is the same
+documentation-accuracy defect as N21 and must be fixed in a run that also changes the
+described behaviour, using only observed results.
+
+**N28 — `docs/AUTONOMOUS_DEVELOPMENT_ENGINE.md` overstates the supervisor.** It states the
+workflow triggers "every 12 hours (at 00:17 and 12:17 UTC)". Per N24 no scheduled run has
+ever occurred. The document must say the cron entry is inert until the workflow exists on
+the default branch, or until an owner-authorized automation exists.
+
+### 8.5 Prioritized plan for the next runs
+
+Every run keeps `execution_mode="paper_only"`, `order_authorized=False`, imports no broker,
+runner, wallet, notification, order or model module on the research path, adds focused
+tests, runs the full suite, and stops on a failed invariant.
+
+#### Run 7a (P0) — Durable, validated research snapshot producer
+
+Goal: give research a machine-readable, evidence-preserving output that the panel and the
+fill simulator can consume without shell redirects. This is the enabling half of gap G5.
+
+Acceptance criteria:
+
+1. New `bitpin/research_snapshot.py`, stdlib-only, that projects a completed research
+   report into a versioned snapshot (`schema_version`, `generated_at`, `execution_mode`,
+   `order_authorized`, universe counts, screened candidates with named rejection reasons,
+   shortlist, forecast-journal summary when present, cost-floor summary when present).
+2. The projection is allowlist-based: unknown keys are dropped, and no credential-like key
+   (`api_key`, `secret`, `token`, `password`, `authorization`) can appear in the snapshot;
+   a test asserts this against a report carrying decoy fields.
+3. Text fields are length-bounded and headline text is not copied verbatim; only counts and
+   source identifiers are retained, so untrusted RSS content never reaches a rendered page.
+4. `--save PATH` on `scripts/memecoin_research.py`: atomic write (`os.replace` of a temp
+   file in the target directory), bounded size, refuses symlinks and non-regular targets,
+   and never writes when the report did not complete. Without `--save`, stdout is
+   byte-identical to today for equal input.
+5. A failed save reports a named status on stderr with a distinct non-zero exit code while
+   the full report is still printed (same pattern as the journal failure).
+6. Tests: schema and allowlist, decoy-secret rejection, atomic replace, symlink refusal,
+   no file without the flag, save-failure still prints the report, determinism for equal
+   input, and proof that saving cannot change `eligible_for_paper`, `order_authorized`,
+   screening reasons or shortlist order.
+7. `bitpin/research_snapshot.py` added to `RESEARCH_MODULES` and
+   `ALLOWED_INTRA_PACKAGE_IMPORTS` with no execution imports.
+8. `docs/MEMECOIN_RESEARCH_SNAPSHOT_FA.md` documents the schema, path/ownership, retention
+   and repair procedure. PR #1 body refreshed with observed results (N27).
+
+#### Run 7b (P1) — Read-only panel view of the research snapshot
+
+1. Sixth fixed public source path (for example `/var/lib/bitpin-memecoin-research/research.json`)
+   read through the existing bounded reader (size cap, symlink refusal, JSON only).
+2. Only `schema_version == 1`, `execution_mode == "paper_only"` and
+   `order_authorized is False` snapshots are accepted; anything else renders `invalid`.
+3. `fresh`/`stale`/`missing`/`invalid` follow the existing `_state` rules with an explicit
+   freshness window, and a stale snapshot never renders as green.
+4. Bilingual section with candidate count, rejection-reason histogram, shortlist, and a
+   limitations note. No secrets, no order controls, no owner activation control, no raw
+   headline text.
+5. Tests: accept/reject by version and mode, staleness boundaries, oversized file, symlink,
+   malformed JSON, escaping of hostile symbol text, and an end-to-end assertion that the
+   rendered page contains no broker/order affordance and no secret-shaped string.
+
+#### Run 8 (P2) — Forecast governance: drift and promotion gate
+
+1. Deterministic drift comparison between two calibration windows with explicit
+   `insufficient_sample` refusal below `MIN_SAMPLE_FOR_VERDICT`.
+2. A promotion gate that can only ever return `not_promoted` or `insufficient_evidence`;
+   nothing in the research path may be promoted to paper eligibility by calibration output.
+3. Tests prove the gate cannot mutate journal records, eligibility, or shortlist order.
+
+#### Small correctness follow-ups
+
+- N26: add the five research modules and `scripts/paper_fill_sim.py` to the research
+  workflow path filters. This changes no permission and grants no authority; it only makes
+  the existing read-only smoke run observe the code it exercises.
+- N28: correct `docs/AUTONOMOUS_DEVELOPMENT_ENGINE.md` to describe the observed trigger
+  state.
+
+#### Blocked — unchanged
+
+- **G4/G6/G7:** no public 24h quote turnover field and no auditable contract mapping at zero
+  cost. `unknown` stays fail-closed; `base_volume`, candle volume and `volume × close` must
+  not be promoted into `quote_volume_24h`.
+- **G10:** the historical 40-item list must come from owner records.
+- **Scheduling (N24):** 12-hour runs require owner authorization or a default-branch
+  workflow. The research `*/15` cadence is inert and, if ever activated, is an
+  owner-visible product decision.
+
+### 8.6 Non-claims
+
+- This pass changed documentation only; no capability moves to Done.
+- 3006 green tests and five green checks do not show that any candidate is paper-eligible,
+  that the baseline forecast is accurate, that simulated fills are realistic, or that
+  research ranking has predictive value.
+- Runs 5a/5b/6 are implemented and unit-tested and are reachable through the research CLI,
+  but they have no scheduled or deployed consumer, no real journal sample and no operator
+  deployment; their outputs remain research evidence only.
+- No secret, credential, wallet, authenticated endpoint, order path, or paid service was
+  used or contacted. Public read-only data only; the repository is public, so no GitHub
+  Actions minutes were purchased.
