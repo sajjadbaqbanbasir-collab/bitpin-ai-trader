@@ -786,3 +786,191 @@ as inert until the owner installs it (N29). Unit files alone are not a deploymen
 - No secret, credential, wallet, authenticated endpoint, order path, or paid service was
   used or contacted. Public read-only data only; the repository is public, so no GitHub
   Actions minutes were purchased.
+
+## 11. Read-only audit at HEAD `d4305b0` (scheduled run, after Run 8)
+
+Scope: read-only audit of `sajjadbaqbanbasir-collab/bitpin-ai-trader` on
+`feature/memecoin-intelligence-paper-first`. This pass changed no source file and no test;
+it appends this section to the audit document. No exchange credential, authenticated
+endpoint, live order path, deposit, withdrawal, transfer, or paid service was used or
+contacted. The only outbound request was a public, unauthenticated `GET` to the Bitpin
+markets endpoint, which timed out (N32 still holds).
+
+Bottom line: the newest head is **red**. Run 8's module exists, but the suite fails on
+HEAD locally and in both CI test jobs, and the module still has no supported entrypoint.
+Nothing in this pass marks a capability Done.
+
+### 11.1 Verified invariants at the start of the pass
+
+| Check | Evidence | Result |
+|---|---|---|
+| Checked-out branch is permitted | `git rev-parse --abbrev-ref HEAD` → `feature/memecoin-intelligence-paper-first` | PASS |
+| Branch HEAD | `d4305b01a65262bc1e38e11296230b7a50b002b8` | — |
+| PR #1 is open | `GET /repos/.../pulls/1` → `"state": "open"` | PASS |
+| PR #1 remains Draft | `"draft": true` | PASS |
+| PR #1 base is `main` | `base.ref = main` | PASS |
+| PR #1 head is the permitted branch | `head.ref = feature/memecoin-intelligence-paper-first` | PASS |
+| Branch HEAD equals PR head SHA | `head.sha = d4305b0…` = `git rev-parse HEAD` | PASS |
+| PR #1 is not merged | `"merged": false` | PASS |
+| PR #1 mergeability | `mergeable: true`, `mergeable_state: unstable` (caused by the failing test job) | NOTE |
+| `main` untouched | `origin/main` = `fe41db420f1d95ffd14de9c38930e99591db5dd7`; never checked out | PASS |
+| Working tree clean before the pass | `git status --porcelain` empty | PASS |
+
+### 11.2 Test and CI evidence at `d4305b0`
+
+Local, this sandbox, Python 3.13.15:
+
+```
+python -m unittest discover -s tests -v
+Ran 3057 tests in 129.916s
+FAILED (failures=1, skipped=21)
+```
+
+Counts: **3057 unique tests**; local executions 3057 (3035 passed, 1 failed, 21 skipped,
+exit code 1). Skip census unchanged: 8 Linux root-only transaction integration, 6 legacy
+live confirmation disabled, 3 live confirmation unavailable, 2 legacy live-order
+integration disabled, 1 `research/` not staged on the server, 1 Windows junction
+regression. No skip is counted as a pass.
+
+CI at `d4305b0`, conclusions read from the check-runs API and the job log in this pass:
+
+| Check | Result | Link |
+|---|---|---|
+| `unittest (3.11)` | **failure** — `Ran 3057 tests`, `FAILED (failures=1, skipped=21)` | https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/52539881221/job/162554813358 |
+| `unittest (3.12)` | **failure** — same single test | https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/52539881221/job/162554812464 |
+| `Analyze Python code` | success | https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/52539881287/job/162554689383 |
+| `CodeQL` PR gate | success | https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/runs/162555934179 |
+| `Free security scanners` | success | https://github.com/sajjadbaqbanbasir-collab/bitpin-ai-trader/actions/runs/52539881243/job/162554753280 |
+
+The failing test is identical locally and on both CI interpreters:
+
+```
+FAIL: test_insufficient_earlier_window_refuses_comparison
+      (test_forecast_governance.ForecastGovernanceTests)
+  File "tests/test_forecast_governance.py", line 42
+    self.assertEqual(result["deltas"]["hit_rate"], "unavailable")
+AssertionError: -0.85 != 'unavailable'
+```
+
+### 11.3 Capability status against the roadmap at `d4305b0`
+
+| Roadmap section | State on `d4305b0` | Evidence |
+|---|---|---|
+| A. Market universe and Bitpin adapter | Implemented, read-only | `bitpin/memecoin_market_data.py` public endpoints only |
+| B. Discovery ingestion | Partial | public REST/WS + RSS-only news; no free on-chain contract mapping |
+| C. Token and market risk gate | Implemented, fail-closed by construction | default `contract_risk_provider=None` → `contract_risk_unknown` |
+| D. Market integrity | Implemented | `bitpin/market_integrity.py` with explicit coverage labels |
+| E. Opportunity scoring | Ranking only; **no versioned weights** (N33 open) | `bitpin/candle_analysis.py:258` inline `weights = {"1m": 1, "5m": 2, "15m": 3}` |
+| F. Research / backtest / paper | Mostly implemented as separate pieces: screening, cost floor, forecast emission, journal, evaluation, staged paper fill simulation; **not connected end to end** (G3) | `bitpin/research_forecast.py`, `bitpin/research_forecast_journal.py`, `bitpin/forecast_evaluation.py`, `bitpin/paper_fill_simulation.py` |
+| G. Independent risk governor | Paper CLI `Runner` only, by design | `bitpin/paper_first.py` |
+| H. Learning and governance | **Module exists, unreachable, and currently failing its own regression test** | `bitpin/forecast_governance.py`; see N35/N37 |
+
+### 11.4 New findings
+
+**N35 — The newest head fails its own governance regression test, in three places at once.**
+Local Python 3.13, CI 3.11 and CI 3.12 all fail
+`test_insufficient_earlier_window_refuses_comparison` with `-0.85 != 'unavailable'`. Cause:
+`compare_windows` computes a numeric delta whenever both windows report a metric value,
+even when a window's `verdict` is `insufficient_sample`; the test and the §10.5 acceptance
+criterion ("refuse a verdict below a documented minimum") require `unavailable`. Commit
+`d4305b0` ("Correct forecast drift regression fixture") adjusted the fixture for the
+*degradation* test only, so this test still fails. The safe resolution is to fix the
+implementation, not the test: a numeric drift computed from a below-minimum window would
+present untrustworthy evidence as a directly comparable number. `promotion_gate` already
+cannot promote, so this is a correctness/consistency defect rather than a trading-safety
+escape — but a red required check invalidates any claim of a green suite.
+
+**N36 — A new research module still triggers no research smoke run.** `bitpin/forecast_governance.py`
+is absent from the `push.paths` filters of `.github/workflows/memecoin-research-manual.yml`,
+so `724aec3` produced no read-only research run. This is the same class of omission as N34.
+
+**N37 — Third instance of "tested primitive with no caller".** `grep -rn "compare_windows\|promotion_gate"
+--include=*.py .` outside `tests/` matches only the defining module. Run 8 acceptance
+criterion 6 (`--governance-journal`, `--governance-earlier-at`, `--governance-later-at` on
+`scripts/memecoin_research.py`) was not implemented: `grep -n "governance" scripts/memecoin_research.py`
+returns nothing. The pattern previously appeared for the journal (N19) and for the snapshot
+producer (N29). The run checklist therefore needs an explicit hard gate: a capability is not
+complete until a supported entrypoint reaches it and a test proves that entrypoint.
+
+**N38 — PR #1 body is behind the described behavior again.** Its newest audit section still
+says "Run 8 … is not started" and cites `4bc00dc`. It must be refreshed in the run that
+changes the described behavior, with observed values only.
+
+### 11.5 Prioritized plan with acceptance criteria
+
+Every run keeps `execution_mode="paper_only"`, `order_authorized=False`, imports no broker,
+runner, wallet, notification, order or model module on the research path, adds focused
+tests, runs the full suite, inspects the diff, and stops on a failed invariant.
+
+#### Run 9a (P0, next) — Restore a green suite by correcting governance delta semantics
+
+1. In `bitpin/forecast_governance.py`, compute a metric delta only when **both** windows
+   carry `verdict == descriptive_evidence_only`; otherwise every entry in `deltas` is the
+   string `"unavailable"`. Per-window diagnostics stay reported with their verdict so the
+   refusal remains explainable; no missing or refused metric becomes zero.
+2. Docstring and `docs/FORECAST_GOVERNANCE_FA.md` state the rule explicitly: deltas require
+   a verdict-bearing window pair; below-minimum windows are reported, never compared.
+3. Tests: the currently failing test passes; a new test asserts that a numeric delta is
+   impossible when either window is `insufficient_sample` (including the later-window case);
+   a new test asserts per-window `verdict` and counts are preserved; a test asserts
+   `promotion_gate` returns `insufficient_evidence` for such a summary.
+4. Full local suite green (no new skip); both `unittest` jobs green on 3.11 and 3.12; CodeQL
+   and the free scanners stay green; PR #1 open, Draft, base `main`.
+5. PR body refreshed with the observed head, test counts and check links (N38).
+
+#### Run 9b (P0) — Make governance reachable from the supported entrypoint (Run 8 criterion 6)
+
+1. `--governance-journal PATH`, `--governance-earlier-at <epoch>`, `--governance-later-at <epoch>`
+   on `scripts/memecoin_research.py`, mutually exclusive with `--journal`, `--evaluate-journal`,
+   `--save` and `--execution-notional`, reusing the existing bounded public candle reads.
+2. The governance block is emitted in the report; a missing, unreadable or corrupt journal is
+   an explicit refusal (`journal_unreadable` / `journal_corrupt`) with a non-zero exit code,
+   never a zero-sample "pass".
+3. Without the flags, the payload is byte-identical to current behaviour for equal input.
+4. Tests: CLI-level acceptance, refusal, mutual-exclusion, and a test proving governance
+   output cannot alter `eligible_for_paper`, `order_authorized`, screening reasons or
+   shortlist order.
+5. `bitpin/forecast_governance.py` added to the research workflow `push.paths` (N36) and a
+   research smoke run confirmed on the new head.
+
+#### Run 10 (P1) — Versioned scoring-weight schema (N33)
+
+Add a stable weight-set identifier to `technical_opportunity` output without changing any
+computed value, with tests pinning byte-compatibility of `score`, `weighting`,
+`weighted_trend_total` and `trend_components`, and documentation that the identifier is
+provenance, not calibration.
+
+#### Run 11 (P1, larger) — Bridge research output to the paper-only fill simulation (G3)
+
+Feed a recorded research snapshot's shortlist into `bitpin/paper_fill_simulation.py` with a
+deterministic, offline input file, keeping the existing refusals (live intent, unknown
+field, future data, stale snapshot) and proving no order endpoint or `LiveBroker` is
+reachable.
+
+#### Run 12 (P2, optional) — Operator-installed snapshot producer unit
+
+`deploy/` unit and timer for `scripts/memecoin_research.py --save`, documented as inert
+until the owner installs it. Unit files alone are not a deployment (N29).
+
+#### Blocked — unchanged, not schedulable by an agent
+
+- **G4/G6/G7:** no proven public 24h quote-turnover field and no auditable
+  asset→network→contract mapping at zero cost. This sandbox cannot reach the public API at
+  all (N32 re-confirmed), so no local probe can change that. `unknown` stays fail-closed.
+- **G10:** the historical 40-item list must come from owner records.
+- **Scheduling (N24):** the 12-hour cadence needs an owner-authorized automation or a
+  default-branch workflow; both `schedule:` entries on this branch are inert.
+
+### 11.6 Non-claims
+
+- This pass changed documentation only; no capability moves to Done and no test or source
+  file changed.
+- 3057 tests with 1 failure are not "a green suite". The single failure is reported above
+  with its local and CI links; it is not waived, skipped or reinterpreted as passing.
+- A later green run would not show that any candidate is paper-eligible, that the baseline
+  forecast is accurate, that simulated fills are realistic, or that research ranking has
+  predictive value.
+- No secret, credential, wallet, authenticated endpoint, order path, deposit, withdrawal,
+  transfer or paid service was used or contacted. The only outbound request was an
+  unauthenticated public `GET` that timed out; the repository is public, so no GitHub
+  Actions minutes were purchased.
