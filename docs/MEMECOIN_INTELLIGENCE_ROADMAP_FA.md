@@ -117,3 +117,11 @@ Runner اصلی از قبل NewsResearcher را پیش از تصمیم‌های 
 - timestamp محلی دریافت از timestamp صرافی تفکیک می‌شود.
 - تست‌ها با fake client انجام می‌شوند؛ این adapter هنوز به Runner یا مسیر سفارش متصل نشده است.
 - جزئیات: `docs/BITPIN_MARKET_DATA_ADAPTER_FA.md`.
+
+
+### شبیه‌سازی مرحله‌ای پرکردن Paper (پیاده‌سازی اولیه)
+- ماژول `bitpin/paper_fill_simulation.py` و CLI آفلاین `scripts/paper_fill_sim.py` یک شبیه‌سازی قطعی روی snapshotهای عمومی **ثبت‌شده** اجرا می‌کنند؛ هیچ درخواست شبکه‌ای، کلید یا مسیر سفارش در آن‌ها وجود ندارد.
+- مراحل صریح‌اند: گیت intent فقط‌Paper، تأخیر (تازگی snapshot در زمان پرکردن)، سهم قابل‌دسترس از عمق پشت صف، و مدل هزینهٔ Run 3 بدون تغییر؛ سپس ledger اختیاری JSONL بیرون از state بروکر/Runner.
+- intent زنده، فیلد ناشناخته، دادهٔ آینده و snapshot کهنه با وضعیت نام‌دار رد می‌شوند؛ هیچ خودداری به «پرکردن صفر» تبدیل نمی‌شود.
+- خروجی همیشه `execution_mode="paper_only"` و `order_authorized=false` است و ادعای سود یا سیگنال معاملاتی نمی‌کند.
+- جزئیات، طرح‌وارهٔ رکورد و رویهٔ تعمیر ledger: `docs/PAPER_FILL_SIMULATION_FA.md`.

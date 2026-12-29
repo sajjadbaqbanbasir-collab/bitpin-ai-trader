@@ -26,7 +26,7 @@ RESEARCH_MODULES = (
     "memecoin_research", "memecoin_policy", "memecoin_market_data",
     "market_integrity", "candle_analysis", "news_risk", "token_risk",
     "contract_evidence", "execution_feasibility", "research_forecast_journal",
-    "research_forecast", "forecast_evaluation",
+    "research_forecast", "forecast_evaluation", "paper_fill_simulation",
 )
 
 ALLOWED_INTRA_PACKAGE_IMPORTS = {
@@ -45,6 +45,7 @@ ALLOWED_INTRA_PACKAGE_IMPORTS = {
     "research_forecast_journal": (),
     "research_forecast": (),
     "forecast_evaluation": (),
+    "paper_fill_simulation": ("execution_feasibility",),
 }
 
 
@@ -101,3 +102,7 @@ class ResearchImportAllowlistTests(unittest.TestCase):
     def test_memecoin_research_imports_the_feasibility_model(self):
         self.assertIn("execution_feasibility",
                       _direct_intra_package_imports("memecoin_research"))
+
+    def test_paper_fill_simulation_reuses_the_cost_model_only(self):
+        self.assertEqual(_direct_intra_package_imports("paper_fill_simulation"),
+                         {"execution_feasibility"})
