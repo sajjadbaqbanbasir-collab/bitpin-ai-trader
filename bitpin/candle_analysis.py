@@ -4,7 +4,9 @@ Indicators are descriptive features, not trading signals or order authorization.
 Only fully closed candles with valid source timestamps are analyzed.
 """
 from decimal import Decimal, InvalidOperation
+import hashlib
 import math
+from types import MappingProxyType
 
 
 _TIMEFRAMES = {"1m": 60, "5m": 300, "15m": 900, "30m": 1800,
@@ -13,6 +15,22 @@ _TIMEFRAMES = {"1m": 60, "5m": 300, "15m": 900, "30m": 1800,
 _ANALYSIS_TIMEFRAMES = ("1m", "5m", "15m", "1h", "4h", "1d")
 _INTRADAY_TIMEFRAMES = ("1m", "5m", "15m")
 _HIGHER_TIMEFRAMES = ("1h", "4h", "1d")
+
+# Single source of truth for the intraday scoring weights. Declaration order is
+# part of the identity: the emitted block, the derived weight_set_id and the
+# score all read from this one immutable mapping, so they cannot drift.
+_TREND_WEIGHTS = MappingProxyType({"1m": 1, "5m": 2, "15m": 3})
+WEIGHT_SCHEMA_VERSION = 1
+
+
+def _weight_set_id(weights):
+    """Deterministic id of a weight map, sensitive to both key order and values."""
+    canonical = ";".join(f"{key}={weights[key]}" for key in weights)
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return f"trend-weights-{digest[:16]}"
+
+
+TREND_WEIGHT_SET_ID = _weight_set_id(_TREND_WEIGHTS)
 
 
 def _decimal(value):
@@ -255,7 +273,7 @@ def analyze_multi_timeframe_candles(candles_by_timeframe, now):
     usable = [results[key] for key in core if results[key]["status"] == "available"]
     trends = [row["trend"] for row in usable if row["trend"] != "unknown"]
     aligned = len(usable) == len(core) and len(trends) == len(core) and len(set(trends)) == 1
-    weights = {"1m": 1, "5m": 2, "15m": 3}
+    weights = _TREND_WEIGHTS
     weighted_trend = sum(
         weights[key] * (1 if results[key]["trend"] == "bullish" else
                         -1 if results[key]["trend"] == "bearish" else 0)
@@ -320,7 +338,9 @@ def analyze_multi_timeframe_candles(candles_by_timeframe, now):
             # This is data coverage, not confidence in a future return or trend outcome.
             "data_coverage_pct": round(100 * len(usable) / len(core)),
             "confidence_pct": round(100 * len(usable) / len(core)),  # legacy alias; use data_coverage_pct
-            "weighting": {"1m": 1, "5m": 2, "15m": 3},
+            "weighting": dict(_TREND_WEIGHTS),
+            "weight_set_id": TREND_WEIGHT_SET_ID,
+            "weight_schema_version": WEIGHT_SCHEMA_VERSION,
             "trend_components": {
                 timeframe: {
                     "status": results[timeframe]["status"],

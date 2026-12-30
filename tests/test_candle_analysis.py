@@ -1,6 +1,26 @@
 import unittest
 
-from bitpin.candle_analysis import analyze_multi_timeframe_candles
+from bitpin.candle_analysis import (
+    _TREND_WEIGHTS,
+    TREND_WEIGHT_SET_ID,
+    WEIGHT_SCHEMA_VERSION,
+    _weight_set_id,
+    analyze_multi_timeframe_candles,
+)
+
+
+# Keys of technical_opportunity before Run 10 added the weight-set version fields.
+_PRE_RUN10_OPPORTUNITY_KEYS = {
+    "score",
+    "data_coverage_pct",
+    "confidence_pct",
+    "weighting",
+    "trend_components",
+    "weighted_trend_total",
+    "available_trend_weight",
+    "intraday_direction",
+    "meaning",
+}
 
 
 class CandleAnalysisTests(unittest.TestCase):
@@ -213,6 +233,57 @@ class CandleAnalysisTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     analyze_multi_timeframe_candles({}, value)
 
+    def test_trend_weights_constant_is_single_immutable_definition(self):
+        self.assertEqual(dict(_TREND_WEIGHTS), {"1m": 1, "5m": 2, "15m": 3})
+        self.assertEqual(list(_TREND_WEIGHTS), ["1m", "5m", "15m"])
+        with self.assertRaises(TypeError):
+            _TREND_WEIGHTS["1m"] = 2
+
+    def test_weight_set_fields_are_consistent_with_module_constant(self):
+        data = {tf: self.candles(tf) for tf in ("1m", "5m", "15m")}
+        opportunity = analyze_multi_timeframe_candles(data, self.NOW)["technical_opportunity"]
+        self.assertEqual(opportunity["weighting"], dict(_TREND_WEIGHTS))
+        self.assertEqual(list(opportunity["weighting"]), ["1m", "5m", "15m"])
+        self.assertEqual(opportunity["weight_set_id"], TREND_WEIGHT_SET_ID)
+        self.assertEqual(opportunity["weight_set_id"], _weight_set_id(_TREND_WEIGHTS))
+        self.assertEqual(opportunity["weight_schema_version"], WEIGHT_SCHEMA_VERSION)
+        self.assertEqual(opportunity["weight_schema_version"], 1)
+
+    def test_weight_set_id_changes_when_map_is_mutated(self):
+        self.assertNotEqual(TREND_WEIGHT_SET_ID, _weight_set_id({"1m": 1, "5m": 2, "15m": 4}))
+        # Reordering the same keys/values must also change the id.
+        self.assertNotEqual(TREND_WEIGHT_SET_ID, _weight_set_id({"15m": 3, "5m": 2, "1m": 1}))
+
+    def test_weight_set_id_is_stable_across_calls_and_fixtures(self):
+        full = {tf: self.candles(tf) for tf in ("1m", "5m", "15m", "1h", "4h", "1d")}
+        first = analyze_multi_timeframe_candles(full, self.NOW)["technical_opportunity"]
+        second = analyze_multi_timeframe_candles(full, self.NOW)["technical_opportunity"]
+        partial = analyze_multi_timeframe_candles(
+            {"1m": self.candles("1m"), "5m": self.candles("5m", trend=-1.0)}, self.NOW
+        )["technical_opportunity"]
+        empty = analyze_multi_timeframe_candles({}, self.NOW)["technical_opportunity"]
+        self.assertEqual(first["weight_set_id"], second["weight_set_id"])
+        self.assertEqual(first["weight_set_id"], partial["weight_set_id"])
+        self.assertEqual(first["weight_set_id"], empty["weight_set_id"])
+        self.assertEqual(first["weight_schema_version"], empty["weight_schema_version"])
+
+    def test_only_weight_version_keys_are_added(self):
+        data = {tf: self.candles(tf) for tf in ("1m", "5m", "15m")}
+        opportunity = analyze_multi_timeframe_candles(data, self.NOW)["technical_opportunity"]
+        self.assertTrue(_PRE_RUN10_OPPORTUNITY_KEYS.issubset(opportunity))
+        self.assertEqual(
+            set(opportunity) - _PRE_RUN10_OPPORTUNITY_KEYS,
+            {"weight_set_id", "weight_schema_version"},
+        )
+
+    def test_weight_schema_does_not_change_order_authorized_semantics(self):
+        data = {tf: self.candles(tf) for tf in ("1m", "5m", "15m", "1h", "4h", "1d")}
+        for fixture in (data, {"1m": self.candles("1m")}, {}):
+            with self.subTest(fixture_count=len(fixture)):
+                result = analyze_multi_timeframe_candles(fixture, self.NOW)
+                self.assertFalse(result["order_authorized"])
+                self.assertEqual(result["execution_mode"], "paper_only")
+                self.assertIn("weight_set_id", result["technical_opportunity"])
 
     def test_extremely_large_clock_is_rejected_without_overflow(self):
         with self.assertRaises(ValueError):
