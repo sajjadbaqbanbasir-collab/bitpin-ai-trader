@@ -19,7 +19,8 @@ import re
 import stat
 import tempfile
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+SUPPORTED_SCHEMA_VERSIONS = frozenset({1, 2})
 MAX_SNAPSHOT_BYTES = 1024 * 1024
 MAX_SCREENED_CANDIDATES = 200
 MAX_SHORTLIST = 50
@@ -358,6 +359,67 @@ def _screened_candidate(row):
     }
 
 
+def _weight_identity(container):
+    """Scoring identity declared by one row, or None when the row declares none.
+
+    A key holding ``None`` is "not declared", not a disagreement; a non-empty
+    value that fails shape validation is declared-but-unusable and is kept as
+    ``(None, version)`` so the report-level block cannot claim agreement. An
+    over-long id is refused rather than silently truncated into a new id.
+    """
+    if not isinstance(container, dict):
+        return None
+    raw_id = container.get("weight_set_id")
+    raw_version = container.get("weight_schema_version")
+    if raw_id is None and raw_version is None:
+        return None
+    weight_set_id = (
+        None if isinstance(raw_id, str) and len(raw_id) > MAX_IDENTIFIER_CHARS
+        else _identifier(raw_id)
+    )
+    return (weight_set_id, _optional_int(raw_version))
+
+
+def _technical_scoring(payload):
+    """One report-level copy of the producer-reported scoring weight identity.
+
+    The same identity explains both rendered tables, so it is projected once
+    rather than per candidate. Rows that disagree yield no id instead of a
+    guessed one; a malformed id is dropped rather than forwarded.
+    """
+    identities = []
+    candidates = payload.get("candidates")
+    if isinstance(candidates, (list, tuple)):
+        for row in candidates[:MAX_SCREENED_CANDIDATES]:
+            if not isinstance(row, dict):
+                continue
+            technical = row.get("technical_analysis")
+            if not isinstance(technical, dict):
+                continue
+            identity = _weight_identity(technical.get("technical_opportunity"))
+            if identity is not None:
+                identities.append(identity)
+    shortlist = payload.get("paper_candidate_shortlist")
+    if isinstance(shortlist, (list, tuple)):
+        for row in shortlist[:MAX_SHORTLIST]:
+            identity = _weight_identity(row)
+            if identity is not None:
+                identities.append(identity)
+    ids = {identity[0] for identity in identities}
+    versions = {identity[1] for identity in identities}
+    weight_set_id = next(iter(ids)) if len(ids) == 1 else None
+    weight_schema_version = next(iter(versions)) if len(versions) == 1 else None
+    return {
+        "weight_set_id": weight_set_id,
+        "weight_schema_version": weight_schema_version,
+        "consistent": (weight_set_id is not None
+                       and weight_schema_version is not None),
+        "reporting_row_count": len(identities),
+        "execution_mode": _EXECUTION_MODE,
+        "order_authorized": False,
+    }
+
+
 def _screened_candidates(payload):
     rows = payload.get("candidates")
     if not isinstance(rows, (list, tuple)):
@@ -502,6 +564,7 @@ def build_research_snapshot(payload):
         "screened_candidates_truncated": candidates_truncated,
         "shortlist": shortlist,
         "shortlist_truncated": shortlist_truncated,
+        "technical_scoring": _technical_scoring(payload),
         "rejection_reason_counts": _reason_counts(
             payload.get("rejection_reason_counts")
         ),

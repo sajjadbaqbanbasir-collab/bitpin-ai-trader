@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from .panel_i18n import Text, tr
 from .personal_wallets import WALLETS
 from .research_snapshot import COMPLETED_REPORT_STATUSES
-from .research_snapshot import SCHEMA_VERSION as RESEARCH_SNAPSHOT_SCHEMA_VERSION
+from .research_snapshot import SUPPORTED_SCHEMA_VERSIONS as RESEARCH_SNAPSHOT_SCHEMA_VERSIONS
 
 MAX_BYTES = 2 * 1024 * 1024
 RESEARCH_SNAPSHOT_MAX_AGE = 12 * 3600
@@ -37,6 +37,7 @@ PUBLIC_PATHS = {
 }
 LIVE_STATUS_PATH = '/var/lib/bitpin-bot/live-evidence-status.json'
 PAPER_REPLAY_REPORT_PATH = '/var/lib/bitpin-bot/paper-portfolio-replay-report.json'
+SUPPORTED_SCHEMA_TEXT = ', '.join(str(version) for version in sorted(RESEARCH_SNAPSHOT_SCHEMA_VERSIONS))
 
 
 def _paper_replay(path):
@@ -328,6 +329,24 @@ def _snapshot_journal(value):
             'write_error_count': _int(value.get('write_error_count'))}
 
 
+def _snapshot_technical_scoring(value):
+    """Project the report-level scoring identity; the id is producer-reported.
+
+    Nothing here recomputes the weight hash: the panel can only show what the
+    producer declared, so it never claims independent verification.
+    """
+    value = _obj(value)
+    weight_set_id = _safe_token(value.get('weight_set_id'), _IDENTIFIER)
+    version = _int(value.get('weight_schema_version'))
+    if weight_set_id is None and version is None:
+        return None
+    return {'weight_set_id': weight_set_id or '',
+            'weight_schema_version': version,
+            'consistent': weight_set_id is not None and version is not None and
+                          value.get('consistent') is True,
+            'reporting_row_count': _int(value.get('reporting_row_count'))}
+
+
 def _research_snapshot(doc, read_status, now):
     """Validate a stored research snapshot and project it through an allowlist.
 
@@ -340,11 +359,11 @@ def _research_snapshot(doc, read_status, now):
                 'candidates_truncated': False, 'shortlist_truncated': False,
                 'skipped_candidate_count': 0, 'skipped_shortlist_count': 0,
                 'rejection_reason_counts': {}, 'reasons_truncated': False,
-                'forecast_journal': None}
+                'technical_scoring': None, 'forecast_journal': None}
     if read_status != 'ok':
         snapshot['status'] = read_status
         return snapshot
-    if (_int(doc.get('schema_version')) != RESEARCH_SNAPSHOT_SCHEMA_VERSION or
+    if (_int(doc.get('schema_version')) not in RESEARCH_SNAPSHOT_SCHEMA_VERSIONS or
             doc.get('execution_mode') != 'paper_only' or
             doc.get('order_authorized') is not False or
             not isinstance(doc.get('status'), str) or
@@ -369,6 +388,7 @@ def _research_snapshot(doc, read_status, now):
         'skipped_shortlist_count': skipped_shortlist,
         'rejection_reason_counts': reasons,
         'reasons_truncated': reasons_truncated,
+        'technical_scoring': _snapshot_technical_scoring(doc.get('technical_scoring')),
         'forecast_journal': _snapshot_journal(doc.get('forecast_journal')),
     })
     return snapshot
@@ -603,8 +623,8 @@ def _snapshot_detail(snapshot):
             'The file exists but its generated_at is outside the 12-hour window; its numbers are not fresh evidence.')
     if status == 'invalid':
         return '<p class="research-empty">%s</p>' % _t(
-            'فایل وجود دارد اما اعتبارسنجی پنل را رد نکرد. فقط schema_version=1، execution_mode=paper_only، order_authorized=false و وضعیت تکمیل‌شده پذیرفته می‌شود.',
-            'The file exists but failed panel validation. Only schema_version 1, execution_mode paper_only, order_authorized false and a completed status are accepted.')
+            'فایل وجود دارد اما اعتبارسنجی پنل را رد نکرد. فقط schema_version در {%s}، execution_mode=paper_only، order_authorized=false و وضعیت تکمیل‌شده پذیرفته می‌شود.' % SUPPORTED_SCHEMA_TEXT,
+            'The file exists but failed panel validation. Only schema_version in {%s}, execution_mode paper_only, order_authorized false and a completed status are accepted.' % SUPPORTED_SCHEMA_TEXT)
     return '<p class="research-empty">%s</p>' % _t(
         'وضعیت اسنپ‌شات نامشخص است؛ هیچ عددی از آن نمایش داده نمی‌شود.',
         'Snapshot status is unknown; none of its numbers are shown.')
@@ -630,6 +650,18 @@ def _research_snapshot_section(snapshot):
                 _t('صادرنشده', 'Not issued'), _number(journal.get('not_issued_count'), 0),
                 _t('تکراری', 'Duplicates'), _number(journal.get('duplicate_count'), 0),
                 _t('خطای نوشتن', 'Write errors'), _number(journal.get('write_error_count'), 0))
+        scoring = _obj(snapshot.get('technical_scoring'))
+        if scoring:
+            identity = scoring.get('weight_set_id')
+            version = scoring.get('weight_schema_version')
+            meta += '<p>%s: %s · %s: %s · %s: %s · %s: %s</p>' % (
+                _t('شناسهٔ وزن‌های امتیازدهی (به‌گزارش تولیدکننده)', 'Scoring weight-set id (producer-reported)'),
+                '<bdi dir="ltr">%s</bdi>' % _e(identity) if identity else _t('ثبت نشده', 'Not recorded'),
+                _t('نسخهٔ طرح وزن', 'Weight schema version'),
+                _number(version, 0) if version is not None else _t('ثبت نشده', 'Not recorded'),
+                _t('هم‌خوانی ردیف‌ها', 'Row agreement'),
+                _t('هم‌خوان', 'Consistent') if scoring.get('consistent') else _t('ناهم‌خوان یا نامشخص', 'Inconsistent or unknown'),
+                _t('ردیف‌های گزارش‌دهنده', 'Reporting rows'), _number(scoring.get('reporting_row_count'), 0))
         reason_rows = [[_e(reason), _number(count, 0)]
                        for reason, count in _obj(snapshot.get('rejection_reason_counts')).items()]
         histogram = _table([_t('دلیل رد', 'Rejection reason'), _t('تعداد', 'Count')], reason_rows) if reason_rows else (

@@ -434,7 +434,7 @@ class ResearchTests(unittest.TestCase):
         self.assertNotIn('research-status good', section)
 
     def test_memecoin_snapshot_accepts_only_validated_paper_completed_documents(self):
-        for overrides in ({'schema_version': 2}, {'schema_version': True},
+        for overrides in ({'schema_version': 3}, {'schema_version': True},
                           {'execution_mode': 'live'}, {'order_authorized': True},
                           {'order_authorized': 0}, {'status': 'running'},
                           {'status': ['completed_with_candidates']}):
@@ -492,6 +492,80 @@ class ResearchTests(unittest.TestCase):
         self.assertNotIn('research-status good', section)
         self.assertIn('Rows with an invalid symbol or text were dropped', section)
         self.assertIn('Some rows were truncated', section)
+
+    def test_memecoin_snapshot_renders_the_producer_reported_scoring_identity(self):
+        self.write('memecoin_research', self.snapshot(
+            schema_version=2,
+            technical_scoring={'weight_set_id': 'trend-weights-0123456789abcdef',
+                               'weight_schema_version': 1, 'consistent': True,
+                               'reporting_row_count': 2,
+                               'execution_mode': 'paper_only', 'order_authorized': False}))
+        snapshot = self.collect()['research_snapshot']
+        self.assertEqual(snapshot['status'], 'accepted')
+        self.assertEqual(snapshot['technical_scoring']['weight_set_id'],
+                         'trend-weights-0123456789abcdef')
+        self.assertNotIn('order_authorized', snapshot)
+        with use('en'):
+            section = self.section(research.render(self.collect()))
+        self.assertIn('Scoring weight-set id (producer-reported)', section)
+        self.assertIn('trend-weights-0123456789abcdef', section)
+        self.assertIn('Weight schema version', section)
+        self.assertIn('Consistent', section)
+        self.assertNotIn('research-status good', section)
+
+    def test_version_one_snapshot_without_identity_stays_accepted(self):
+        self.write('memecoin_research', self.snapshot())
+        snapshot = self.collect()['research_snapshot']
+        self.assertEqual(snapshot['status'], 'accepted')
+        self.assertIsNone(snapshot['technical_scoring'])
+        with use('en'):
+            section = self.section(research.render(self.collect()))
+        self.assertNotIn('Scoring weight-set id', section)
+
+    def test_invalid_state_text_is_derived_from_the_supported_version_set(self):
+        self.write('memecoin_research', self.snapshot(schema_version=3))
+        self.assertEqual(self.collect()['research_snapshot']['status'], 'invalid')
+        with use('en'):
+            section = self.section(research.render(self.collect()))
+        self.assertIn('schema_version in {1, 2}', section)
+
+    def test_malformed_or_disagreeing_scoring_identity_is_not_shown_as_verified(self):
+        for hostile in ('<script>alert(1)</script>', 'x' * 120):
+            self.write('memecoin_research', self.snapshot(
+                schema_version=2,
+                technical_scoring={'weight_set_id': hostile,
+                                   'weight_schema_version': 1, 'consistent': True}))
+            snapshot = self.collect()['research_snapshot']
+            with use('en'):
+                section = self.section(research.render(self.collect()))
+            with self.subTest(hostile=hostile):
+                self.assertEqual(snapshot['status'], 'accepted')
+                self.assertEqual(snapshot['technical_scoring']['weight_set_id'], '')
+                self.assertIs(snapshot['technical_scoring']['consistent'], False)
+                self.assertNotIn('<script', section)
+                self.assertNotIn('x' * 120, section)
+                self.assertIn('Not recorded', section)
+        self.write('memecoin_research', self.snapshot(
+            schema_version=2,
+            technical_scoring={'weight_set_id': None, 'weight_schema_version': None,
+                               'consistent': True}))
+        self.assertIsNone(self.collect()['research_snapshot']['technical_scoring'])
+        with use('en'):
+            section = self.section(research.render(self.collect()))
+        self.assertNotIn('Scoring weight-set id', section)
+
+    def test_disagreeing_scoring_rows_are_labelled_not_recorded(self):
+        self.write('memecoin_research', self.snapshot(
+            schema_version=2,
+            technical_scoring={'weight_set_id': None, 'weight_schema_version': 1,
+                               'consistent': False, 'reporting_row_count': 2}))
+        snapshot = self.collect()['research_snapshot']
+        self.assertEqual(snapshot['technical_scoring']['weight_set_id'], '')
+        with use('en'):
+            section = self.section(research.render(self.collect()))
+        self.assertIn('Not recorded', section)
+        self.assertIn('Inconsistent or unknown', section)
+        self.assertNotIn('>Consistent<', section)
 
     def test_memecoin_snapshot_explains_invalid_and_stale_states(self):
         self.write('memecoin_research', self.snapshot(execution_mode='live'))

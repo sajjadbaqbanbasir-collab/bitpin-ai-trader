@@ -118,6 +118,8 @@ def _build_paper_candidate_shortlist(results, limit=5):
             "hourly_confirmation": row.get("technical_diagnostics", {}).get(
                 "hourly_confirms_intraday_direction"
             ),
+            "weight_set_id": opportunity.get("weight_set_id"),
+            "weight_schema_version": opportunity.get("weight_schema_version"),
             "paper_eligible": True,
             "execution_mode": "paper_only",
             "order_authorized": False,

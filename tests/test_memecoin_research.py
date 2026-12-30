@@ -488,6 +488,29 @@ class MemecoinResearchCycleTests(unittest.TestCase):
         self.assertEqual(report.paper_candidate_shortlist, ())
         self.assertEqual(report.eligible_for_paper_count, 0)
 
+    def test_shortlist_rows_carry_the_scoring_weight_identity(self):
+        def row(symbol, opportunity):
+            return {
+                "symbol": symbol,
+                "research_priority_rank": 1,
+                "screening": SimpleNamespace(
+                    eligible_for_paper=True, order_authorized=False
+                ),
+                "technical_analysis": {"technical_opportunity": opportunity},
+            }
+
+        shortlist = _build_paper_candidate_shortlist([
+            row("A_USDT", {"score": 60, "weight_set_id": "trend-weights-0123456789abcdef",
+                           "weight_schema_version": 1}),
+            row("B_USDT", {"score": 50}),
+        ])
+        self.assertEqual([item["symbol"] for item in shortlist], ["A_USDT", "B_USDT"])
+        self.assertEqual(shortlist[0]["weight_set_id"], "trend-weights-0123456789abcdef")
+        self.assertEqual(shortlist[0]["weight_schema_version"], 1)
+        self.assertIsNone(shortlist[1]["weight_set_id"])
+        self.assertIsNone(shortlist[1]["weight_schema_version"])
+        self.assertFalse(any(item["order_authorized"] for item in shortlist))
+
     def test_report_counts_distinguish_scanned_results_from_paper_eligible(self):
         report = MemecoinResearchCycle(
             FakeMarketData(), FakeRSS(), clock=lambda: 1000

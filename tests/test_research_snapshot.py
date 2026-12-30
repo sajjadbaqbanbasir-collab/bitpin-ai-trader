@@ -17,9 +17,13 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from bitpin.research_snapshot import (  # noqa: E402
     MAX_IDENTIFIER_CHARS, MAX_SNAPSHOT_BYTES, SAVE_EXIT_CODE, SCHEMA_VERSION,
-    ResearchSnapshotError, SnapshotInvariantError, SnapshotTargetError,
-    build_research_snapshot, credential_keys_in, is_credential_key,
-    render_snapshot, save_research_snapshot, write_snapshot_atomic,
+    SUPPORTED_SCHEMA_VERSIONS, ResearchSnapshotError, SnapshotInvariantError,
+    SnapshotTargetError, build_research_snapshot, credential_keys_in,
+    is_credential_key, render_snapshot, save_research_snapshot,
+    write_snapshot_atomic,
+)
+from bitpin.candle_analysis import (  # noqa: E402
+    TREND_WEIGHT_SET_ID, WEIGHT_SCHEMA_VERSION,
 )
 import scripts.memecoin_research as research_cli  # noqa: E402
 
@@ -561,6 +565,101 @@ class WorkflowTriggerTests(unittest.TestCase):
         self.assertNotIn("every 12 hours", document)
         self.assertIn("inert", document)
         self.assertIn("default branch", document)
+
+
+def scoring_payload(weight_set_id=TREND_WEIGHT_SET_ID,
+                    weight_schema_version=WEIGHT_SCHEMA_VERSION):
+    payload = cli_payload()
+    for row in payload["candidates"]:
+        row["technical_analysis"].setdefault("technical_opportunity", {}).update({
+            "weight_set_id": weight_set_id,
+            "weight_schema_version": weight_schema_version,
+        })
+    payload["paper_candidate_shortlist"][0].update({
+        "weight_set_id": weight_set_id,
+        "weight_schema_version": weight_schema_version,
+    })
+    return payload
+
+
+class SnapshotTechnicalScoringTests(unittest.TestCase):
+    def test_block_carries_the_identity_every_reporting_row_agrees_on(self):
+        block = build_research_snapshot(scoring_payload())["technical_scoring"]
+        self.assertEqual(block["weight_set_id"], TREND_WEIGHT_SET_ID)
+        self.assertEqual(block["weight_schema_version"], WEIGHT_SCHEMA_VERSION)
+        self.assertIs(block["consistent"], True)
+        self.assertEqual(block["reporting_row_count"], 3)
+        self.assertEqual(block["execution_mode"], "paper_only")
+        self.assertIs(block["order_authorized"], False)
+
+    def test_block_is_null_when_no_row_reports_an_identity(self):
+        block = build_research_snapshot(cli_payload())["technical_scoring"]
+        self.assertIsNone(block["weight_set_id"])
+        self.assertIsNone(block["weight_schema_version"])
+        self.assertIs(block["consistent"], False)
+        self.assertEqual(block["reporting_row_count"], 0)
+
+    def test_identity_is_projected_once_per_report_and_not_per_row(self):
+        snapshot = build_research_snapshot(scoring_payload())
+        self.assertNotIn("weight_set_id", snapshot["screened_candidates"][0])
+        self.assertNotIn("weight_set_id", snapshot["shortlist"][0])
+
+    def test_disagreeing_ids_are_not_resolved_to_one_row(self):
+        payload = scoring_payload()
+        payload["candidates"][1]["technical_analysis"]["technical_opportunity"][
+            "weight_set_id"] = "trend-weights-0000000000000000"
+        block = build_research_snapshot(payload)["technical_scoring"]
+        self.assertIsNone(block["weight_set_id"])
+        self.assertIs(block["consistent"], False)
+        self.assertEqual(block["reporting_row_count"], 3)
+
+    def test_disagreement_with_the_shortlist_is_visible(self):
+        payload = scoring_payload()
+        payload["paper_candidate_shortlist"][0]["weight_set_id"] = (
+            "trend-weights-ffffffffffffffff"
+        )
+        block = build_research_snapshot(payload)["technical_scoring"]
+        self.assertIsNone(block["weight_set_id"])
+        self.assertIs(block["consistent"], False)
+
+    def test_disagreeing_version_hides_the_version(self):
+        payload = scoring_payload()
+        payload["candidates"][1]["technical_analysis"]["technical_opportunity"][
+            "weight_schema_version"] = WEIGHT_SCHEMA_VERSION + 1
+        block = build_research_snapshot(payload)["technical_scoring"]
+        self.assertEqual(block["weight_set_id"], TREND_WEIGHT_SET_ID)
+        self.assertIsNone(block["weight_schema_version"])
+        self.assertIs(block["consistent"], False)
+
+    def test_malformed_or_over_long_ids_are_dropped_not_forwarded(self):
+        for hostile in ("trend weights with spaces", "x" * (MAX_IDENTIFIER_CHARS + 1),
+                        "<script>alert(1)</script>", "tok$en"):
+            with self.subTest(hostile=hostile):
+                snapshot = build_research_snapshot(scoring_payload(weight_set_id=hostile))
+                block = snapshot["technical_scoring"]
+                self.assertIsNone(block["weight_set_id"])
+                self.assertIs(block["consistent"], False)
+                self.assertNotIn(hostile, render_snapshot(snapshot))
+
+    def test_schema_version_is_two_with_version_one_still_supported(self):
+        self.assertEqual(SCHEMA_VERSION, 2)
+        self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, frozenset({1, 2}))
+        self.assertIn(SCHEMA_VERSION, SUPPORTED_SCHEMA_VERSIONS)
+
+    def test_identity_does_not_change_computed_values(self):
+        snapshot = build_research_snapshot(scoring_payload())
+        baseline = build_research_snapshot(cli_payload())
+        for key in ("universe", "screened_candidates", "shortlist",
+                    "rejection_reason_counts"):
+            with self.subTest(key=key):
+                self.assertEqual(snapshot[key], baseline[key])
+        self.assertIs(snapshot["order_authorized"], False)
+
+    def test_rendered_bytes_stay_deterministic(self):
+        first = render_snapshot(build_research_snapshot(scoring_payload()))
+        second = render_snapshot(build_research_snapshot(scoring_payload()))
+        self.assertEqual(first, second)
+        self.assertIn(TREND_WEIGHT_SET_ID, first)
 
 
 if __name__ == "__main__":
