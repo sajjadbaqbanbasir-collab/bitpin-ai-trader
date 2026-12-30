@@ -23,6 +23,8 @@ MAX_RESEARCH_CANDIDATES_SHOWN = 20
 MAX_RESEARCH_SHORTLIST_SHOWN = 10
 MAX_RESEARCH_REASONS_SHOWN = 8
 MAX_REASON_HISTOGRAM_SHOWN = 16
+MAX_NEWS_FEEDS_SHOWN = 8
+MAX_COST_FLOOR_ROWS_SHOWN = 10
 _MAX_SYMBOL = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,39}$')
 _IDENTIFIER = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.:+/@-]{0,79}$')
 _REASON = re.compile(r'^[a-z][a-z0-9_]{0,63}$')
@@ -347,6 +349,70 @@ def _snapshot_technical_scoring(value):
             'reporting_row_count': _int(value.get('reporting_row_count'))}
 
 
+def _has_news_evidence(value, feeds):
+    """An all-empty producer block says nothing was recorded, not that nothing happened."""
+    if feeds or _safe_text(value.get('status'), 64):
+        return True
+    return any(_int(value.get(key)) for key in ('headline_count', 'source_count',
+                                                'feeds_tried', 'feeds_ok', 'feeds_failed'))
+
+
+def _snapshot_news(value):
+    """Project the report's news block; absent stays not-recorded, never zero."""
+    value = _obj(value)
+    if not value:
+        return None
+    feeds = []
+    rows = value.get('feeds')
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict):
+            continue
+        site = _safe_token(row.get('site'), _IDENTIFIER)
+        if site is None:
+            continue
+        feeds.append({'site': site,
+                      'ok': row.get('ok') is True,
+                      'status': _int(row.get('status')),
+                      'entry_count': _int(row.get('entry_count')),
+                      'route': _safe_text(row.get('route'), 16)})
+        if len(feeds) >= MAX_NEWS_FEEDS_SHOWN:
+            break
+    return {'status': _safe_text(value.get('status'), 64),
+            'headline_count': _int(value.get('headline_count')),
+            'source_count': _int(value.get('source_count')),
+            'feeds_tried': _int(value.get('feeds_tried')),
+            'feeds_ok': _int(value.get('feeds_ok')),
+            'feeds_failed': _int(value.get('feeds_failed')),
+            'feeds': feeds} if (_has_news_evidence(value, feeds)) else None
+
+
+def _snapshot_cost_floor(value):
+    """Project the modelled cost floor; it is a research estimate, not an order."""
+    value = _obj(value)
+    if (not value or value.get('execution_mode') != 'paper_only' or
+            value.get('order_authorized') is not False):
+        return None
+    rows = []
+    raw = value.get('candidates')
+    for row in raw if isinstance(raw, list) else []:
+        if not isinstance(row, dict) or _safe_token(row.get('symbol'), _MAX_SYMBOL) is None:
+            continue
+        rows.append({'symbol': row['symbol'],
+                     'status': _safe_text(row.get('status'), 40),
+                     'reason': _safe_text(row.get('reason'), 120),
+                     'model_version': _safe_text(row.get('model_version'), 32),
+                     'total_round_trip_cost_bps': _num(row.get('total_round_trip_cost_bps'))})
+        if len(rows) >= MAX_COST_FLOOR_ROWS_SHOWN:
+            break
+    status_counts, counts_truncated = _snapshot_reason_counts(value.get('status_counts'))
+    return {'configured_notional_quote': _num(value.get('configured_notional_quote')),
+            'configured_depth_levels': _int(value.get('configured_depth_levels')),
+            'model_version': _safe_text(value.get('model_version'), 32),
+            'status_counts': status_counts,
+            'status_counts_truncated': counts_truncated,
+            'candidates': rows}
+
+
 def _research_snapshot(doc, read_status, now):
     """Validate a stored research snapshot and project it through an allowlist.
 
@@ -359,7 +425,8 @@ def _research_snapshot(doc, read_status, now):
                 'candidates_truncated': False, 'shortlist_truncated': False,
                 'skipped_candidate_count': 0, 'skipped_shortlist_count': 0,
                 'rejection_reason_counts': {}, 'reasons_truncated': False,
-                'technical_scoring': None, 'forecast_journal': None}
+                'technical_scoring': None, 'forecast_journal': None,
+                'news': None, 'execution_cost_floor': None}
     if read_status != 'ok':
         snapshot['status'] = read_status
         return snapshot
@@ -390,6 +457,8 @@ def _research_snapshot(doc, read_status, now):
         'reasons_truncated': reasons_truncated,
         'technical_scoring': _snapshot_technical_scoring(doc.get('technical_scoring')),
         'forecast_journal': _snapshot_journal(doc.get('forecast_journal')),
+        'news': _snapshot_news(doc.get('news')),
+        'execution_cost_floor': _snapshot_cost_floor(doc.get('execution_cost_floor')),
     })
     return snapshot
 
@@ -630,6 +699,79 @@ def _snapshot_detail(snapshot):
         'Snapshot status is unknown; none of its numbers are shown.')
 
 
+def _snapshot_news_block(news):
+    """Render a projected news block, or an explicit not-recorded state."""
+    head = '<h3>%s</h3>' % _t('شواهد خبری', 'News evidence')
+    if not news:
+        return head + '<p class="research-empty">%s</p>' % _t(
+            'بلوک خبر در این اسنپ‌شات ثبت نشده است؛ نبود آن به معنی «هیچ خبری نبود» نیست.',
+            'No news block was recorded in this snapshot; absence is not "no news existed".')
+    meta = '<p>%s: %s · %s: %s · %s: %s · %s: %s / %s / %s</p>' % (
+        _t('سطح ریسک خبر', 'News risk level'),
+        '<bdi dir="ltr">%s</bdi>' % _e(news.get('status')) if news.get('status') else
+        _t('ثبت نشده', 'Not recorded'),
+        _t('تیترها', 'Headlines'), _number(news.get('headline_count'), 0),
+        _t('منابع', 'Sources'), _number(news.get('source_count'), 0),
+        _t('فیدها (تلاش/موفق/ناموفق)', 'Feeds (tried/ok/failed)'), _number(news.get('feeds_tried'), 0),
+        _number(news.get('feeds_ok'), 0), _number(news.get('feeds_failed'), 0))
+    rows = []
+    for row in news.get('feeds', []):
+        rows.append(['<bdi dir="ltr">%s</bdi>' % _e(row.get('site', '')),
+                     _t('بله', 'Yes') if row.get('ok') else _t('خیر', 'No'),
+                     _number(row.get('status'), 0),
+                     _number(row.get('entry_count'), 0),
+                     '<bdi dir="ltr">%s</bdi>' % _e(row.get('route', '')) if row.get('route') else
+                     _t('ثبت نشده', 'Not recorded')])
+    feeds = _table([_t('فید', 'Feed'), _t('موفق', 'OK'), _t('کد وضعیت', 'Status code'),
+                    _t('تعداد ورودی', 'Entry count'), _t('مسیر', 'Route')], rows) if rows else (
+        '<p class="research-empty">%s</p>' % _t('ردیف فیدی ثبت نشده است.',
+                                                'No per-feed row was recorded.'))
+    return head + meta + feeds + '<p class="research-caveat">%s</p>' % _t(
+        'شمارش تیترها از فیدهای عمومی RSS است و درستی یا اثرگذاری خبر را تأیید نمی‌کند؛ فید ناموفق ناموفق نمایش داده می‌شود و صفر تیتر به معنی نبود رویداد نیست.',
+        'Headline counts come from public RSS feeds and do not verify accuracy or influence; a failed feed stays marked failed and zero headlines do not prove no event happened.')
+
+
+def _snapshot_cost_floor_block(cost):
+    """Render a projected cost-floor block; it is an estimate, never a signal."""
+    head = '<h3>%s</h3>' % _t('کف هزینهٔ اجرا (برآورد پژوهشی)', 'Execution cost floor (research estimate)')
+    if not cost:
+        return head + '<p class="research-empty">%s</p>' % _t(
+            'بلوک کف هزینهٔ اجرا در این اسنپ‌شات ثبت نشده است؛ نبود آن به معنی هزینهٔ صفر نیست.',
+            'No execution cost-floor block was recorded in this snapshot; absence is not zero cost.')
+    meta = '<p>%s: %s · %s: %s · %s: %s</p>' % (
+        _t('مبلغ اسمی پیکربندی‌شده', 'Configured notional'), _number(cost.get('configured_notional_quote')),
+        _t('سطوح عمق پیکربندی‌شده', 'Configured depth levels'), _number(cost.get('configured_depth_levels'), 0),
+        _t('نسخهٔ مدل هزینه', 'Cost model version'),
+        '<bdi dir="ltr">%s</bdi>' % _e(cost.get('model_version')) if cost.get('model_version') else
+        _t('ثبت نشده', 'Not recorded'))
+    count_rows = [[_e(reason), _number(count, 0)]
+                  for reason, count in _obj(cost.get('status_counts')).items()]
+    counts = _table([_t('وضعیت امکان‌سنجی', 'Feasibility status'), _t('تعداد', 'Count')],
+                    count_rows) if count_rows else (
+        '<p class="research-empty">%s</p>' % _t('شمار وضعیتی ثبت نشده است.',
+                                                'No status count was recorded.'))
+    if cost.get('status_counts_truncated'):
+        counts += '<p>%s</p>' % _t('بخشی از شمار وضعیت‌ها کوتاه شده است.',
+                                   'Some status counts were truncated to bound the page.')
+    rows = []
+    for row in cost.get('candidates', []):
+        rows.append(['<bdi dir="ltr">%s</bdi>' % _e(row.get('symbol', '')),
+                     _e(row.get('status', '')),
+                     _e(row.get('reason', '')),
+                     '<bdi dir="ltr">%s</bdi>' % _e(row.get('model_version', '')) if row.get('model_version') else
+                     _t('ثبت نشده', 'Not recorded'),
+                     _number(row.get('total_round_trip_cost_bps'), 1)])
+    candidates = _table([_t('نماد', 'Symbol'), _t('وضعیت', 'Status'), _t('دلیل', 'Reason'),
+                         _t('نسخهٔ مدل هزینه', 'Cost model version'),
+                         _t('هزینهٔ رفت‌وبرگشت (bps)', 'Round-trip cost (bps)')], rows) if rows else (
+        '<p class="research-empty">%s</p>' % _t(
+            'ردیف امکان‌سنجی معتبری ثبت نشده است؛ این با «همهٔ نمادها امکان‌پذیرند» یکی نیست.',
+            'No valid feasibility row was recorded; this is not the same as "every symbol is feasible".'))
+    return head + meta + counts + candidates + '<p class="research-caveat">%s</p>' % _t(
+        'این کف هزینه از مبلغ اسمی و سطوح عمق پیکربندی‌شده برآورد می‌شود: نه تضمین کارمزد واقعی است، نه مجوز سفارش و نه اثبات واجد شرایط بودن paper.',
+        'This floor is estimated from the configured notional and depth levels: not a guarantee of real fees, not an order authorization and not proof of paper eligibility.')
+
+
 def _research_snapshot_section(snapshot):
     snapshot = _obj(snapshot)
     status = snapshot.get('status') if snapshot.get('status') in STATES else 'unknown'
@@ -702,6 +844,8 @@ def _research_snapshot_section(snapshot):
             _t('فهرست کوتاه', 'Shortlist'), shortlist,
             _t('کاندیدهای غربال‌شده', 'Screened candidates'), candidates,
             ''.join('<p>%s</p>' % note for note in notes)))
+        inner.append(_snapshot_news_block(_obj(snapshot.get('news'))))
+        inner.append(_snapshot_cost_floor_block(_obj(snapshot.get('execution_cost_floor'))))
     inner.append('<p class="research-caveat">%s</p>' % _t(
         'این اسنپ‌شات فقط شواهد ذخیره‌شده را نشان می‌دهد: نه مجوز معامله، نه اثبات واجد شرایط بودن paper و نه ادعای دقت پیش‌بینی. این بخش فقط‌خواندنی است و هیچ کنترل سفارش یا فعال‌سازی ندارد.',
         'This snapshot displays stored evidence only: not an order authorization, not proof of paper eligibility and not a forecast-accuracy claim. This view is read-only and has no order or activation control.'))

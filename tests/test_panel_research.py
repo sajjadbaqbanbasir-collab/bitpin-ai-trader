@@ -567,6 +567,136 @@ class ResearchTests(unittest.TestCase):
         self.assertIn('Inconsistent or unknown', section)
         self.assertNotIn('>Consistent<', section)
 
+    def test_news_block_is_projected_bounded_and_rendered(self):
+        feeds = [{'site': 'S%d' % i, 'ok': i % 2 == 0, 'status': 200,
+                  'entry_count': i, 'route': 'rss'} for i in range(12)]
+        feeds += [{'site': '<script>alert(1)</script>', 'ok': True},
+                  'not-a-feed',
+                  {'site': 'x' * 90, 'ok': True}]
+        self.write('memecoin_research', self.snapshot(
+            schema_version=2,
+            news={'status': 'moderate', 'headline_count': 4, 'source_count': 3,
+                  'feeds_tried': 12, 'feeds_ok': 10, 'feeds_failed': 2,
+                  'feeds': feeds, 'hostile': 'must-not-leave-helper'}))
+        snapshot = self.collect()['research_snapshot']
+        self.assertEqual(snapshot['status'], 'accepted')
+        news = snapshot['news']
+        self.assertEqual(news['status'], 'moderate')
+        self.assertEqual(news['headline_count'], 4)
+        self.assertEqual(len(news['feeds']), research.MAX_NEWS_FEEDS_SHOWN)
+        self.assertTrue(news['feeds'][0]['ok'])
+        self.assertFalse(news['feeds'][1]['ok'])
+        self.assertEqual(news['feeds'][1]['route'], 'rss')
+        self.assertNotIn('must-not-leave-helper', json.dumps(snapshot))
+        with use('en'):
+            section = self.section(research.render(self.collect()))
+        self.assertIn('News evidence', section)
+        self.assertIn('News risk level', section)
+        self.assertIn('moderate', section)
+        self.assertIn('Feeds (tried/ok/failed)', section)
+        self.assertIn('12</bdi> / <bdi dir="ltr">10</bdi> / <bdi dir="ltr">2</bdi>', section)
+        self.assertIn('<bdi dir="ltr">S0</bdi>', section)
+        self.assertNotIn('S9', section)
+        self.assertNotIn('<script', section)
+        self.assertNotIn('x' * 90, section)
+        self.assertNotIn('research-status good', section)
+
+    def test_absent_news_block_is_explicitly_not_recorded(self):
+        self.write('memecoin_research', self.snapshot(schema_version=2))
+        snapshot = self.collect()['research_snapshot']
+        self.assertIsNone(snapshot['news'])
+        with use('en'):
+            section = self.section(research.render(self.collect()))
+        self.assertIn('News evidence', section)
+        self.assertIn('No news block was recorded', section)
+        self.assertIn('absence is not', section)
+        self.assertIn('no news existed', section)
+
+    def test_malformed_news_block_is_dropped_rather_than_rendered(self):
+        for hostile in (['not-a-mapping'], 'text', 7):
+            self.write('memecoin_research', self.snapshot(schema_version=2, news=hostile))
+            with self.subTest(hostile=hostile):
+                snapshot = self.collect()['research_snapshot']
+                self.assertEqual(snapshot['status'], 'accepted')
+                self.assertIsNone(snapshot['news'])
+
+    def test_empty_producer_news_block_is_not_rendered_as_zero_headlines(self):
+        empty = {'status': '', 'headline_count': 0, 'source_count': 0,
+                 'feeds_tried': 0, 'feeds_ok': 0, 'feeds_failed': 0, 'feeds': []}
+        self.write('memecoin_research', self.snapshot(schema_version=2, news=empty))
+        self.assertIsNone(self.collect()['research_snapshot']['news'])
+        with use('en'):
+            section = self.section(research.render(self.collect()))
+        self.assertIn('No news block was recorded', section)
+        recorded = dict(empty, status='low', feeds_tried=1, feeds_ok=1)
+        self.write('memecoin_research', self.snapshot(schema_version=2, news=recorded))
+        snapshot = self.collect()['research_snapshot']
+        self.assertEqual(snapshot['news']['status'], 'low')
+        self.assertEqual(snapshot['news']['headline_count'], 0)
+        with use('en'):
+            section = self.section(research.render(self.collect()))
+        self.assertNotIn('No news block was recorded', section)
+        self.assertIn('Headlines', section)
+
+    def test_cost_floor_block_is_projected_and_rendered_without_order_authority(self):
+        self.write('memecoin_research', self.snapshot(
+            schema_version=2,
+            execution_cost_floor={
+                'configured_notional_quote': 250000.0, 'configured_depth_levels': 5,
+                'model_version': 'cost-model-1', 'status_counts': {'feasible': 1, 'too_expensive': 1},
+                'execution_mode': 'paper_only', 'order_authorized': False,
+                'candidates': [
+                    {'symbol': 'BTC_IRT', 'status': 'feasible', 'reason': 'within_budget',
+                     'model_version': 'cost-model-1', 'total_round_trip_cost_bps': 12.5},
+                    {'symbol': '<script>', 'status': 'feasible'},
+                    'not-a-candidate',
+                    {'symbol': 'ETH_IRT', 'status': 'too_expensive', 'reason': 'cost_above_budget',
+                     'model_version': 'cost-model-1', 'total_round_trip_cost_bps': 90},
+                ]}))
+        snapshot = self.collect()['research_snapshot']
+        self.assertEqual(snapshot['status'], 'accepted')
+        cost = snapshot['execution_cost_floor']
+        self.assertEqual(cost['configured_notional_quote'], 250000.0)
+        self.assertEqual(cost['configured_depth_levels'], 5)
+        self.assertEqual(cost['status_counts'], {'feasible': 1, 'too_expensive': 1})
+        self.assertEqual([row['symbol'] for row in cost['candidates']], ['BTC_IRT', 'ETH_IRT'])
+        self.assertNotIn('order_authorized', json.dumps(snapshot))
+        with use('en'):
+            section = self.section(research.render(self.collect()))
+        self.assertIn('Execution cost floor (research estimate)', section)
+        self.assertIn('250,000.00', section)
+        self.assertIn('cost-model-1', section)
+        self.assertIn('within_budget', section)
+        self.assertIn('12.5', section)
+        self.assertIn('not an order authorization', section)
+        self.assertNotIn('<script', section)
+        self.assertNotIn('research-status good', section)
+
+    def test_cost_floor_block_refuses_non_paper_or_authorized_claims(self):
+        for overrides in ({'execution_mode': 'live', 'order_authorized': False},
+                          {'execution_mode': 'paper_only', 'order_authorized': True},
+                          {'execution_mode': 'paper_only', 'order_authorized': 0}):
+            block = {'configured_notional_quote': 250000.0}
+            block.update(overrides)
+            self.write('memecoin_research', self.snapshot(schema_version=2, execution_cost_floor=block))
+            with self.subTest(overrides=overrides):
+                snapshot = self.collect()['research_snapshot']
+                self.assertEqual(snapshot['status'], 'accepted')
+                self.assertIsNone(snapshot['execution_cost_floor'])
+        with use('en'):
+            section = self.section(research.render(self.collect()))
+        self.assertIn('No execution cost-floor block was recorded', section)
+        self.assertIn('absence is not zero cost', section)
+
+    def test_absent_cost_floor_block_is_not_zero_cost(self):
+        self.write('memecoin_research', self.snapshot(schema_version=2))
+        snapshot = self.collect()['research_snapshot']
+        self.assertIsNone(snapshot['execution_cost_floor'])
+        with use('en'):
+            section = self.section(research.render(self.collect()))
+        self.assertIn('No execution cost-floor block was recorded', section)
+        self.assertIn('absence is not zero cost', section)
+
     def test_memecoin_snapshot_explains_invalid_and_stale_states(self):
         self.write('memecoin_research', self.snapshot(execution_mode='live'))
         with use('en'):
