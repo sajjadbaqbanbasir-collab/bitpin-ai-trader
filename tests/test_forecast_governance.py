@@ -2,7 +2,9 @@
 import copy
 import unittest
 
-from bitpin.forecast_governance import compare_windows, promotion_gate
+from bitpin.forecast_governance import (
+    GOVERNANCE_MEANING, METRICS, SCHEMA_VERSION, compare_windows, promotion_gate,
+)
 
 
 def record(index, forecast=0.02):
@@ -94,6 +96,21 @@ class ForecastGovernanceTests(unittest.TestCase):
         self.assertEqual(result["execution_mode"], "paper_only")
         self.assertFalse(result["order_authorized"])
         self.assertEqual(promotion_gate(result)["execution_mode"], "paper_only")
+
+    def test_outputs_carry_a_schema_identifier(self):
+        result = compare_windows(self.records, self.candles, 100000, 100001)
+        self.assertEqual(result["schema_version"], SCHEMA_VERSION)
+        self.assertEqual(promotion_gate(result)["schema_version"], SCHEMA_VERSION)
+        self.assertEqual(promotion_gate(None)["schema_version"], SCHEMA_VERSION)
+
+    def test_delta_requires_descriptive_evidence_on_both_windows(self):
+        # A window that clears min_sample in count but not in verdict must still
+        # withhold every numeric delta (the explicit rule behind N43).
+        result = compare_windows(self.records, self.candles, 100000, 100001,
+                                 min_sample=21)
+        self.assertEqual(result["status"], "insufficient_sample")
+        for metric in METRICS:
+            self.assertEqual(result["deltas"][metric], "unavailable", metric)
 
 
 if __name__ == "__main__":

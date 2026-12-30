@@ -11,6 +11,7 @@ from bitpin.forecast_evaluation import (
     evaluate_forecasts,
 )
 
+SCHEMA_VERSION = 1
 METRICS = ("hit_rate", "median_forward_return", "rank_statistic", "coverage")
 GOVERNANCE_MEANING = (
     "descriptive forecast drift only; never a profitability claim, trade signal, "
@@ -47,7 +48,10 @@ def compare_windows(records, candles_by_symbol, earlier_at, later_at,
 
     The earlier and later windows are cumulative point-in-time views of the same
     records and candle history. Metrics absent in either view remain unavailable;
-    no missing metric is replaced with zero.
+    no missing metric is replaced with zero. A metric delta becomes numeric only
+    when *both* windows additionally reach ``descriptive_evidence_only`` (i.e.
+    meet ``min_sample``); otherwise every delta stays ``"unavailable"`` and the
+    comparison status is ``insufficient_sample``.
     """
     earlier_at = _finite_epoch(earlier_at, "earlier_at")
     later_at = _finite_epoch(later_at, "later_at")
@@ -68,6 +72,7 @@ def compare_windows(records, candles_by_symbol, earlier_at, later_at,
         # misleading numeric comparison.
         deltas[metric] = (b - a) if enough and a is not None and b is not None else "unavailable"
     return {
+        "schema_version": SCHEMA_VERSION,
         "status": "compared" if enough else "insufficient_sample",
         "reason": "both_windows_meet_minimum" if enough else "one_or_both_windows_below_minimum",
         "min_sample": min_sample,
@@ -86,6 +91,7 @@ def promotion_gate(summary):
     """Return a closed, non-promoting outcome; calibration never grants eligibility."""
     if not isinstance(summary, dict):
         return {
+            "schema_version": SCHEMA_VERSION,
             "status": "insufficient_evidence",
             "reason": "invalid_summary",
             "execution_mode": "paper_only",
@@ -100,6 +106,7 @@ def promotion_gate(summary):
         and summary.get("later", {}).get("verdict") == VERDICT_DESCRIPTIVE_ONLY
     )
     return {
+        "schema_version": SCHEMA_VERSION,
         "status": "not_promoted" if valid else "insufficient_evidence",
         "reason": "calibration_never_authorizes_promotion" if valid else "missing_or_insufficient_calibration_evidence",
         "execution_mode": "paper_only",

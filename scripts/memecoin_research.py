@@ -4,6 +4,8 @@ Usage: python scripts/memecoin_research.py [--quote IRT] [--quote USDT]
        [--max-symbols 100] [--depth-levels 10] [--require-rss-proxy]
        [--journal PATH] [--forecast-horizon-seconds 900]
        [--evaluate-journal PATH]
+       [--governance-journal PATH --governance-earlier-at EPOCH
+        --governance-later-at EPOCH]
 This command scans active Bitpin markets across supported quote assets. It reads
 public market data and trusted RSS headlines only; it never loads credentials
 or imports an order/broker/runner path. With ``--journal`` it also appends the
@@ -12,6 +14,11 @@ evidence file; that file is research evidence, not an order authorization.
 With ``--evaluate-journal`` it instead resolves already journaled forecasts
 against later public candle closes and prints a calibration report. That mode
 performs no research scan, writes nothing, and authorizes no order.
+With ``--governance-journal`` plus ``--governance-earlier-at`` and
+``--governance-later-at`` it compares the same journal at two earlier/later
+point-in-time windows and prints a descriptive drift block. That mode also runs
+no research scan, writes nothing, and authorizes no order; a corrupt, unreadable
+or absent journal is refused explicitly rather than being compared as empty.
 """
 import argparse
 import json
@@ -29,6 +36,10 @@ from bitpin.api import BitpinClient  # noqa: E402
 from bitpin.execution_feasibility import parse_notional  # noqa: E402
 from bitpin.forecast_evaluation import (  # noqa: E402
     MAX_MIN_SAMPLE, MIN_SAMPLE_FOR_VERDICT, TIMEFRAME_SECONDS, evaluate_forecasts,
+)
+from bitpin.forecast_governance import (  # noqa: E402
+    GOVERNANCE_MEANING, SCHEMA_VERSION as GOVERNANCE_SCHEMA_VERSION,
+    compare_windows, promotion_gate,
 )
 from bitpin.memecoin_market_data import (  # noqa: E402
     BitpinReadOnlyMarketData, MarketDataUnavailable,
@@ -737,6 +748,125 @@ def _render_evaluation_summary(payload):
     return "\n".join(lines)
 
 
+def _governance_failure(status, error):
+    return {
+        "status": status,
+        "error": error,
+        "execution_mode": "paper_only",
+        "order_authorized": False,
+        "meaning": GOVERNANCE_MEANING,
+    }
+
+
+def _govern_forecast_journal(client, journal_path, earlier_at, later_at, timeframe,
+                             candle_limit, min_sample, max_symbols):
+    """Compare the same forecast journal at two point-in-time windows; write nothing.
+
+    Returns ``(payload, exit_code)``. Corrupt or unreadable journals are refused,
+    and an absent journal file is refused as ``journal_missing`` instead of being
+    silently compared as empty (N52). An *existing but empty* journal still
+    compares as ``insufficient_sample`` (records=0) with exit code 0 documented in
+    ``docs/FORECAST_GOVERNANCE_FA.md``. No candidate, order, or shortlist field is
+    ever produced here, so this block cannot change paper eligibility.
+    """
+    try:
+        journal = JsonlResearchForecastJournal(journal_path)
+        inspection = journal.inspect()
+    except ForecastJournalError as exc:
+        return (_governance_failure("journal_unreadable", type(exc).__name__),
+                EVALUATION_EXIT_UNREADABLE_JOURNAL)
+    except ValueError as exc:
+        return (_governance_failure("journal_unreadable", type(exc).__name__),
+                EVALUATION_EXIT_UNREADABLE_JOURNAL)
+    if inspection["status"] == "corrupt":
+        payload = _governance_failure("journal_corrupt", "ForecastJournalError")
+        payload["corrupt_lines"] = inspection["corrupt_lines"]
+        payload["truncated_final_line"] = inspection["truncated_final_line"]
+        return payload, EVALUATION_EXIT_UNREADABLE_JOURNAL
+    if inspection["status"] == "empty" and not os.path.exists(journal.path):
+        return (_governance_failure("journal_missing", "FileNotFoundError"),
+                EVALUATION_EXIT_UNREADABLE_JOURNAL)
+
+    records = inspection["records"]
+    symbols = sorted({
+        record["symbol"] for record in records
+        if isinstance(record, dict) and isinstance(record.get("symbol"), str)
+    })
+    selected = symbols[:max_symbols]
+    adapter = BitpinReadOnlyMarketData(client, depth_levels=1)
+    candles_by_symbol, read_errors = {}, {}
+    for symbol in selected:
+        try:
+            candles_by_symbol[symbol] = adapter.public_candles(
+                symbol, timeframe=timeframe, limit=candle_limit)
+        except (MarketDataUnavailable, ValueError) as exc:
+            read_errors[symbol] = type(exc).__name__
+    try:
+        comparison = compare_windows(
+            records, candles_by_symbol, earlier_at, later_at,
+            timeframe=timeframe, min_sample=min_sample)
+    except ValueError as exc:
+        return (_governance_failure("governance_unavailable", type(exc).__name__), 2)
+    gate = promotion_gate(comparison)
+    return {
+        "status": "governed",
+        "timeframe": timeframe,
+        "schema_version": GOVERNANCE_SCHEMA_VERSION,
+        "execution_mode": "paper_only",
+        "order_authorized": False,
+        "governance": {
+            "schema_version": GOVERNANCE_SCHEMA_VERSION,
+            "execution_mode": "paper_only",
+            "order_authorized": False,
+            "meaning": GOVERNANCE_MEANING,
+            "journal": {
+                "inspect_status": inspection["status"],
+                "symbols_evaluated": selected,
+                "symbols_skipped_due_to_limit": max(0, len(symbols) - len(selected)),
+                "candle_read_errors": read_errors,
+                "candle_limit": candle_limit,
+                "writes_performed": False,
+            },
+            "comparison": comparison,
+            "promotion_gate": gate,
+        },
+    }, 0
+
+
+def _render_governance_summary(payload):
+    lines = ["Forecast governance drift (research evidence only, never promotion):"]
+    lines.append("  status: %s" % payload.get("status"))
+    if payload.get("status") != "governed":
+        lines.append("  error: %s" % payload.get("error"))
+        if payload.get("corrupt_lines"):
+            lines.append("  corrupt lines: %s" % payload["corrupt_lines"])
+        return "\n".join(lines)
+    governance = payload.get("governance") or {}
+    comparison = governance.get("comparison") or {}
+    gate = governance.get("promotion_gate") or {}
+    lines.append(
+        "  timeframe=%s; earlier_at=%s; later_at=%s; min_sample=%s"
+        % (payload.get("timeframe"), comparison.get("earlier_at"),
+           comparison.get("later_at"), comparison.get("min_sample")))
+    lines.append("  comparison=%s (%s)"
+                 % (comparison.get("status"), comparison.get("reason")))
+    for window in ("earlier", "later"):
+        side = comparison.get(window) or {}
+        lines.append(
+            "  %s: verdict=%s; records=%s; resolved=%s; coverage=%.4f"
+            % (window, side.get("verdict"), side.get("record_count"),
+               side.get("resolved_count"), side.get("coverage") or 0.0))
+    deltas = comparison.get("deltas") or {}
+    lines.append("  deltas: %s" % (
+        ", ".join("%s=%s" % item for item in sorted(deltas.items())) or "none"))
+    lines.append("  promotion_gate=%s (%s)"
+                 % (gate.get("status"), gate.get("reason")))
+    lines.append(
+        "Note: descriptive drift only; a delta requires descriptive_evidence_only "
+        "on both windows and never authorizes an order.")
+    return "\n".join(lines)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--quote", action="append", dest="quotes",
@@ -782,6 +912,19 @@ def main(argv=None):
                         help="atomically write a validated, paper-only research "
                              "snapshot JSON to PATH after a completed report; "
                              "omit to write nothing")
+    parser.add_argument("--governance-journal", default=None, metavar="PATH",
+                        help="compare this local forecast journal at two point-in-time "
+                             "windows; requires --governance-earlier-at and "
+                             "--governance-later-at; runs no research scan and writes "
+                             "nothing")
+    parser.add_argument("--governance-earlier-at", type=float, default=None,
+                        metavar="EPOCH",
+                        help="earlier evaluation epoch in seconds for "
+                             "--governance-journal")
+    parser.add_argument("--governance-later-at", type=float, default=None,
+                        metavar="EPOCH",
+                        help="later evaluation epoch in seconds for "
+                             "--governance-journal")
     args = parser.parse_args(argv)
     if args.max_symbols < 1 or args.max_symbols > 100:
         parser.error("--max-symbols must be between 1 and 100")
@@ -796,6 +939,44 @@ def main(argv=None):
         )
     if args.save is not None and not args.save.strip():
         parser.error("--save requires a non-empty path")
+    if any(value is not None for value in (
+            args.governance_journal, args.governance_earlier_at,
+            args.governance_later_at)):
+        if (args.governance_journal is None or args.governance_earlier_at is None
+                or args.governance_later_at is None):
+            parser.error(
+                "--governance-journal, --governance-earlier-at and "
+                "--governance-later-at must be provided together")
+        if not args.governance_journal.strip():
+            parser.error("--governance-journal requires a non-empty path")
+        if args.journal is not None:
+            parser.error("--governance-journal cannot be combined with --journal")
+        if args.evaluate_journal is not None:
+            parser.error(
+                "--governance-journal cannot be combined with --evaluate-journal")
+        if args.save is not None:
+            parser.error("--governance-journal cannot be combined with --save")
+        if args.execution_notional is not None:
+            parser.error(
+                "--governance-journal cannot be combined with --execution-notional")
+        if not (math.isfinite(args.governance_earlier_at)
+                and args.governance_earlier_at > 0):
+            parser.error("--governance-earlier-at must be a positive finite epoch")
+        if not (math.isfinite(args.governance_later_at)
+                and args.governance_later_at > 0):
+            parser.error("--governance-later-at must be a positive finite epoch")
+        if args.governance_later_at <= args.governance_earlier_at:
+            parser.error(
+                "--governance-later-at must be greater than --governance-earlier-at")
+        if not 1 <= args.evaluation_candle_limit <= 500:
+            parser.error("--evaluation-candle-limit must be between 1 and 500")
+        if not 1 <= args.evaluation_max_symbols <= MAX_EVALUATION_SYMBOLS:
+            parser.error(
+                "--evaluation-max-symbols must be between 1 and %d"
+                % MAX_EVALUATION_SYMBOLS)
+        if not 1 <= args.min_evaluation_sample <= MAX_MIN_SAMPLE:
+            parser.error(
+                "--min-evaluation-sample must be between 1 and %d" % MAX_MIN_SAMPLE)
     if args.evaluate_journal is not None:
         if args.journal is not None:
             parser.error("--evaluate-journal cannot be combined with --journal")
@@ -817,6 +998,18 @@ def main(argv=None):
 
     # Deliberately instantiate without api_key, secret_key, or state_dir.
     client = create_public_market_client()
+    if args.governance_journal is not None:
+        payload, exit_code = _govern_forecast_journal(
+            client, args.governance_journal, args.governance_earlier_at,
+            args.governance_later_at, args.evaluation_timeframe,
+            args.evaluation_candle_limit, args.min_evaluation_sample,
+            args.evaluation_max_symbols,
+        )
+        if args.format == "text":
+            print(_render_governance_summary(payload))
+        else:
+            print(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
+        return exit_code
     if args.evaluate_journal is not None:
         payload, exit_code = _evaluate_journal(
             client, args.evaluate_journal, args.evaluation_timeframe,
