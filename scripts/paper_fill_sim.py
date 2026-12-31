@@ -17,6 +17,13 @@ is never used, and runs the staged fill simulation in
 ``bitpin.journal_staged_fill``, which reports every unusable record as a named
 refusal instead of dropping it silently.
 
+A saved research report carries no order book by safety design: the producer
+strips ``bid_levels``, ``ask_levels``, ``recent_trades`` and
+``candles_by_timeframe`` before writing a candidate. ``--report`` therefore
+cannot produce a fill; it reports the named refusal
+``refused_snapshot_without_levels`` and ``--journal`` is the replay route for a
+recorded book.
+
 Nothing here contacts an exchange, loads credentials, or imports a broker,
 runner, or order path. The optional ``--ledger`` file records simulated fill
 evidence outside runner/broker state. Every output keeps
@@ -44,6 +51,14 @@ from bitpin.journal_staged_fill import (  # noqa: E402
 )
 
 STATUS_NO_RECORDED_SNAPSHOT = "refused_no_recorded_snapshot"
+STATUS_SNAPSHOT_WITHOUT_LEVELS = "refused_snapshot_without_levels"
+SNAPSHOT_MISSING_LEVELS = "refused_snapshot_missing_levels"
+SNAPSHOT_MALFORMED_LEVELS = "refused_snapshot_malformed_levels"
+UNUSABLE_BOOK_REASON = (
+    "the recorded source carries no usable bid_levels/ask_levels for this symbol "
+    "at or before the decision time; a saved research report strips the book by "
+    "safety design, so replay recorded books with --journal"
+)
 MAX_INPUT_BYTES = 64 * 1024 * 1024
 EXIT_OK = 0
 EXIT_INVALID_INPUT = 2
@@ -101,7 +116,7 @@ def snapshots_from_report(payload):
 
 
 def _load_records(path, extractor=None):
-    """Parse JSONL records, or a whole JSON document when one is present."""
+    """Parse records with their 1-based source ordinal (JSONL line or list index)."""
     text = _read_text(path)
     stripped = text.strip()
     if not stripped:
@@ -111,21 +126,21 @@ def _load_records(path, extractor=None):
     except ValueError:
         document = None
     if document is not None:
-        if extractor is not None:
-            extracted = extractor(document)
-            if extracted is not None:
-                return extracted
-        if isinstance(document, list):
-            return document
-        if isinstance(document, dict):
-            return [document]
-        raise InputError("JSON document is not a record list or a research report")
+        records = extractor(document) if extractor is not None else None
+        if records is None:
+            if isinstance(document, list):
+                records = document
+            elif isinstance(document, dict):
+                records = [document]
+            else:
+                raise InputError("JSON document is not a record list or a research report")
+        return [(ordinal, record) for ordinal, record in enumerate(records, 1)]
     records = []
     for number, line in enumerate(stripped.splitlines(), 1):
         if not line.strip():
             continue
         try:
-            records.append(json.loads(line))
+            records.append((number, json.loads(line)))
         except ValueError:
             raise InputError("invalid JSON on line %d" % number)
     if not records:
@@ -133,11 +148,54 @@ def _load_records(path, extractor=None):
     return records
 
 
-def load_snapshots(path):
-    """Index recorded snapshots by symbol, reporting every unusable record."""
+def _positive_decimal(value):
+    """True for a value the fill contract can price: positive, finite, numeric."""
+    if isinstance(value, bool):
+        return False
+    try:
+        number = Decimal(str(value).strip())
+    except (ArithmeticError, ValueError, TypeError):
+        return False
+    return number.is_finite() and number > 0
+
+
+def _usable_level_side(rows):
+    """True when one recorded side is a non-empty list of price/amount rows."""
+    if not isinstance(rows, (list, tuple)) or not rows:
+        return False
+    for row in rows:
+        if not isinstance(row, (list, tuple)) or len(row) < 2:
+            return False
+        if not (_positive_decimal(row[0]) and _positive_decimal(row[1])):
+            return False
+    return True
+
+
+def _book_status(record):
+    """Named refusal for a record whose book cannot price a fill, else ``None``."""
+    for key in ("bid_levels", "ask_levels"):
+        rows = record.get(key)
+        if not isinstance(rows, (list, tuple)) or not rows:
+            return SNAPSHOT_MISSING_LEVELS
+        if not _usable_level_side(rows):
+            return SNAPSHOT_MALFORMED_LEVELS
+    return None
+
+
+def load_snapshots(path, report_source=False):
+    """Index recorded snapshots that can actually price a fill.
+
+    A record is indexed only when it carries a usable ``symbol``, a usable
+    ``observed_at``, and both book sides as non-empty price/amount lists, so a
+    newer level-less record can never shadow an older usable one. Every record
+    that is read but not indexed is counted in ``invalid_records`` and named in
+    ``refusals``; no payload value is echoed. ``report_source`` additionally
+    counts level-less candidates in ``report_snapshots_without_levels``.
+    """
     records = _load_records(path, snapshots_from_report)
-    index, invalid = {}, 0
-    for record in records:
+    index, invalid, refusals = {}, 0, []
+    refused_at, report_without_levels = {}, 0
+    for ordinal, record in records:
         if not isinstance(record, dict):
             invalid += 1
             continue
@@ -146,11 +204,20 @@ def load_snapshots(path):
         if not isinstance(symbol, str) or not symbol or observed_at is None:
             invalid += 1
             continue
+        book_status = _book_status(record)
+        if book_status is not None:
+            invalid += 1
+            refusals.append({"line": ordinal, "symbol": symbol, "status": book_status})
+            refused_at.setdefault(symbol, []).append(observed_at)
+            if report_source and book_status == SNAPSHOT_MISSING_LEVELS:
+                report_without_levels += 1
+            continue
         index.setdefault(symbol, []).append((observed_at, record))
     for rows in index.values():
         rows.sort(key=lambda row: row[0])
     return {"index": index, "loaded": len(records), "invalid_records": invalid,
-            "symbols": sorted(index)}
+            "symbols": sorted(index), "refusals": refusals, "refused_at": refused_at,
+            "report_snapshots_without_levels": report_without_levels}
 
 
 def load_journal_snapshots(path, max_snapshot_age_seconds):
@@ -185,7 +252,7 @@ def load_intents(path, max_intents):
     records = _load_records(path)
     if len(records) > max_intents:
         raise InputError("intent count exceeds the configured bound")
-    return records
+    return [record for _, record in records]
 
 
 def select_snapshot(index, symbol, decision_at):
@@ -200,10 +267,17 @@ def select_snapshot(index, symbol, decision_at):
     return selected
 
 
-def _refusal_without_snapshot(intent, reason):
+def _refused_before(refused_at, symbol, decision_at):
+    """True when an unusable-book record for the symbol is at or before the decision."""
+    if not isinstance(symbol, str) or decision_at is None:
+        return False
+    return any(stamp <= decision_at for stamp in refused_at.get(symbol, ()))
+
+
+def _refusal_without_snapshot(intent, reason, status=STATUS_NO_RECORDED_SNAPSHOT):
     return {
         "model_version": MODEL_VERSION,
-        "status": STATUS_NO_RECORDED_SNAPSHOT,
+        "status": status,
         "reason": reason,
         "symbol": intent.get("symbol") if isinstance(intent, dict) else None,
         "decision_at": _epoch(intent.get("decision_at")) if isinstance(intent, dict) else None,
@@ -248,15 +322,20 @@ def simulate_intents(snapshots, intents, latency_seconds, queue_ahead_ratio,
     """Simulate every intent in file order and summarize the outcome counts."""
     results, summary_counts = [], {}
     spent, received, net, costs = Decimal(0), Decimal(0), Decimal(0), []
-    no_snapshot = 0
+    no_snapshot = without_levels = 0
     for intent in intents:
         symbol = intent.get("symbol") if isinstance(intent, dict) else None
         decision_at = _epoch(intent.get("decision_at")) if isinstance(intent, dict) else None
         snapshot = select_snapshot(snapshots["index"], symbol, decision_at)
         if snapshot is None:
-            result = _refusal_without_snapshot(
-                intent, "no recorded snapshot exists at or before the decision time")
-            no_snapshot += 1
+            if _refused_before(snapshots.get("refused_at", {}), symbol, decision_at):
+                result = _refusal_without_snapshot(
+                    intent, UNUSABLE_BOOK_REASON, STATUS_SNAPSHOT_WITHOUT_LEVELS)
+                without_levels += 1
+            else:
+                result = _refusal_without_snapshot(
+                    intent, "no recorded snapshot exists at or before the decision time")
+                no_snapshot += 1
         else:
             result = simulate_staged_fill(
                 snapshot, intent, latency_seconds=latency_seconds,
@@ -282,6 +361,7 @@ def simulate_intents(snapshots, intents, latency_seconds, queue_ahead_ratio,
             "partial_fill": summary_counts.get("partial_fill", 0),
             "refused": refused,
             "no_recorded_snapshot": no_snapshot,
+            "no_usable_book": without_levels,
             "status_counts": summary_counts,
             "simulated_spent_quote": _decimal_text(spent),
             "simulated_received_quote": _decimal_text(received),
@@ -314,11 +394,24 @@ def _append_to_ledger(ledger_path, results, write_errors):
 
 
 def build_payload(snapshots, snapshots_path, intents, intents_path, config,
-                  ledger_path, journal_path=None):
+                  ledger_path, journal_path=None, report_source=False):
     outcome = simulate_intents(
         snapshots, intents, config["latency_seconds"], config["queue_ahead_ratio"],
         config["max_snapshot_age_seconds"], config["taker_fee_rate"],
     )
+    inputs = {
+        "snapshots_provided": snapshots_path is not None,
+        "journal_provided": journal_path is not None,
+        "snapshots_loaded": snapshots["loaded"],
+        "invalid_snapshot_records": snapshots["invalid_records"],
+        "snapshot_refusals": snapshots.get("refusals", []),
+        "snapshot_symbols": snapshots["symbols"],
+        "intents_provided": intents_path is not None,
+        "intents_loaded": len(intents),
+    }
+    if report_source:
+        inputs["report_snapshots_without_levels"] = snapshots.get(
+            "report_snapshots_without_levels", 0)
     payload = {
         "status": "completed",
         "mode": "paper_fill_simulation",
@@ -332,15 +425,7 @@ def build_payload(snapshots, snapshots_path, intents, intents_path, config,
             "max_snapshot_age_seconds": config["max_snapshot_age_seconds"],
             "taker_fee_rate": str(config["taker_fee_rate"]),
         },
-        "inputs": {
-            "snapshots_provided": snapshots_path is not None,
-            "journal_provided": journal_path is not None,
-            "snapshots_loaded": snapshots["loaded"],
-            "invalid_snapshot_records": snapshots["invalid_records"],
-            "snapshot_symbols": snapshots["symbols"],
-            "intents_provided": intents_path is not None,
-            "intents_loaded": len(intents),
-        },
+        "inputs": inputs,
         "summary": outcome["summary"],
         "results": [_result_row(result) for result in outcome["results"]],
         "ledger": {"enabled": False, "status": "not_configured",
@@ -391,6 +476,8 @@ def _render_text(payload):
         f"(orders authorized: {bool(payload['order_authorized'])})",
         f"Snapshots loaded: {payload['inputs']['snapshots_loaded']} "
         f"(unusable records skipped: {payload['inputs']['invalid_snapshot_records']})",
+        f"Snapshot refusals: {len(payload['inputs']['snapshot_refusals'])} "
+        "(named in inputs.snapshot_refusals)",
         f"Intents: {summary['intents']}; filled: {summary['filled']}; "
         f"partial: {summary['partial_fill']}; refused: {summary['refused']}",
         "Refusal counts: " + (
@@ -409,6 +496,12 @@ def _render_text(payload):
         "snapshots. It is not a profit estimate, trade signal, or order "
         "authorization.",
     ]
+    if "report_snapshots_without_levels" in payload["inputs"]:
+        lines.insert(7, (
+            "Report snapshots without levels: "
+            f"{payload['inputs']['report_snapshots_without_levels']} "
+            "(--report carries no book by safety design; --journal is the "
+            "recorded-book replay route)"))
     return "\n".join(lines)
 
 
@@ -486,6 +579,7 @@ def main(argv=None):
         }, ensure_ascii=False, indent=2))
         return EXIT_INVALID_INPUT
     snapshots_path = sources[0][1]
+    report_source = args.report is not None
 
     config = {
         "latency_seconds": args.latency_seconds,
@@ -506,7 +600,7 @@ def main(argv=None):
             snapshots = load_journal_snapshots(
                 args.journal, config["max_snapshot_age_seconds"])
         else:
-            snapshots = load_snapshots(snapshots_path)
+            snapshots = load_snapshots(snapshots_path, report_source=report_source)
         intents = load_intents(args.intents, args.max_intents)
     except (InputError, JournalReadError) as exc:
         print(json.dumps({
@@ -518,6 +612,7 @@ def main(argv=None):
     payload, ledger_failed = build_payload(
         snapshots, None if args.journal is not None else snapshots_path,
         intents, args.intents, config, args.ledger, journal_path=args.journal,
+        report_source=report_source,
     )
     if args.format == "text":
         print(_render_text(payload))
