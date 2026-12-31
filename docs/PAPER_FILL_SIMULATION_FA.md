@@ -22,7 +22,9 @@
 ## ۲. مراحل (stages)
 
 هر نتیجه فهرست `stages` دارد و مرحله‌های بعدی پس از خودداری، `not_reached`
-می‌شوند.
+می‌شوند. مرحلهٔ `intent` **همیشه اول و مستقل از در دسترس بودن snapshot** ارزیابی
+می‌شود (بخش ۴-۲)؛ پس یک intent غیر paper هرگز با وضعیت خانوادهٔ snapshot گزارش
+نمی‌شود.
 
 | مرحله | شرط عبور | دلیل خودداری نام‌دار |
 |---|---|---|
@@ -248,6 +250,41 @@ python scripts/paper_fill_sim.py --journal bitpin-public-market.jsonl \
 - `execution_mode="paper_only"` و `order_authorized=false` در همهٔ این
   خودداری‌ها حفظ می‌شود و هیچ سطحی برای پرکردن ساخته نمی‌شود.
 
+### ۴-۲. تقدم دروازهٔ intent بر هر پرسش دربارهٔ دفتر ثبت‌شده (Run 17 / N78)
+
+پیش از Run 17، اسکریپت نخست snapshot را انتخاب می‌کرد و تنها اگر snapshotی پیدا
+می‌شد intent را اعتبارسنجی می‌کرد. نتیجه این بود که یک intent زنده یا بدشکل، در
+نبود دفتر قابل‌استفاده، به‌جای وضعیت دروازه با
+`refused_no_recorded_snapshot` گزارش می‌شد؛ یعنی مهم‌ترین شاهدِ کارکردن دروازهٔ
+paper-only پنهان می‌ماند و ترتیب مرحله‌ها هم از خروجی خوانا نبود. اکنون:
+
+- مرحلهٔ `intent` **همیشه اول و مستقل از در دسترس بودن snapshot** ارزیابی می‌شود.
+  `bitpin.paper_fill_simulation.gate_intent(...)` تنها سازوکار این دروازه است و
+  هم `simulate_staged_fill` و هم `scripts/paper_fill_sim.py` آن را صدا می‌زنند؛
+  قاعده‌ها یک‌جا و یک‌بار تعریف شده‌اند و هیچ قاعده‌ای تکرار یا بازچینش نشده است.
+- اگر دروازه رد کند، همان وضعیت نام‌دار (`refused_non_paper_intent`،
+  `refused_unknown_intent_field`، `refused_invalid_intent`) برگردانده می‌شود،
+  مرحلهٔ `intent` مقدار `refused` و همهٔ مرحله‌های بعدی `not_reached` دارند.
+- سه وضعیت خانوادهٔ snapshot (`refused_no_recorded_snapshot`،
+  `refused_snapshot_without_levels`، `refused_snapshot_unusable_record`) فقط برای
+  intentهایی تولید می‌شوند که از دروازه گذشته باشند. نتیجهٔ آن‌ها مرحلهٔ `intent`
+  را `passed` و مرحلهٔ `latency` را `refused` نشان می‌دهد و `fill_attempt_at`
+  برابر `decision_at + latency_seconds` است، پس ترتیب چهار مرحله از خروجی خوانا
+  است.
+- `decision_at` غیرقابل‌تفسیر پیش‌تر روی همهٔ مسیرها `refused_no_recorded_snapshot`
+  می‌گرفت؛ اکنون `refused_invalid_intent` است، چون ایراد در intent است نه در دفتر.
+- `summary.intent_gate_refusals` شمار خودداری‌های دروازه را جدا می‌شمارد (مجموع
+  سه وضعیت بالا، مشتق از `summary.status_counts`) و خروجی `--format text` آن را
+  در خط `Intent gate refusals: N` چاپ می‌کند، تا نقض دروازه بدون تجزیهٔ
+  `status_counts` دیده شود. شمارنده‌های `no_recorded_snapshot`، `no_usable_book`
+  و `no_usable_record` معنای پیشین خود را نگه می‌دارند.
+- قاعده‌های دروازه، قرارداد اعتبارسنجی snapshot، رفتار آداپتر
+  `bitpin.journal_staged_fill` و قاعدهٔ حذف دفتر در تولیدکنندهٔ پژوهش تغییر
+  نکرده‌اند؛ intentهایی که از دروازه می‌گذرند بیت‌به‌بیت همان نتیجهٔ پیش از Run 17
+  را می‌دهند.
+- `execution_mode="paper_only"` و `order_authorized=false` در همهٔ این
+  خودداری‌ها حفظ می‌شود و هیچ سطحی برای پرکردن ساخته نمی‌شود.
+
 ## ۵. طرح‌وارهٔ ledger و رویهٔ تعمیر
 
 هر خط یک JSON با این کلیدها است: `schema_version`، `fill_id`، `content_hash`،
@@ -299,7 +336,11 @@ python scripts/paper_fill_sim.py --journal bitpin-public-market.jsonl \
   بدون دفترِ جدیدتر که رکورد سالم قدیمی‌تر را پنهان نمی‌کند (N75) در هر دو ترتیب،
   نام‌دار بودن رکورد بدشکل، گزارش تولیدکننده با دفتر حذف‌شده که پرکردن نمی‌دهد و
   `refused_snapshot_without_levels` را با ارجاع به `--journal` برمی‌گرداند، و
-  گزارش دست‌سازِ دارای دفتر که همچنان پر می‌کند.
+  گزارش دست‌سازِ دارای دفتر که همچنان پر می‌کند؛ و ترتیب مرحله‌ها (Run 17): هر
+  وضعیت دروازهٔ intent بدون هیچ snapshot قابل‌استفاده، حفظ
+  `refused_no_recorded_snapshot` برای intent معتبر، چاپ‌نشدن مقدار فیلد ناشناخته،
+  یکسان‌بودن پاسخ روی مسیرهای `--snapshots`، `--journal` و `--report`، نرسیدن
+  intent زنده به ledger، و شمارندهٔ `summary.intent_gate_refusals` در JSON و متن.
 - `tests/test_research_isolation.py`: ماژول شبیه‌ساز در فهرست ماژول‌های پژوهش با
   allowlist ثابت import قرار دارد.
 - `tests/test_journal_staged_fill.py`: قرارداد snapshot آداپتر، `observed_at`

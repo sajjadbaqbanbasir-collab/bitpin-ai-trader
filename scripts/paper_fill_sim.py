@@ -10,10 +10,12 @@ The command is fully offline. It reads already-recorded public market snapshots
 (a JSONL of snapshot records, the JSON report printed by
 ``scripts/memecoin_research.py --format json``, or a JSONL journal written by
 ``bitpin.market_journal``) and a JSONL of explicit paper-only order intents.
-Exactly one recorded source must be supplied. For each intent it selects the
-newest snapshot observed at or before the intent decision time, so future data
-is never used, and runs the staged fill simulation in
-``bitpin.paper_fill_simulation``. Journal records are converted by
+Exactly one recorded source must be supplied. The paper-only intent gate of
+``bitpin.paper_fill_simulation`` is evaluated first and independently of the
+recorded source, so an intent-only violation is always named as such. For each
+gate-passing intent the newest snapshot observed at or before the intent decision
+time is selected, so future data is never used, and the staged fill simulation in
+``bitpin.paper_fill_simulation`` runs. Journal records are converted by
 ``bitpin.journal_staged_fill``, which reports every unusable record as a named
 refusal instead of dropping it silently.
 
@@ -52,8 +54,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from bitpin.paper_fill_simulation import (  # noqa: E402
     ASSUMPTIONS, DEFAULT_LATENCY_SECONDS, DEFAULT_QUEUE_AHEAD_RATIO, FILL_STATUSES,
-    LIMITATIONS, MAX_LATENCY_SECONDS, MODEL_VERSION, PaperFillLedgerError,
-    JsonlPaperFillLedger, simulate_staged_fill,
+    GATE_REFUSAL_STATUSES, LIMITATIONS, MAX_LATENCY_SECONDS, MODEL_VERSION,
+    PaperFillLedgerError, JsonlPaperFillLedger, gate_intent, refuse_staged_fill,
+    simulate_staged_fill,
 )
 from bitpin.execution_feasibility import (  # noqa: E402
     DEFAULT_MAX_AGE_SECONDS, DEFAULT_TAKER_FEE_RATE,
@@ -346,6 +349,12 @@ def _refusal_without_snapshot(intent, reason, status=STATUS_NO_RECORDED_SNAPSHOT
     }
 
 
+def _snapshot_refusal(gated, parsed, reason, status):
+    """Refuse an already-gated intent because no usable recorded book was found."""
+    gated["fill_attempt_at"] = parsed["decision_at"] + gated["latency_seconds"]
+    return refuse_staged_fill(gated, status, reason)
+
+
 def _decimal_text(value):
     return str(value) if isinstance(value, Decimal) else None
 
@@ -371,35 +380,49 @@ def _result_row(result):
 
 def simulate_intents(snapshots, intents, latency_seconds, queue_ahead_ratio,
                      max_snapshot_age_seconds, taker_fee_rate):
-    """Simulate every intent in file order and summarize the outcome counts."""
+    """Simulate every intent in file order and summarize the outcome counts.
+
+    The paper-only intent gate is evaluated before any recorded snapshot is
+    selected, so an intent-only violation is always named as such instead of
+    being reported as a missing or unusable recorded book.
+    """
     results, summary_counts = [], {}
     spent, received, net, costs = Decimal(0), Decimal(0), Decimal(0), []
     no_snapshot = without_levels = unusable_record = 0
     for intent in intents:
-        symbol = intent.get("symbol") if isinstance(intent, dict) else None
-        decision_at = _epoch(intent.get("decision_at")) if isinstance(intent, dict) else None
-        snapshot = select_snapshot(snapshots["index"], symbol, decision_at)
-        if snapshot is None:
-            if _refused_before(snapshots.get("refused_at", {}), symbol, decision_at):
-                result = _refusal_without_snapshot(
-                    intent, UNUSABLE_BOOK_REASON, STATUS_SNAPSHOT_WITHOUT_LEVELS)
+        gated, parsed = gate_intent(
+            intent, latency_seconds, queue_ahead_ratio,
+            max_snapshot_age_seconds, taker_fee_rate,
+        )
+        if parsed is None:
+            result = gated
+        else:
+            snapshot = select_snapshot(
+                snapshots["index"], parsed["symbol"], parsed["decision_at"])
+            if snapshot is not None:
+                result = simulate_staged_fill(
+                    snapshot, intent, latency_seconds=latency_seconds,
+                    queue_ahead_ratio=queue_ahead_ratio,
+                    max_snapshot_age_seconds=max_snapshot_age_seconds,
+                    taker_fee_rate=taker_fee_rate,
+                )
+            elif _refused_before(
+                    snapshots.get("refused_at", {}), parsed["symbol"],
+                    parsed["decision_at"]):
+                result = _snapshot_refusal(
+                    gated, parsed, UNUSABLE_BOOK_REASON, STATUS_SNAPSHOT_WITHOUT_LEVELS)
                 without_levels += 1
             elif _has_unusable_record(
-                    snapshots.get("unusable_record_symbols", ()), symbol):
-                result = _refusal_without_snapshot(
-                    intent, UNUSABLE_RECORD_REASON, STATUS_SNAPSHOT_UNUSABLE_RECORD)
+                    snapshots.get("unusable_record_symbols", ()), parsed["symbol"]):
+                result = _snapshot_refusal(
+                    gated, parsed, UNUSABLE_RECORD_REASON, STATUS_SNAPSHOT_UNUSABLE_RECORD)
                 unusable_record += 1
             else:
-                result = _refusal_without_snapshot(
-                    intent, "no recorded snapshot exists at or before the decision time")
+                result = _snapshot_refusal(
+                    gated, parsed,
+                    "no recorded snapshot exists at or before the decision time",
+                    STATUS_NO_RECORDED_SNAPSHOT)
                 no_snapshot += 1
-        else:
-            result = simulate_staged_fill(
-                snapshot, intent, latency_seconds=latency_seconds,
-                queue_ahead_ratio=queue_ahead_ratio,
-                max_snapshot_age_seconds=max_snapshot_age_seconds,
-                taker_fee_rate=taker_fee_rate,
-            )
         status = result.get("status")
         summary_counts[status] = summary_counts.get(status, 0) + 1
         if status in FILL_STATUSES:
@@ -417,6 +440,8 @@ def simulate_intents(snapshots, intents, latency_seconds, queue_ahead_ratio,
             "filled": summary_counts.get("filled", 0),
             "partial_fill": summary_counts.get("partial_fill", 0),
             "refused": refused,
+            "intent_gate_refusals": sum(
+                summary_counts.get(status, 0) for status in GATE_REFUSAL_STATUSES),
             "no_recorded_snapshot": no_snapshot,
             "no_usable_book": without_levels,
             "no_usable_record": unusable_record,
@@ -538,6 +563,8 @@ def _render_text(payload):
         "(named in inputs.snapshot_refusals)",
         f"Intents: {summary['intents']}; filled: {summary['filled']}; "
         f"partial: {summary['partial_fill']}; refused: {summary['refused']}",
+        f"Intent gate refusals: {summary['intent_gate_refusals']} "
+        "(intent stage is evaluated before any snapshot lookup)",
         "Refusal counts: " + (
             ", ".join(f"{status}={count}" for status, count in
                       sorted(summary["status_counts"].items()))

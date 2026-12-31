@@ -16,6 +16,9 @@ from scripts.paper_fill_sim import (  # noqa: E402
     SNAPSHOT_MISSING_LEVELS, SNAPSHOT_NOT_A_MAPPING, SNAPSHOT_REFUSAL_STATUSES,
     SNAPSHOT_UNUSABLE_OBSERVED_AT, SNAPSHOT_UNUSABLE_SYMBOL, main,
 )
+from bitpin.paper_fill_simulation import (  # noqa: E402
+    GATE_REFUSAL_STATUSES, REFUSED_STATUSES,
+)
 
 
 def _snapshot(symbol="DOGE_USDT", observed_at=995.0, mid="100", **overrides):
@@ -594,6 +597,172 @@ class SnapshotRefusalAttributionTests(_Base):
             SNAPSHOT_NOT_A_MAPPING, SNAPSHOT_UNUSABLE_SYMBOL,
             SNAPSHOT_UNUSABLE_OBSERVED_AT,
         )))
+
+
+class IntentGateOrderingTests(_Base):
+    """Run 17 (N78): the intent gate answers before any recorded-book question."""
+
+    def _unusable_source(self):
+        # One read record that cannot be indexed, and no record for DOGE_USDT.
+        return self._write_jsonl("snap.jsonl", [
+            {"symbol": "", "observed_at": 995.0, "mid_price": "100",
+             "bid_levels": [["99", "2"]], "ask_levels": [["100", "2"]]},
+        ])
+
+    def _journal_record(self, symbol="DOGE_USDT", received_at=1000.0):
+        return {
+            "schema_version": 1,
+            "event_id": "0f4b4b6e-1d5b-4a5c-9f5f-000000000017",
+            "source": "bitpin_public_market",
+            "event_type": "websocket_order_book_snapshot",
+            "symbol": symbol,
+            "received_at": received_at,
+            "source_timestamp": received_at - 0.5,
+            "payload": {"symbol": symbol, "bids": [["99", "2"], ["98", "4"]],
+                        "asks": [["100", "2"], ["101", "4"]],
+                        "timestamp": received_at - 0.5},
+            "status": "recorded",
+        }
+
+    def _gate_status(self, intent_record, gate_refused=True):
+        intents = os.path.join(self.dir, "intents.jsonl")
+        with open(intents, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(intent_record) + "\n")
+        code, stdout, _ = self._run(
+            ["--snapshots", self._unusable_source(), "--intents", intents])
+        self.assertEqual(code, EXIT_OK)
+        payload = json.loads(stdout)
+        result = payload["results"][0]
+        self.assertEqual([stage["stage"] for stage in result["stages"]],
+                         ["intent", "latency", "participation", "cost_model"])
+        self.assertEqual(result["stages"][0]["status"],
+                         "refused" if gate_refused else "passed")
+        self.assertEqual([stage["status"] for stage in result["stages"][1:]],
+                         ["not_reached"] * 3 if gate_refused
+                         else ["refused", "not_reached", "not_reached"])
+        self.assertEqual(result["execution_mode"], "paper_only")
+        self.assertFalse(result["order_authorized"])
+        self.assertIsNone(result["spent_quote"])
+        return result["status"], payload
+
+    def test_live_intent_is_named_even_without_a_usable_snapshot(self):
+        status, payload = self._gate_status(_intent(execution_mode="live"))
+        self.assertEqual(status, "refused_non_paper_intent")
+        self.assertEqual(payload["summary"]["intent_gate_refusals"], 1)
+        self.assertEqual(payload["summary"]["no_recorded_snapshot"], 0)
+        self.assertEqual(payload["summary"]["no_usable_book"], 0)
+
+    def test_order_authorized_intent_is_named_even_without_a_usable_snapshot(self):
+        status, _ = self._gate_status(_intent(order_authorized=True))
+        self.assertEqual(status, "refused_non_paper_intent")
+
+    def test_unknown_intent_field_is_named_even_without_a_usable_snapshot(self):
+        status, _ = self._gate_status(_intent(api_key="SECRET-VALUE"))
+        self.assertEqual(status, "refused_unknown_intent_field")
+
+    def test_non_mapping_intent_is_named_even_without_a_usable_snapshot(self):
+        status, _ = self._gate_status(["not", "an", "intent"])
+        self.assertEqual(status, "refused_invalid_intent")
+
+    def test_negative_notional_is_named_even_without_a_usable_snapshot(self):
+        status, _ = self._gate_status(_intent(notional="-5"))
+        self.assertEqual(status, "refused_invalid_intent")
+
+    def test_unreadable_decision_at_is_refused_as_an_invalid_intent(self):
+        # Previously this intent could only ever be reported as a missing
+        # snapshot, even when a usable snapshot existed.
+        status, _ = self._gate_status(_intent(decision_at="not-a-time"))
+        self.assertEqual(status, "refused_invalid_intent")
+        snapshots = self._write_jsonl("snap.jsonl", [_snapshot()])
+        intents = self._write_jsonl(
+            "intents.jsonl", [_intent(decision_at="not-a-time")])
+        code, stdout, _ = self._run(
+            ["--snapshots", snapshots, "--intents", intents])
+        self.assertEqual(code, EXIT_OK)
+        self.assertEqual(json.loads(stdout)["results"][0]["status"],
+                         "refused_invalid_intent")
+
+    def test_valid_intent_without_any_record_keeps_the_missing_snapshot_status(self):
+        status, payload = self._gate_status(
+            _intent(symbol="WIF_USDT"), gate_refused=False)
+        self.assertEqual(status, "refused_no_recorded_snapshot")
+        self.assertEqual(payload["summary"]["intent_gate_refusals"], 0)
+        self.assertEqual(payload["summary"]["no_recorded_snapshot"], 1)
+        result = payload["results"][0]
+        self.assertEqual(result["symbol"], "WIF_USDT")
+        self.assertEqual(result["fill_attempt_at"], 1002.0)
+        self.assertEqual(result["stages"][0]["status"], "passed")
+
+    def test_unknown_field_value_is_never_echoed(self):
+        status, payload = self._gate_status(
+            _intent(token="SECRET-VALUE", password="SECRET-VALUE"))
+        self.assertEqual(status, "refused_unknown_intent_field")
+        rendered = json.dumps(payload)
+        self.assertNotIn("SECRET-VALUE", rendered)
+        self.assertIn("password", payload["results"][0]["reason"])
+        self.assertIn("token", payload["results"][0]["reason"])
+
+    def test_live_intent_never_reaches_the_ledger(self):
+        snapshots = self._write_jsonl("snap.jsonl", [_snapshot()])
+        intents = self._write_jsonl(
+            "intents.jsonl", [_intent(execution_mode="live")])
+        ledger = os.path.join(self.dir, "fills.jsonl")
+        code, stdout, _ = self._run(
+            ["--snapshots", snapshots, "--intents", intents, "--ledger", ledger])
+        self.assertEqual(code, EXIT_OK)
+        payload = json.loads(stdout)
+        self.assertEqual(payload["results"][0]["status"],
+                         "refused_non_paper_intent")
+        self.assertEqual(payload["ledger"]["appended"], 0)
+        self.assertFalse(os.path.exists(ledger))
+
+    def test_journal_route_answers_the_intent_gate_first(self):
+        journal = self._write_jsonl(
+            "journal.jsonl", [self._journal_record(received_at=1000.0)])
+        intents = self._write_jsonl(
+            "intents.jsonl", [_intent(execution_mode="live")])
+        code, stdout, _ = self._run(
+            ["--journal", journal, "--intents", intents])
+        self.assertEqual(code, EXIT_OK)
+        payload = json.loads(stdout)
+        # The record is too old to adapt, so no snapshot is indexed at all.
+        self.assertEqual(payload["inputs"]["adapted_journal_records"], 0)
+        self.assertEqual(payload["results"][0]["status"],
+                         "refused_non_paper_intent")
+        self.assertEqual(payload["summary"]["intent_gate_refusals"], 1)
+        self.assertEqual(payload["summary"]["no_recorded_snapshot"], 0)
+
+    def test_report_route_answers_the_intent_gate_first(self):
+        report = self._write_json("report.json", {
+            "candidates": [{"snapshot": _producer_snapshot()}],
+        })
+        intents = self._write_jsonl(
+            "intents.jsonl", [_intent(api_key="SECRET-VALUE")])
+        code, stdout, _ = self._run(["--report", report, "--intents", intents])
+        self.assertEqual(code, EXIT_OK)
+        payload = json.loads(stdout)
+        self.assertEqual(payload["inputs"]["report_snapshots_without_levels"], 1)
+        self.assertEqual(payload["results"][0]["status"],
+                         "refused_unknown_intent_field")
+        self.assertEqual(payload["summary"]["no_usable_book"], 0)
+        self.assertNotIn("SECRET-VALUE", stdout)
+
+    def test_text_format_prints_the_gate_counter(self):
+        snapshots = self._write_jsonl("snap.jsonl", [_snapshot()])
+        intents = self._write_jsonl(
+            "intents.jsonl", [_intent(execution_mode="live"), _intent()])
+        code, stdout, _ = self._run(
+            ["--snapshots", snapshots, "--intents", intents, "--format", "text"])
+        self.assertEqual(code, EXIT_OK)
+        self.assertIn("Intent gate refusals: 1", stdout)
+        self.assertIn("orders authorized: False", stdout)
+
+    def test_gate_refusal_set_names_the_three_intent_statuses(self):
+        self.assertEqual(GATE_REFUSAL_STATUSES, frozenset((
+            "refused_non_paper_intent", "refused_unknown_intent_field",
+            "refused_invalid_intent",
+        )))
+        self.assertTrue(GATE_REFUSAL_STATUSES.issubset(REFUSED_STATUSES))
 
 
 if __name__ == "__main__":

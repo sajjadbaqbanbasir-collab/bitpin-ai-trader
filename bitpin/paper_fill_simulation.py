@@ -3,7 +3,10 @@
 The simulator walks one already-recorded snapshot through explicit stages:
 
 1. intent gate — only a paper-only intent that explicitly refuses order
-   authorization and asks for a simulated taker buy is accepted;
+   authorization and asks for a simulated taker buy is accepted. This stage is
+   evaluated first and independently of snapshot availability, by
+   :func:`gate_intent`, so an intent-only violation is always named before any
+   recorded-book question is asked;
 2. latency — the fill attempt happens ``latency_seconds`` after the decision, and
    the snapshot must still be fresh at that attempt time;
 3. participation — only ``1 - queue_ahead_ratio`` of every visible level is
@@ -54,6 +57,11 @@ REFUSED_STATUSES = frozenset({
     STATUS_REFUSED_INVALID_INTENT, STATUS_REFUSED_INVALID_SNAPSHOT,
     STATUS_REFUSED_NO_QUEUE_ACCESS, STATUS_REFUSED_STALE_AT_FILL,
     STATUS_REFUSED_COST_MODEL,
+})
+
+GATE_REFUSAL_STATUSES = frozenset({
+    STATUS_REFUSED_NON_PAPER_INTENT, STATUS_REFUSED_UNKNOWN_INTENT_FIELD,
+    STATUS_REFUSED_INVALID_INTENT,
 })
 
 INTENT_FIELDS = frozenset({
@@ -274,6 +282,32 @@ def _intent_gate(intent, result):
     return {"symbol": symbol, "notional": notional, "decision_at": decision_at}
 
 
+def gate_intent(intent, latency_seconds=DEFAULT_LATENCY_SECONDS,
+                queue_ahead_ratio=DEFAULT_QUEUE_AHEAD_RATIO,
+                max_snapshot_age_seconds=DEFAULT_MAX_AGE_SECONDS,
+                taker_fee_rate=DEFAULT_TAKER_FEE_RATE):
+    """Evaluate only the paper-only intent gate, before any snapshot is looked up.
+
+    Returns ``(result, parsed)``. ``parsed`` is ``None`` when the gate refused;
+    ``result`` then carries the named gate status with the ``intent`` stage
+    refused and every later stage ``not_reached``. A passing gate returns the
+    base result with the accepted intent fields and the ``intent`` stage passed,
+    so a caller may refuse it later without re-running the gate. Configuration
+    values raise ``ValueError`` exactly as :func:`simulate_staged_fill` does.
+    """
+    latency = _latency(latency_seconds)
+    ratio = _queue_ahead_ratio(queue_ahead_ratio)
+    max_age = _max_age(max_snapshot_age_seconds)
+    fee_rate = _fee_rate(taker_fee_rate)
+    result = _base_result(latency, ratio, max_age, fee_rate)
+    return result, _intent_gate(intent, result)
+
+
+def refuse_staged_fill(result, status, reason, stage=STAGE_LATENCY):
+    """Refuse a gated result at ``stage`` and close every later stage."""
+    return _refuse(result, status, reason, stage)
+
+
 def _queue_view(snapshot, ratio):
     """Scale every visible level amount by the reachable share, or report why not."""
     keep = Decimal(1) - ratio
@@ -320,9 +354,7 @@ def simulate_staged_fill(snapshot, intent, latency_seconds=DEFAULT_LATENCY_SECON
     ratio = _queue_ahead_ratio(queue_ahead_ratio)
     max_age = _max_age(max_snapshot_age_seconds)
     fee_rate = _fee_rate(taker_fee_rate)
-    result = _base_result(latency, ratio, max_age, fee_rate)
-
-    parsed = _intent_gate(intent, result)
+    result, parsed = gate_intent(intent, latency, ratio, max_age, fee_rate)
     if parsed is None:
         return result
     fill_attempt_at = parsed["decision_at"] + latency
