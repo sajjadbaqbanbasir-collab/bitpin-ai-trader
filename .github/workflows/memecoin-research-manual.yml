@@ -22,6 +22,7 @@ on:
       - "bitpin/research_forecast_journal.py"
       - "bitpin/forecast_evaluation.py"
       - "bitpin/forecast_governance.py"
+      - "bitpin/forecast_governance_snapshot.py"
       - "bitpin/execution_feasibility.py"
       - "bitpin/paper_fill_simulation.py"
       - "bitpin/market_integrity.py"

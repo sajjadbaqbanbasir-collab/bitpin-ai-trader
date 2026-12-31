@@ -12,6 +12,10 @@ import re
 import stat
 from datetime import datetime, timezone
 
+from .forecast_governance_snapshot import (
+    GovernanceSnapshotError,
+    validate_governance_document,
+)
 from .panel_i18n import Text, tr
 from .personal_wallets import WALLETS
 from .research_snapshot import COMPLETED_REPORT_STATUSES
@@ -19,6 +23,8 @@ from .research_snapshot import SUPPORTED_SCHEMA_VERSIONS as RESEARCH_SNAPSHOT_SC
 
 MAX_BYTES = 2 * 1024 * 1024
 RESEARCH_SNAPSHOT_MAX_AGE = 12 * 3600
+GOVERNANCE_SNAPSHOT_MAX_AGE = 12 * 3600
+MAX_GOVERNANCE_DELTAS_SHOWN = 4
 MAX_RESEARCH_CANDIDATES_SHOWN = 20
 MAX_RESEARCH_SHORTLIST_SHOWN = 10
 MAX_RESEARCH_REASONS_SHOWN = 8
@@ -36,6 +42,7 @@ PUBLIC_PATHS = {
     'personal_whale': '/var/lib/bitpin-personal-whale-shadow/personal-whale-shadow.json',
     'strategy': '/var/lib/bitpin-strategy-shadow/strategy-shadow.json',
     'memecoin_research': '/var/lib/bitpin-memecoin-research/research.json',
+    'forecast_governance': '/var/lib/bitpin-forecast-governance/governance.json',
 }
 LIVE_STATUS_PATH = '/var/lib/bitpin-bot/live-evidence-status.json'
 PAPER_REPLAY_REPORT_PATH = '/var/lib/bitpin-bot/paper-portfolio-replay-report.json'
@@ -90,6 +97,7 @@ NAMES = {
     'personal_whale': Text('آدرس‌های اتریوم منتسب به افراد', 'Publicly attributed ETH addresses'),
     'strategy': Text('آرشیو شواهد', 'Evidence archive'),
     'memecoin_research': Text('اسنپ‌شات پژوهش میم‌کوین', 'Memecoin research snapshot'),
+    'forecast_governance': Text('حاکمیت پیش‌بینی (پژوهش)', 'Forecast governance (research)'),
     'technical': Text('قیمت و روند', 'Price and trend'),
     'macro': Text('شرایط کلان و دیفای', 'Macro and DeFi conditions'),
     'news': Text('اخبار', 'News'),
@@ -109,7 +117,41 @@ STATES = {
     'disagreement': Text('عدم توافق منابع', 'Provider disagreement'),
     'collecting': Text('در حال دریافت', 'Collecting'), 'cooldown': Text('انتظار برای منبع', 'Provider cooldown'),
     'accepted': Text('پذیرفته‌شدهٔ پژوهشی، نه مجوز', 'Accepted research evidence, not an authorization'),
+    'recorded': Text('ثبت‌شده', 'Recorded'),
     'unknown': Text('نامشخص', 'Unknown'),
+}
+GOVERNANCE_COMPARISON = {
+    'compared': Text('مقایسه‌شده', 'Compared'),
+    'insufficient_sample': Text('نمونهٔ ناکافی', 'Insufficient sample'),
+}
+GOVERNANCE_REASONS = {
+    'both_windows_meet_minimum': Text('هر دو پنجره حداقل نمونه را دارند',
+                                      'Both windows meet the minimum sample'),
+    'one_or_both_windows_below_minimum': Text('یک یا هر دو پنجره زیر حداقل نمونه‌اند',
+                                              'One or both windows are below the minimum sample'),
+    'calibration_never_authorizes_promotion': Text('کالیبراسیون هرگز مجوز ارتقا نمی‌دهد',
+                                                   'Calibration never authorizes promotion'),
+    'missing_or_insufficient_calibration_evidence': Text('شواهد کالیبراسیون غایب یا ناکافی است',
+                                                         'Calibration evidence is missing or insufficient'),
+    'invalid_summary': Text('خلاصهٔ نامعتبر', 'Invalid summary'),
+}
+GOVERNANCE_VERDICTS = {
+    'descriptive_evidence_only': Text('فقط شواهد توصیفی', 'Descriptive evidence only'),
+    'insufficient_sample': Text('نمونهٔ ناکافی', 'Insufficient sample'),
+}
+GOVERNANCE_GATES = {
+    'not_promoted': Text('ارتقا داده نشد', 'Not promoted'),
+    'insufficient_evidence': Text('شواهد ناکافی', 'Insufficient evidence'),
+}
+GOVERNANCE_METRICS = {
+    'coverage': Text('پوشش', 'Coverage'),
+    'hit_rate': Text('نرخ برد', 'Hit rate'),
+    'median_forward_return': Text('میانهٔ بازده آینده', 'Median forward return'),
+    'rank_statistic': Text('آمار رتبه', 'Rank statistic'),
+}
+GOVERNANCE_WINDOWS = {
+    'earlier': Text('پنجرهٔ زودتر', 'Earlier window'),
+    'later': Text('پنجرهٔ بعدتر', 'Later window'),
 }
 
 
@@ -463,13 +505,42 @@ def _research_snapshot(doc, read_status, now):
     return snapshot
 
 
+def _governance_snapshot(doc, read_status, now):
+    """Re-validate the stored governance projection; never infer a comparison.
+
+    A refused, absent, stale or non-paper document yields a named status and no
+    numbers at all, so an unreadable artifact can never render as a clean drift
+    comparison with zero deltas.
+    """
+    snapshot = {'status': 'invalid', 'generated_at': _num(doc.get('generated_at')),
+                'timeframe': '', 'comparison': None, 'promotion_gate': None,
+                'journal': None}
+    if read_status != 'ok':
+        snapshot['status'] = read_status
+        return snapshot
+    try:
+        clean = validate_governance_document(doc)
+    except GovernanceSnapshotError:
+        return snapshot
+    snapshot['generated_at'] = clean['generated_at']
+    if not _fresh(clean['generated_at'], now, GOVERNANCE_SNAPSHOT_MAX_AGE):
+        snapshot['status'] = 'stale'
+        return snapshot
+    snapshot.update({'status': 'recorded', 'timeframe': clean['timeframe'],
+                     'comparison': clean['comparison'],
+                     'promotion_gate': clean['promotion_gate'],
+                     'journal': clean['journal']})
+    return snapshot
+
+
 def collect(app_dir, now):
-    """Six public snapshots, sanitized delivery receipt, and installed results."""
+    """Seven public snapshots, sanitized delivery receipt, and installed results."""
     from .live_evidence import read_delivery_status
     result = {'generated_at': now, 'sources': {}, 'flow': [], 'defi': [], 'wallets': [], 'btc_wallets': [],
               'weights': {}, 'receipt_count': None, 'live_delivery': read_delivery_status(LIVE_STATUS_PATH, now),
               'paper_replay': _paper_replay(PAPER_REPLAY_REPORT_PATH),
-              'research_snapshot': {'status': 'missing'}}
+              'research_snapshot': {'status': 'missing'},
+              'governance_snapshot': {'status': 'missing'}}
     docs = {}
     for key, path in PUBLIC_PATHS.items():
         doc, read_status = _read(path)
@@ -478,6 +549,14 @@ def collect(app_dir, now):
             result['research_snapshot'] = snapshot
             result['sources'][key] = {'status': snapshot['status'],
                                       'generated_at': snapshot.get('generated_at'),
+                                      'received_at': None}
+            docs[key] = doc
+            continue
+        if key == 'forecast_governance':
+            governance = _governance_snapshot(doc, read_status, now)
+            result['governance_snapshot'] = governance
+            result['sources'][key] = {'status': governance['status'],
+                                      'generated_at': governance.get('generated_at'),
                                       'received_at': None}
             docs[key] = doc
             continue
@@ -854,6 +933,79 @@ def _research_snapshot_section(snapshot):
         _t('اسنپ‌شات پژوهش میم‌کوین', 'Memecoin research snapshot'), _badge(status), ''.join(inner))
 
 
+def _governance_delta(value):
+    """An unavailable delta is labelled, never shown as zero."""
+    if _num(value) is None:
+        return '<span class="research-unknown">%s</span>' % _t('در دسترس نیست', 'Unavailable')
+    return '<bdi dir="ltr">%+.6f</bdi>' % value
+
+
+def _governance_section(snapshot):
+    snapshot = _obj(snapshot)
+    status = snapshot.get('status') if snapshot.get('status') in STATES else 'unknown'
+    inner = []
+    if status == 'recorded':
+        comparison = _obj(snapshot.get('comparison'))
+        gate = _obj(snapshot.get('promotion_gate'))
+        journal = _obj(snapshot.get('journal'))
+        inner.append('<div class="research-result-meta"><span>%s: %s</span><span>%s: %s</span>'
+                     '<span>%s: %s</span><span>%s: %s</span></div>' % (
+            _t('زمان ثبت', 'Recorded'), _stamp(snapshot.get('generated_at')),
+            _t('بازهٔ زمانی', 'Timeframe'), '<bdi dir="ltr">%s</bdi>' % _e(snapshot.get('timeframe', '')),
+            _t('وضعیت مقایسه', 'Comparison status'),
+            _label(comparison.get('status'), GOVERNANCE_COMPARISON),
+            _t('دلیل', 'Reason'), _label(comparison.get('reason'), GOVERNANCE_REASONS)))
+        window_rows = []
+        for window in ('earlier', 'later'):
+            row = _obj(comparison.get(window))
+            window_rows.append([_e(tr(GOVERNANCE_WINDOWS[window])),
+                                _label(row.get('verdict'), GOVERNANCE_VERDICTS),
+                                _number(row.get('record_count'), 0),
+                                _number(row.get('resolved_count'), 0),
+                                _number(row.get('coverage'), 4)])
+        windows = _table([_t('پنجره', 'Window'), _t('حکم', 'Verdict'), _t('رکورد', 'Records'),
+                          _t('حل‌شده', 'Resolved'), _t('پوشش', 'Coverage')], window_rows)
+        deltas = _obj(comparison.get('deltas'))
+        metric_rows = [[_e(tr(GOVERNANCE_METRICS[metric])), _governance_delta(deltas.get(metric))]
+                       for metric in list(GOVERNANCE_METRICS)[:MAX_GOVERNANCE_DELTAS_SHOWN]]
+        delta_table = _table([_t('معیار', 'Metric'), _t('اختلاف', 'Delta')], metric_rows)
+        inner.append('<h3>%s</h3>%s<h3>%s</h3>%s' % (
+            _t('پنجره‌های مقایسه', 'Compared windows'), windows,
+            _t('اختلاف‌ها', 'Deltas'), delta_table))
+        inner.append('<p>%s: %s · %s: %s · %s: %s · %s: %s · %s: %s</p>' % (
+            _t('دروازهٔ ارتقا', 'Promotion gate'), _label(gate.get('status'), GOVERNANCE_GATES),
+            _t('دلیل دروازه', 'Gate reason'), _label(gate.get('reason'), GOVERNANCE_REASONS),
+            _t('نمادهای ارزیابی‌شده', 'Symbols evaluated'),
+            _number(journal.get('symbols_evaluated_count'), 0),
+            _t('خطای خواندن کندل', 'Candle read errors'),
+            _number(journal.get('candle_read_error_count'), 0),
+            _t('نوشتن در حین اجرا', 'Writes during the run'),
+            _t('خیر', 'No') if journal.get('writes_performed') is False else
+            _t('نامشخص', 'Unknown')))
+    else:
+        explanation = {
+            'missing': _t('سند حاکمیت ثبت نشده است؛ این با «هیچ رانشی نبوده» یکی نیست.',
+                          'No governance record is stored; this is not the same as "no run happened".'),
+            'stale': _t('سند حاکمیت قدیمی‌تر از پنجرهٔ مجاز است و شاهد تازه‌ای نیست.',
+                        'The governance record is older than the allowed window and is not fresh evidence.'),
+            'invalid': _t('سند حاکمیت نامعتبر است و نمایش داده نمی‌شود.',
+                          'The governance record is invalid and is not displayed.'),
+        }.get(status, _t('وضعیت سند حاکمیت نامشخص است.',
+                         'The governance record status is unknown.'))
+        inner.append('<p class="research-empty">%s</p>' % explanation)
+    inner.append('<p class="research-caveat">%s</p>' % _t(
+        'این بلوک فقط شواهد رانش توصیفی را نشان می‌دهد: نه مجوز معامله، نه ارتقای استراتژی و نه اثبات سوددهی. '
+        'اختلاف عددی فقط وقتی نمایش داده می‌شود که هر دو پنجره حداقل نمونه را داشته باشند؛ در غیر این صورت «در دسترس نیست» است. '
+        'این بخش فقط‌خواندنی است و هیچ کنترل سفارش، فعال‌سازی یا ارتقا ندارد.',
+        'This block shows descriptive drift evidence only: not an order authorization, not a strategy promotion '
+        'and not a profitability claim. A numeric delta appears only when both windows meet the minimum sample; '
+        'otherwise it reads unavailable. This view is read-only and has no order, activation or promotion control.'))
+    return ('<section class="research-section" id="research-forecast-governance"><div class="research-heading">'
+            '<h2>%s</h2>%s</div>%s</section>') % (
+        _t('حاکمیت پیش‌بینی (پژوهش)', 'Forecast governance (research)'),
+        _badge(status), ''.join(inner))
+
+
 def render(data, currency='IRT', period='holdout'):
     """Authenticated panel content; all remote fields are escaped, no inline CSS/JS."""
     data = _obj(data)
@@ -872,6 +1024,7 @@ def render(data, currency='IRT', period='holdout'):
             _label(key, NAMES), _badge(row.get('status', 'missing')), _stamp(row.get('generated_at'))))
     out.append('<div class="research-sources">%s</div>' % ''.join(source_cards))
     out.append(_research_snapshot_section(data.get('research_snapshot')))
+    out.append(_governance_section(data.get('governance_snapshot')))
     out.append(_delivery(data.get('live_delivery')))
     weight_cards = []
     for key, cap in CAPS.items():

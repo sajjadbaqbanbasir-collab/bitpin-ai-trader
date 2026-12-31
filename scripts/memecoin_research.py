@@ -5,7 +5,7 @@ Usage: python scripts/memecoin_research.py [--quote IRT] [--quote USDT]
        [--journal PATH] [--forecast-horizon-seconds 900]
        [--evaluate-journal PATH]
        [--governance-journal PATH --governance-earlier-at EPOCH
-        --governance-later-at EPOCH]
+        --governance-later-at EPOCH] [--save-governance PATH]
 This command scans active Bitpin markets across supported quote assets. It reads
 public market data and trusted RSS headlines only; it never loads credentials
 or imports an order/broker/runner path. With ``--journal`` it also appends the
@@ -17,8 +17,10 @@ performs no research scan, writes nothing, and authorizes no order.
 With ``--governance-journal`` plus ``--governance-earlier-at`` and
 ``--governance-later-at`` it compares the same journal at two earlier/later
 point-in-time windows and prints a descriptive drift block. That mode also runs
-no research scan, writes nothing, and authorizes no order; a corrupt, unreadable
-or absent journal is refused explicitly rather than being compared as empty.
+no research scan and authorizes no order; a corrupt, unreadable or absent journal
+is refused explicitly rather than being compared as empty. Adding
+``--save-governance PATH`` opts in to persisting that block as a versioned,
+paper-only document for the operator panel; without it the mode writes nothing.
 """
 import argparse
 import json
@@ -40,6 +42,9 @@ from bitpin.forecast_evaluation import (  # noqa: E402
 from bitpin.forecast_governance import (  # noqa: E402
     GOVERNANCE_MEANING, SCHEMA_VERSION as GOVERNANCE_SCHEMA_VERSION,
     compare_windows, promotion_gate,
+)
+from bitpin.forecast_governance_snapshot import (  # noqa: E402
+    GovernanceSnapshotError, save_governance_snapshot,
 )
 from bitpin.memecoin_market_data import (  # noqa: E402
     BitpinReadOnlyMarketData, MarketDataUnavailable,
@@ -916,7 +921,7 @@ def main(argv=None):
                         help="compare this local forecast journal at two point-in-time "
                              "windows; requires --governance-earlier-at and "
                              "--governance-later-at; runs no research scan and writes "
-                             "nothing")
+                             "nothing unless --save-governance is also given")
     parser.add_argument("--governance-earlier-at", type=float, default=None,
                         metavar="EPOCH",
                         help="earlier evaluation epoch in seconds for "
@@ -925,6 +930,10 @@ def main(argv=None):
                         metavar="EPOCH",
                         help="later evaluation epoch in seconds for "
                              "--governance-journal")
+    parser.add_argument("--save-governance", default=None, metavar="PATH",
+                        help="atomically write the paper-only governance document to "
+                             "PATH; requires --governance-journal and a completed "
+                             "comparison; omit to write nothing")
     args = parser.parse_args(argv)
     if args.max_symbols < 1 or args.max_symbols > 100:
         parser.error("--max-symbols must be between 1 and 100")
@@ -968,6 +977,8 @@ def main(argv=None):
         if args.governance_later_at <= args.governance_earlier_at:
             parser.error(
                 "--governance-later-at must be greater than --governance-earlier-at")
+        if args.save_governance is not None and not args.save_governance.strip():
+            parser.error("--save-governance requires a non-empty path")
         if not 1 <= args.evaluation_candle_limit <= 500:
             parser.error("--evaluation-candle-limit must be between 1 and 500")
         if not 1 <= args.evaluation_max_symbols <= MAX_EVALUATION_SYMBOLS:
@@ -977,6 +988,8 @@ def main(argv=None):
         if not 1 <= args.min_evaluation_sample <= MAX_MIN_SAMPLE:
             parser.error(
                 "--min-evaluation-sample must be between 1 and %d" % MAX_MIN_SAMPLE)
+    elif args.save_governance is not None:
+        parser.error("--save-governance requires --governance-journal")
     if args.evaluate_journal is not None:
         if args.journal is not None:
             parser.error("--evaluate-journal cannot be combined with --journal")
@@ -1009,6 +1022,15 @@ def main(argv=None):
             print(_render_governance_summary(payload))
         else:
             print(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
+        if args.save_governance is not None and exit_code == 0:
+            try:
+                save_governance_snapshot(payload, args.save_governance, time.time())
+            except GovernanceSnapshotError as exc:
+                print(
+                    "governance snapshot error: %s: %s" % (exc.code, exc),
+                    file=sys.stderr,
+                )
+                return SAVE_EXIT_CODE
         return exit_code
     if args.evaluate_journal is not None:
         payload, exit_code = _evaluate_journal(
