@@ -24,6 +24,18 @@ cannot produce a fill; it reports the named refusal
 ``refused_snapshot_without_levels`` and ``--journal`` is the replay route for a
 recorded book.
 
+Every recorded snapshot that is read but not indexed is named exactly once in
+``inputs.snapshot_refusals``, so ``inputs.invalid_snapshot_records`` always
+equals ``len(inputs.snapshot_refusals)`` on all three routes. The closed status
+set is ``refused_snapshot_missing_levels``, ``refused_snapshot_malformed_levels``,
+``refused_snapshot_not_a_mapping``, ``refused_snapshot_unusable_symbol`` and
+``refused_snapshot_unusable_observed_at``; each entry carries ``line``, ``symbol``
+(echoed only when already a usable non-empty string, else ``null``) and
+``status``. An intent whose only records for its symbol were dropped for
+identity reasons is refused as ``refused_snapshot_unusable_record`` and counted
+in ``summary.no_usable_record``, keeping ``refused_no_recorded_snapshot``
+reserved for symbols with no record at all.
+
 Nothing here contacts an exchange, loads credentials, or imports a broker,
 runner, or order path. The optional ``--ledger`` file records simulated fill
 evidence outside runner/broker state. Every output keeps
@@ -52,12 +64,28 @@ from bitpin.journal_staged_fill import (  # noqa: E402
 
 STATUS_NO_RECORDED_SNAPSHOT = "refused_no_recorded_snapshot"
 STATUS_SNAPSHOT_WITHOUT_LEVELS = "refused_snapshot_without_levels"
+STATUS_SNAPSHOT_UNUSABLE_RECORD = "refused_snapshot_unusable_record"
 SNAPSHOT_MISSING_LEVELS = "refused_snapshot_missing_levels"
 SNAPSHOT_MALFORMED_LEVELS = "refused_snapshot_malformed_levels"
+SNAPSHOT_NOT_A_MAPPING = "refused_snapshot_not_a_mapping"
+SNAPSHOT_UNUSABLE_SYMBOL = "refused_snapshot_unusable_symbol"
+SNAPSHOT_UNUSABLE_OBSERVED_AT = "refused_snapshot_unusable_observed_at"
+SNAPSHOT_REFUSAL_STATUSES = frozenset({
+    SNAPSHOT_MISSING_LEVELS,
+    SNAPSHOT_MALFORMED_LEVELS,
+    SNAPSHOT_NOT_A_MAPPING,
+    SNAPSHOT_UNUSABLE_SYMBOL,
+    SNAPSHOT_UNUSABLE_OBSERVED_AT,
+})
 UNUSABLE_BOOK_REASON = (
     "the recorded source carries no usable bid_levels/ask_levels for this symbol "
     "at or before the decision time; a saved research report strips the book by "
     "safety design, so replay recorded books with --journal"
+)
+UNUSABLE_RECORD_REASON = (
+    "a recorded snapshot exists for this symbol but could not be used: its "
+    "identity or observed_at is unusable, so no fill can be priced and no level "
+    "is invented"
 )
 MAX_INPUT_BYTES = 64 * 1024 * 1024
 EXIT_OK = 0
@@ -188,25 +216,36 @@ def load_snapshots(path, report_source=False):
     A record is indexed only when it carries a usable ``symbol``, a usable
     ``observed_at``, and both book sides as non-empty price/amount lists, so a
     newer level-less record can never shadow an older usable one. Every record
-    that is read but not indexed is counted in ``invalid_records`` and named in
-    ``refusals``; no payload value is echoed. ``report_source`` additionally
-    counts level-less candidates in ``report_snapshots_without_levels``.
+    that is read but not indexed is named exactly once in ``refusals`` with a
+    status from ``SNAPSHOT_REFUSAL_STATUSES``, so ``invalid_records`` is by
+    construction ``len(refusals)``. ``symbol`` is echoed only when it is already
+    a usable non-empty string; no other payload value is echoed.
+    ``report_source`` additionally counts level-less candidates in
+    ``report_snapshots_without_levels``.
     """
     records = _load_records(path, snapshots_from_report)
-    index, invalid, refusals = {}, 0, []
-    refused_at, report_without_levels = {}, 0
+    index, refusals = {}, []
+    refused_at, unusable_symbols, report_without_levels = {}, set(), 0
     for ordinal, record in records:
         if not isinstance(record, dict):
-            invalid += 1
+            refusals.append({"line": ordinal, "symbol": None,
+                             "status": SNAPSHOT_NOT_A_MAPPING})
             continue
         symbol = record.get("symbol")
+        if not isinstance(symbol, str) or not symbol:
+            refusals.append({"line": ordinal, "symbol": None,
+                             "status": SNAPSHOT_UNUSABLE_SYMBOL})
+            continue
         observed_at = _epoch(record.get("observed_at"))
-        if not isinstance(symbol, str) or not symbol or observed_at is None:
-            invalid += 1
+        if observed_at is None:
+            # Without a usable timestamp the record cannot be placed relative to
+            # the decision time, so it is named for the symbol rather than denied.
+            refusals.append({"line": ordinal, "symbol": symbol,
+                             "status": SNAPSHOT_UNUSABLE_OBSERVED_AT})
+            unusable_symbols.add(symbol)
             continue
         book_status = _book_status(record)
         if book_status is not None:
-            invalid += 1
             refusals.append({"line": ordinal, "symbol": symbol, "status": book_status})
             refused_at.setdefault(symbol, []).append(observed_at)
             if report_source and book_status == SNAPSHOT_MISSING_LEVELS:
@@ -215,8 +254,9 @@ def load_snapshots(path, report_source=False):
         index.setdefault(symbol, []).append((observed_at, record))
     for rows in index.values():
         rows.sort(key=lambda row: row[0])
-    return {"index": index, "loaded": len(records), "invalid_records": invalid,
+    return {"index": index, "loaded": len(records), "invalid_records": len(refusals),
             "symbols": sorted(index), "refusals": refusals, "refused_at": refused_at,
+            "unusable_record_symbols": sorted(unusable_symbols),
             "report_snapshots_without_levels": report_without_levels}
 
 
@@ -225,7 +265,11 @@ def load_journal_snapshots(path, max_snapshot_age_seconds):
 
     The journal allowlist does not persist a mid price, so the recorded
     best-bid/best-ask midpoint is derived explicitly and the policy is reported
-    with the input counts. Every unusable record keeps its named refusal.
+    with the input counts. Every unusable record keeps its named refusal, and
+    ``refusals`` repeats it in the snapshot-input shape so
+    ``invalid_records == len(refusals)`` holds here exactly as it does for
+    ``--snapshots``; the journal record itself carries no usable symbol, so the
+    echoed ``symbol`` is ``None``.
     """
     read = read_journal(
         path, max_book_age_seconds=max_snapshot_age_seconds,
@@ -242,6 +286,9 @@ def load_journal_snapshots(path, max_snapshot_age_seconds):
         "loaded": read["adapted"],
         "invalid_records": read["invalid_records"],
         "symbols": sorted(index),
+        "refusals": [{"line": refusal.get("line"), "symbol": None,
+                      "status": refusal.get("status")}
+                     for refusal in read["refusals"]],
         "journal_records": read["records"],
         "journal_refusals": read["refusals"],
         "mid_price_policy": read["mid_price_policy"],
@@ -272,6 +319,11 @@ def _refused_before(refused_at, symbol, decision_at):
     if not isinstance(symbol, str) or decision_at is None:
         return False
     return any(stamp <= decision_at for stamp in refused_at.get(symbol, ()))
+
+
+def _has_unusable_record(symbols, symbol):
+    """True when a record for the symbol was read but dropped for identity reasons."""
+    return isinstance(symbol, str) and symbol in (symbols or ())
 
 
 def _refusal_without_snapshot(intent, reason, status=STATUS_NO_RECORDED_SNAPSHOT):
@@ -322,7 +374,7 @@ def simulate_intents(snapshots, intents, latency_seconds, queue_ahead_ratio,
     """Simulate every intent in file order and summarize the outcome counts."""
     results, summary_counts = [], {}
     spent, received, net, costs = Decimal(0), Decimal(0), Decimal(0), []
-    no_snapshot = without_levels = 0
+    no_snapshot = without_levels = unusable_record = 0
     for intent in intents:
         symbol = intent.get("symbol") if isinstance(intent, dict) else None
         decision_at = _epoch(intent.get("decision_at")) if isinstance(intent, dict) else None
@@ -332,6 +384,11 @@ def simulate_intents(snapshots, intents, latency_seconds, queue_ahead_ratio,
                 result = _refusal_without_snapshot(
                     intent, UNUSABLE_BOOK_REASON, STATUS_SNAPSHOT_WITHOUT_LEVELS)
                 without_levels += 1
+            elif _has_unusable_record(
+                    snapshots.get("unusable_record_symbols", ()), symbol):
+                result = _refusal_without_snapshot(
+                    intent, UNUSABLE_RECORD_REASON, STATUS_SNAPSHOT_UNUSABLE_RECORD)
+                unusable_record += 1
             else:
                 result = _refusal_without_snapshot(
                     intent, "no recorded snapshot exists at or before the decision time")
@@ -362,6 +419,7 @@ def simulate_intents(snapshots, intents, latency_seconds, queue_ahead_ratio,
             "refused": refused,
             "no_recorded_snapshot": no_snapshot,
             "no_usable_book": without_levels,
+            "no_usable_record": unusable_record,
             "status_counts": summary_counts,
             "simulated_spent_quote": _decimal_text(spent),
             "simulated_received_quote": _decimal_text(received),

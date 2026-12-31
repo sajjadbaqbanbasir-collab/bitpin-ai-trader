@@ -12,7 +12,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from scripts import paper_fill_sim  # noqa: E402
 from scripts.paper_fill_sim import (  # noqa: E402
-    EXIT_INVALID_INPUT, EXIT_LEDGER_FAILED, EXIT_OK, main,
+    EXIT_INVALID_INPUT, EXIT_LEDGER_FAILED, EXIT_OK, SNAPSHOT_MALFORMED_LEVELS,
+    SNAPSHOT_MISSING_LEVELS, SNAPSHOT_NOT_A_MAPPING, SNAPSHOT_REFUSAL_STATUSES,
+    SNAPSHOT_UNUSABLE_OBSERVED_AT, SNAPSHOT_UNUSABLE_SYMBOL, main,
 )
 
 
@@ -202,6 +204,11 @@ class SafetyTests(_Base):
         self.assertEqual(payload["inputs"]["snapshots_loaded"], 3)
         self.assertEqual(payload["inputs"]["invalid_snapshot_records"], 2)
         self.assertEqual(payload["inputs"]["snapshot_symbols"], ["DOGE_USDT"])
+        self.assertEqual(len(payload["inputs"]["snapshot_refusals"]),
+                         payload["inputs"]["invalid_snapshot_records"])
+        self.assertEqual([refusal["status"] for refusal in
+                          payload["inputs"]["snapshot_refusals"]],
+                         [SNAPSHOT_UNUSABLE_OBSERVED_AT, SNAPSHOT_NOT_A_MAPPING])
 
     def test_ledger_failure_returns_three_and_still_prints_the_report(self):
         snapshots = self._write_jsonl("snap.jsonl", [_snapshot()])
@@ -427,6 +434,166 @@ class InputTests(_Base):
         self.assertEqual(len(payload["limitations"]), 6)
         self.assertEqual(payload["summary"]["simulated_spent_quote"],
                          str(Decimal("150.0")))
+
+
+class SnapshotRefusalAttributionTests(_Base):
+    """Run 16 (N76): every dropped record is named, never only the book ones."""
+
+    def _mixed(self):
+        return self._write_jsonl("snap.jsonl", [
+            _snapshot(),
+            ["not", "a", "record"],
+            {"observed_at": 990.0},
+            {"symbol": 12345, "observed_at": 991.0},
+            {"symbol": "PEPE_USDT", "observed_at": "not-a-time",
+             "bid_levels": [["1", "1"]], "ask_levels": [["2", "1"]]},
+            _snapshot(symbol="BONK_USDT", observed_at=993.0, ask_levels=[]),
+            _snapshot(symbol="WIF_USDT", observed_at=993.0, ask_levels=[["100"]]),
+        ])
+
+    def test_every_dropped_record_is_named_once_across_all_five_statuses(self):
+        snapshots = self._mixed()
+        intents = self._write_jsonl("intents.jsonl", [_intent()])
+        code, stdout, _ = self._run(["--snapshots", snapshots, "--intents", intents])
+        self.assertEqual(code, EXIT_OK)
+        payload = json.loads(stdout)
+        refusals = payload["inputs"]["snapshot_refusals"]
+        self.assertEqual(payload["inputs"]["snapshots_loaded"], 7)
+        self.assertEqual(payload["inputs"]["invalid_snapshot_records"], 6)
+        self.assertEqual(len(refusals), 6)
+        self.assertEqual([refusal["line"] for refusal in refusals], [2, 3, 4, 5, 6, 7])
+        self.assertEqual({refusal["status"] for refusal in refusals},
+                         SNAPSHOT_REFUSAL_STATUSES)
+        for refusal in refusals:
+            self.assertEqual(sorted(refusal), ["line", "status", "symbol"])
+        self.assertEqual(payload["inputs"]["snapshot_symbols"], ["DOGE_USDT"])
+        self.assertEqual(payload["summary"]["filled"], 1)
+        self.assertEqual(payload["execution_mode"], "paper_only")
+        self.assertFalse(payload["order_authorized"])
+
+    def test_not_a_mapping_record_is_named_without_a_symbol(self):
+        path = os.path.join(self.dir, "snap.jsonl")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(_snapshot()) + "\n")
+            handle.write(json.dumps("not a record") + "\n")
+        intents = self._write_jsonl("intents.jsonl", [_intent()])
+        code, stdout, _ = self._run(["--snapshots", path, "--intents", intents])
+        self.assertEqual(code, EXIT_OK)
+        payload = json.loads(stdout)
+        self.assertEqual(payload["inputs"]["snapshot_refusals"], [
+            {"line": 2, "symbol": None, "status": SNAPSHOT_NOT_A_MAPPING},
+        ])
+        self.assertEqual(payload["summary"]["filled"], 1)
+
+    def test_unusable_symbol_is_named_and_its_value_is_not_echoed(self):
+        snapshots = self._write_jsonl("snap.jsonl", [
+            {"symbol": 12345, "observed_at": 995.0,
+             "bid_levels": [["99", "2"]], "ask_levels": [["100", "2"]]},
+            {"symbol": "", "observed_at": 996.0},
+        ])
+        intents = self._write_jsonl("intents.jsonl", [_intent()])
+        code, stdout, _ = self._run(["--snapshots", snapshots, "--intents", intents])
+        self.assertEqual(code, EXIT_OK)
+        payload = json.loads(stdout)
+        self.assertEqual(payload["inputs"]["snapshot_refusals"], [
+            {"line": 1, "symbol": None, "status": SNAPSHOT_UNUSABLE_SYMBOL},
+            {"line": 2, "symbol": None, "status": SNAPSHOT_UNUSABLE_SYMBOL},
+        ])
+        self.assertNotIn("12345", stdout)
+
+    def test_unusable_observed_at_record_is_named(self):
+        snapshots = self._write_jsonl("snap.jsonl", [
+            {"symbol": "PEPE_USDT", "observed_at": None},
+            {"symbol": "BONK_USDT", "observed_at": -1.0},
+        ])
+        intents = self._write_jsonl("intents.jsonl", [_intent()])
+        code, stdout, _ = self._run(["--snapshots", snapshots, "--intents", intents])
+        self.assertEqual(code, EXIT_OK)
+        payload = json.loads(stdout)
+        self.assertEqual(payload["inputs"]["snapshot_refusals"], [
+            {"line": 1, "symbol": "PEPE_USDT", "status": SNAPSHOT_UNUSABLE_OBSERVED_AT},
+            {"line": 2, "symbol": "BONK_USDT", "status": SNAPSHOT_UNUSABLE_OBSERVED_AT},
+        ])
+
+    def test_record_with_unusable_timestamp_is_not_reported_as_missing(self):
+        # N76 end to end: a record exists for the symbol, so the refusal must not
+        # claim that no recorded snapshot exists.
+        snapshots = self._write_jsonl("snap.jsonl", [
+            {"symbol": "PEPE_USDT", "observed_at": "not-a-time",
+             "bid_levels": [["1", "1"]], "ask_levels": [["2", "1"]]},
+        ])
+        intents = self._write_jsonl("intents.jsonl", [_intent(symbol="PEPE_USDT")])
+        code, stdout, _ = self._run(["--snapshots", snapshots, "--intents", intents])
+        self.assertEqual(code, EXIT_OK)
+        payload = json.loads(stdout)
+        result = payload["results"][0]
+        self.assertEqual(result["status"], "refused_snapshot_unusable_record")
+        self.assertIn("could not be used", result["reason"])
+        self.assertIsNone(result["filled_base"])
+        self.assertIsNone(result["spent_quote"])
+        self.assertIsNone(result["snapshot_observed_at"])
+        self.assertEqual(result["execution_mode"], "paper_only")
+        self.assertFalse(result["order_authorized"])
+        self.assertEqual(payload["summary"]["no_usable_record"], 1)
+        self.assertEqual(payload["summary"]["no_usable_book"], 0)
+        self.assertEqual(payload["summary"]["no_recorded_snapshot"], 0)
+        self.assertEqual(payload["summary"]["status_counts"],
+                         {"refused_snapshot_unusable_record": 1})
+
+    def test_symbol_without_any_record_keeps_the_missing_snapshot_status(self):
+        snapshots = self._write_jsonl("snap.jsonl", [
+            {"symbol": "PEPE_USDT", "observed_at": "not-a-time"},
+        ])
+        intents = self._write_jsonl("intents.jsonl", [_intent(symbol="WIF_USDT")])
+        code, stdout, _ = self._run(["--snapshots", snapshots, "--intents", intents])
+        self.assertEqual(code, EXIT_OK)
+        payload = json.loads(stdout)
+        self.assertEqual(payload["results"][0]["status"],
+                         "refused_no_recorded_snapshot")
+        self.assertEqual(payload["summary"]["no_recorded_snapshot"], 1)
+        self.assertEqual(payload["summary"]["no_usable_record"], 0)
+
+    def test_unusable_book_keeps_precedence_over_an_unusable_record(self):
+        snapshots = self._write_jsonl("snap.jsonl", [
+            _producer_snapshot(observed_at=995.0),
+            {"symbol": "DOGE_USDT", "observed_at": "not-a-time"},
+        ])
+        intents = self._write_jsonl("intents.jsonl", [_intent()])
+        code, stdout, _ = self._run(["--snapshots", snapshots, "--intents", intents])
+        self.assertEqual(code, EXIT_OK)
+        payload = json.loads(stdout)
+        result = payload["results"][0]
+        self.assertEqual(result["status"], "refused_snapshot_without_levels")
+        self.assertIn("--journal", result["reason"])
+        self.assertEqual(payload["summary"]["no_usable_book"], 1)
+        self.assertEqual(payload["summary"]["no_usable_record"], 0)
+        self.assertEqual(payload["inputs"]["invalid_snapshot_records"], 2)
+        self.assertEqual(len(payload["inputs"]["snapshot_refusals"]), 2)
+
+    def test_report_route_names_identity_drops_and_counts_only_book_less_candidates(self):
+        report = self._write_json("report.json", {
+            "candidates": [
+                {"snapshot": _producer_snapshot()},
+                {"snapshot": {"symbol": "PEPE_USDT", "observed_at": "not-a-time"}},
+                {"no_snapshot": True},
+            ],
+        })
+        intents = self._write_jsonl("intents.jsonl", [_intent()])
+        code, stdout, _ = self._run(["--report", report, "--intents", intents])
+        self.assertEqual(code, EXIT_OK)
+        payload = json.loads(stdout)
+        self.assertEqual(payload["inputs"]["invalid_snapshot_records"], 2)
+        self.assertEqual(len(payload["inputs"]["snapshot_refusals"]), 2)
+        self.assertEqual(payload["inputs"]["report_snapshots_without_levels"], 1)
+        self.assertEqual(payload["summary"]["no_usable_book"], 1)
+        self.assertEqual(payload["summary"]["no_usable_record"], 0)
+
+    def test_closed_status_set_has_five_members(self):
+        self.assertEqual(SNAPSHOT_REFUSAL_STATUSES, frozenset((
+            SNAPSHOT_MISSING_LEVELS, SNAPSHOT_MALFORMED_LEVELS,
+            SNAPSHOT_NOT_A_MAPPING, SNAPSHOT_UNUSABLE_SYMBOL,
+            SNAPSHOT_UNUSABLE_OBSERVED_AT,
+        )))
 
 
 if __name__ == "__main__":

@@ -718,12 +718,31 @@ class CliJournalRouteTests(unittest.TestCase):
         loaded = paper_fill_sim.load_journal_snapshots(journal, 120.0)
         self.assertEqual(sorted(loaded), [
             "index", "invalid_records", "journal_records", "journal_refusals",
-            "loaded", "mid_price_policy", "symbols",
+            "loaded", "mid_price_policy", "refusals", "symbols",
         ])
         self.assertEqual(loaded["symbols"], ["DOGE_USDT"])
         self.assertEqual(loaded["loaded"], 1)
+        self.assertEqual(loaded["refusals"], [])
         self.assertEqual(loaded["index"]["DOGE_USDT"][0][0],
                          loaded["index"]["DOGE_USDT"][0][1]["observed_at"])
+
+    def test_journal_route_keeps_the_named_refusal_invariant(self):
+        journal = self._journal(self._live_record(), extra=["{not json}"])
+        loaded = paper_fill_sim.load_journal_snapshots(journal, 120.0)
+        self.assertEqual(loaded["invalid_records"], 1)
+        self.assertEqual(len(loaded["refusals"]), loaded["invalid_records"])
+        self.assertEqual(loaded["refusals"], [{
+            "line": 2, "symbol": None,
+            "status": adapter.STATUS_REFUSED_LINE,
+        }])
+        intents = self._write("intents.jsonl", [json.dumps(self._live_intent())])
+        code, stdout, _ = self._run(["--journal", journal, "--intents", intents])
+        self.assertEqual(code, EXIT_OK)
+        payload = json.loads(stdout)
+        self.assertEqual(payload["inputs"]["invalid_snapshot_records"],
+                         len(payload["inputs"]["snapshot_refusals"]))
+        self.assertEqual(payload["execution_mode"], "paper_only")
+        self.assertFalse(payload["order_authorized"])
 
 
 if __name__ == "__main__":

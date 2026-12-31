@@ -212,11 +212,21 @@ python scripts/paper_fill_sim.py --journal bitpin-public-market.jsonl \
   قیمت/مقدار با مقدارهای متناهی و مثبت باشند. یعنی همان شکلی که قرارداد
   `bitpin.paper_fill_simulation` می‌تواند مصرف کند؛ هیچ سطحی اختراع نمی‌شود.
 - رکوردی که خوانده می‌شود ولی در ایندکس قرار نمی‌گیرد در
-  `inputs.invalid_snapshot_records` شمرده می‌شود و در `inputs.snapshot_refusals`
-  با `line` (شمارهٔ خط JSONL یا ترتیب گزینهٔ گزارش)، `symbol` و یک وضعیت نام‌دار
-  از مجموعهٔ بسته می‌آید: `refused_snapshot_missing_levels` (سمت غایب/خالی/غیرفهرست)
-  یا `refused_snapshot_malformed_levels` (فهرست بدشکل یا مقدار غیرمثبت/غیرمتناهی).
-  هیچ مقدار payload بازگو نمی‌شود.
+  `inputs.invalid_snapshot_records` شمرده می‌شود و **دقیقاً یک بار** در
+  `inputs.snapshot_refusals` نام‌گذاری می‌شود، با `line` (شمارهٔ خط JSONL یا ترتیب
+  گزینهٔ گزارش)، `symbol` و یک وضعیت نام‌دار از مجموعهٔ بستهٔ پنج‌عضوی:
+  `refused_snapshot_missing_levels` (سمت غایب/خالی/غیرفهرست)،
+  `refused_snapshot_malformed_levels` (فهرست بدشکل یا مقدار غیرمثبت/غیرمتناهی)،
+  `refused_snapshot_not_a_mapping` (رکورد نگاشت نیست)،
+  `refused_snapshot_unusable_symbol` (نماد رشتهٔ ناتهی نیست) و
+  `refused_snapshot_unusable_observed_at` (زمان مشاهده قابل‌خواندن نیست).
+  پس همیشه `inputs.invalid_snapshot_records == len(inputs.snapshot_refusals)`
+  است و این نابرابری در هر سه مسیر `--snapshots`، `--report` و `--journal`
+  برقرار می‌ماند؛ مسیر ژورنال همان خودداری‌ها را در همین قالب تکرار می‌کند و
+  چون رکورد ژورنال نماد قابل‌استفاده ندارد، `symbol` آن `null` است.
+- `symbol` تنها وقتی بازگو می‌شود که از پیش رشتهٔ ناتهی باشد؛ در غیر این صورت
+  مقدار `null` است، تا هیچ مقدار اعتبارسنجی‌نشدهٔ payload تکرار نشود. هیچ مقدار
+  دیگر payload بازگو نمی‌شود.
 - چون رکورد غیرقابل‌استفاده هرگز وارد ایندکس نمی‌شود، دیگر نمی‌تواند رکورد
   قابل‌استفادهٔ قدیمی‌تر را پنهان کند؛ در هر دو ترتیب رکوردها، رکورد سالم
   پرکردن را انجام می‌دهد.
@@ -226,6 +236,13 @@ python scripts/paper_fill_sim.py --journal bitpin-public-market.jsonl \
   بازپخش دفتر ثبت‌شده نام می‌برد برگردانده می‌شود؛ این حالت با
   `refused_no_recorded_snapshot` (نبود کامل رکورد) قاطی نمی‌شود و شمارندهٔ
   `summary.no_usable_book` آن را جدا می‌شمارد.
+- اگر رکوردهای نمادِ یک intent فقط به دلیل هویت (نماد یا `observed_at`
+  غیرقابل‌استفاده) کنار گذاشته شده باشند، وضعیت نام‌دار جدید
+  `refused_snapshot_unusable_record` برگردانده می‌شود که می‌گوید رکوردی برای این
+  نماد وجود داشته ولی قابل‌استفاده نبوده است؛ `refused_no_recorded_snapshot` فقط
+  برای نمادهای بدون هیچ رکورد می‌ماند و شمارندهٔ `summary.no_usable_record` این
+  حالت را جدا می‌شمارد. رکوردی که `observed_at` قابل‌استفاده ندارد را نمی‌توان
+  نسبت به زمان تصمیم جای داد، پس به‌جای انکار وجودش، نام‌گذاری می‌شود.
 - برای منبع `--report` شمارندهٔ `inputs.report_snapshots_without_levels` هم
   اضافه می‌شود تا معلوم باشد گزارش ذخیره‌شده چند گزینهٔ بدون دفتر داشته است.
 - `execution_mode="paper_only"` و `order_authorized=false` در همهٔ این
