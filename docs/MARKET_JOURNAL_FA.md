@@ -73,3 +73,20 @@ Serializer از allowlist استفاده می‌کند و اشیای ناشنا�
 - فقط یک فایل مشخص خوانده می‌شود؛ این نسخه هنوز آرشیوهای چرخشی را به هم متصل نمی‌کند.
 - وضعیت پیوستگی همیشه `unknown` است، چون نبود sequence ID قابل اتکا و افت پیام‌های داخلی SDK قابل اثبات نیست.
 - Replay فقط داده تحقیق را می‌خواند؛ نه بک‌تست است، نه Paper fill simulator و نه مسیر سفارش. خروجی ثابت `paper_only` و `order_authorized=False` دارد.
+
+## اتصال به شبیه‌سازی مرحله‌ای Paper (Run 13)
+
+ژورنال به‌تنهایی شبیه‌سازی نمی‌کند، اما از این پس دو مسیر مستقل و ناهم‌سان، رکوردهای همین ژورنال را به مدل‌های Paper می‌دهند:
+
+- `scripts/run_portfolio_replay.py` (از پیش موجود) ژورنال را به `event_execution_replay.simulate_snapshot_execution` می‌دهد؛ اندازهٔ سفارش بر پایهٔ مقدار base است و صف مدل نمی‌شود.
+- `scripts/paper_fill_sim.py --journal PATH` (Run 13) رکورد را با ماژول جدید `bitpin.journal_staged_fill` به snapshot مدل مرحله‌ای `simulate_staged_fill` تبدیل می‌کند؛ اندازهٔ سفارش مبلغ quote است و تأخیر، مشارکت صف و پرکردن جزئی به‌صورت مرحله‌ای مدل می‌شوند.
+
+این مسیر دوم **گسترش پوشش مدل مرحله‌ای به شواهد ضبط‌شده** است، نه نخستین مسیر ژورنال به Paper؛ هیچ‌کدام جای دیگری را نمی‌گیرد. جزئیات قرارداد و فهرست کامل خودداری‌های نام‌دار در `docs/PAPER_FILL_SIMULATION_FA.md` بخش «۳-۱» آمده است.
+
+نکات مهم برای خواندن ژورنال در این مسیر:
+
+- `observed_at` برابر `received_at` همان رکورد است؛ هیچ timestamp بورسی ساخته نمی‌شود.
+- allowlist ژورنال `mid_price` را ذخیره نمی‌کند. آداپتر به‌صورت پیش‌فرض سیاست `recorded_only` را اجرا می‌کند و رکورد بدون mid را با `refused_journal_mid_price` رد می‌کند؛ CLI مسیر `--journal` صریحاً سیاست `allow_book_derived` را انتخاب می‌کند و midpoint بهترین bid/ask ثبت‌شده را به‌صورت `Decimal` می‌سازد و آن را در `inputs.journal_mid_price_policy` گزارش می‌دهد.
+- `schema_version`، `source`، `status`، نوع رویداد دفتری، تطابق نماد، ترتیب `received_at`/`source_timestamp`، تازگی، ترتیب و عدم تکرار سطوح و crossed نبودن دفتر بررسی می‌شود؛ هر تخلف یک وضعیت نام‌دار `refused_journal_*` است.
+- خوانندهٔ `read_journal` محدود به سقف اندازه و تعداد رکورد است؛ یک خط خراب کل جریان را قطع نمی‌کند و فقط همان خط با شمارهٔ خط و وضعیت نام‌دار گزارش می‌شود.
+- رکورد رد‌شده هرگز به پرکردن تبدیل نمی‌شود و خروجی همیشه `execution_mode="paper_only"` و `order_authorized=False` دارد.

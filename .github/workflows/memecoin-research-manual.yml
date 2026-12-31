@@ -25,6 +25,7 @@ on:
       - "bitpin/forecast_governance_snapshot.py"
       - "bitpin/execution_feasibility.py"
       - "bitpin/paper_fill_simulation.py"
+      - "bitpin/journal_staged_fill.py"
       - "bitpin/market_integrity.py"
       - "bitpin/token_risk.py"
       - "bitpin/contract_evidence.py"

@@ -77,6 +77,96 @@ snapshotها از `candidates[].snapshot` خوانده می‌شوند.
 است انتخاب می‌شود. snapshot بعد از زمان تصمیم هرگز استفاده نمی‌شود؛ اگر چنین
 snapshotی وجود نداشته باشد نتیجه `refused_no_recorded_snapshot` است.
 
+## ۳-۱. مسیر ژورنال: آداپتر `bitpin.journal_staged_fill` (Run 13)
+
+این بخش **پوشش مدل مرحله‌ای را به شواهد ضبط‌شده گسترش می‌دهد**؛ این مسیر
+«نخستین مسیر ژورنال به Paper» نیست. مسیر دیگری از پیش وجود دارد:
+`scripts/run_portfolio_replay.py` با `bitpin.portfolio_replay` همان ژورنال
+اعتبارسنجی‌شده را به `event_execution_replay.simulate_snapshot_execution` می‌دهد
+و کارمزد، تأخیر و سقف تازگی را اعمال می‌کند. تفاوت دو مسیر در جدول زیر است و
+هیچ‌کدام جای دیگری را نمی‌گیرد:
+
+| | `run_portfolio_replay` (از پیش موجود) | مسیر `--journal` (Run 13) |
+|---|---|---|
+| مدل اجرا | `simulate_snapshot_execution` | `simulate_staged_fill` |
+| اندازهٔ سفارش | مقدار پایه (base) | مبلغ quote |
+| تأخیر | جابه‌جایی زمانی ثانیه‌ای | گیت مرحله‌ای `decision_at + latency` |
+| صف | مدل نمی‌شود | مقیاس مشارکت `queue_ahead_ratio` |
+| پرکردن جزئی | محدود به عمق | وضعیت صریح `partial_fill` با شواهد مرحله‌ای |
+| خروجی | حساب‌داری پرتفوی | رکورد شواهد هر پرکردن + ledger |
+
+### قرارداد تبدیل
+
+`adapt_journal_record(record, symbol=None, *, now, max_book_age_seconds,
+mid_price_policy)` یک رکورد ژورنال را به snapshot دقیق `simulate_staged_fill`
+تبدیل می‌کند: تنها کلیدهای `symbol`، `observed_at`، `mid_price`، `ask_levels`،
+`bid_levels` و `depth_levels`. قواعد:
+
+- `observed_at` همیشه `received_at` ژورنال است؛ هیچ timestamp بورسی ساخته
+  نمی‌شود.
+- `schema_version == 1`، `source == "bitpin_public_market"`،
+  `status == "recorded"` و `event_type` فقط از سه نوع دفتر سفارش مجاز.
+- نماد رکورد باید با نماد درخواستی و با `payload.symbol` یکی باشد.
+- `received_at >= source_timestamp`، `received_at` نه در آینده و نه کهنه‌تر از
+  سقف تازگی، و فاصلهٔ `received_at - source_timestamp` هم در همان سقف.
+- سطوح باید ناتهی، با قیمت مثبت و متناهی، و bids نزولی اکید و asks صعودی اکید
+  (بدون قیمت تکراری) باشند؛ دفتر crossed یا locked رد می‌شود.
+- سطوح خروجی همیشه `str`/`Decimal` هستند؛ عدد JSON خام هرگز عبور نمی‌کند.
+- کلیدهای شبیه اعتبارنامه و `execution_mode` غیر `paper_only` و
+  `order_authorized` غیر از `false` رکورد را رد می‌کنند. مقدار اعتبارنامه هرگز
+  خوانده یا چاپ نمی‌شود.
+
+### سیاست `mid_price` (N72)
+
+`mid_price` در مرز آداپتر اعتبارسنجی و نرمال می‌شود تا خطای رکورد به مدل هزینه
+نسبت داده نشود. دو سیاست صریح وجود دارد:
+
+- `recorded_only` (پیش‌فرض): اگر رکورد `mid_price` نداشته باشد، خودداری نام‌دار
+  `refused_journal_mid_price` رخ می‌دهد؛ mid هیچ‌گاه بی‌صدا تخمین زده نمی‌شود.
+- `allow_book_derived`: midpoint بهترین bid و بهترین ask ثبت‌شده به‌صورت
+  `Decimal` محاسبه می‌شود (حساب روی سطوح ثبت‌شده، نه برآورد بازار).
+
+در هر دو سیاست، `mid_price` اعلام‌شده اگر float، null، غیرمتناهی، غیرمثبت یا
+بیرون از اسپرد ثبت‌شده باشد با `refused_journal_mid_price` رد می‌شود؛ هرگز به
+`refused_cost_model` تبدیل نمی‌شود. طرح‌وارهٔ ژورنال (allowlist) `mid_price` را
+ذخیره نمی‌کند، بنابراین CLI مسیر `--journal` سیاست `allow_book_derived` را
+انتخاب می‌کند و آن را در `inputs.journal_mid_price_policy` گزارش می‌دهد.
+
+### خودداری‌های نام‌دار آداپتر
+
+| وضعیت | شرط |
+|---|---|
+| `refused_journal_record_malformed` | رکورد mapping نیست |
+| `refused_journal_missing_field` | فیلد الزامی پاکت/پیام یا یک سمت دفتر غایب است |
+| `refused_journal_unknown_field` | فیلد ناشناخته/اضافی در پاکت یا پیام |
+| `refused_journal_credential_field` | کلید شبیه اعتبارنامه در هر سطحی |
+| `refused_journal_schema_version` | `schema_version` نامعتبر |
+| `refused_journal_untrusted_source` | منبع نامعتبر |
+| `refused_journal_not_recorded` | `status` غیر از `recorded` |
+| `refused_journal_event_type` | نوع رویداد غیردفتری |
+| `refused_journal_symbol_mismatch` | ناسازگاری نماد |
+| `refused_journal_execution_mode` | `execution_mode` غیر `paper_only` |
+| `refused_journal_order_authorized` | `order_authorized` غیر از `false` |
+| `refused_journal_timestamp` | timestamp غایب/غیرقابل‌تفسیر |
+| `refused_journal_timestamp_order` | `source_timestamp` بعد از `received_at` |
+| `refused_journal_future_evidence` | `received_at` در آینده |
+| `refused_journal_stale_evidence` | شواهد کهنه‌تر از سقف تازگی |
+| `refused_journal_mid_price` | mid غایب/float/نامعتبر |
+| `refused_journal_empty_side` | یک سمت دفتر خالی |
+| `refused_journal_level` | سطح بدشکل/غیرمتناهی/غیرمثبت |
+| `refused_journal_level_order` | سطح تکراری یا نامرتب |
+| `refused_journal_crossed_book` | دفتر crossed یا locked |
+| `refused_journal_payload` | `payload` mapping نیست |
+| `refused_journal_line_not_json` | خط ژورنال JSON معتبر نیست |
+
+### خوانندهٔ جریان JSONL
+
+`read_journal(path, *, symbol=None, now, max_book_age_seconds,
+mid_price_policy, max_bytes, max_records)` ژورنال را با سقف اندازه و سقف تعداد
+رکورد می‌خواند. یک خط خراب یا یک رکورد نامعتبر فقط خودداری نام‌دار همان خط را
+ثبت می‌کند (با شمارهٔ خط) و جریان را قطع نمی‌کند؛ فقط خطای کل فایل (نبود فایل،
+فایل خالی، عبور از سقف اندازه/تعداد) استثنای `JournalReadError` می‌دهد.
+
 ## ۴. اجرای CLI
 
 ```
@@ -84,9 +174,21 @@ python scripts/paper_fill_sim.py --snapshots recorded.jsonl --intents intents.js
        [--ledger fills.jsonl] [--latency-seconds 2] [--queue-ahead-ratio 0.5] \
        [--max-snapshot-age-seconds 120] [--taker-fee-rate 0.0035] \
        [--max-intents 200] [--format json|text]
+
+python scripts/paper_fill_sim.py --journal bitpin-public-market.jsonl \
+       --intents intents.jsonl [--format json|text]
 ```
 
 - `--report PATH` جایگزین `--snapshots` برای گزارش پژوهش ذخیره‌شده است.
+- `--journal PATH` ژورنال JSONL نوشته‌شده با `bitpin.market_journal` را
+  می‌خواند و از طریق `bitpin.journal_staged_fill` به snapshot تبدیل می‌کند.
+- **دقیقاً یکی** از `--journal`، `--snapshots` یا `--report` باید داده شود. صفر
+  یا بیش از یک منبع با کد خروج ۲ و payload امن `invalid_input` رد می‌شود
+  (پیش‌تر `--snapshots` بی‌صدا بر `--report` اولویت داشت).
+- در مسیر ژورنال، شمارش‌ها و خودداری‌های هر رکورد در `inputs.journal_records`،
+  `inputs.adapted_journal_records`، `inputs.journal_mid_price_policy` و
+  `inputs.journal_refusals` گزارش می‌شوند؛ رکورد رد‌شده هرگز به پرکردن تبدیل
+  نمی‌شود.
 - بدون `--ledger` هیچ فایلی نوشته نمی‌شود.
 - کدهای خروج: `0` گزارش تولید شد؛ `2` ورودی خوانده/تفسیر نشد؛ `3` نوشتن ledger
   شکست خورد **ولی** گزارش کامل روی stdout چاپ شد.
@@ -143,3 +245,9 @@ python scripts/paper_fill_sim.py --snapshots recorded.jsonl --intents intents.js
   گزارش کامل، و شمارش رکوردهای غیرقابل‌استفاده.
 - `tests/test_research_isolation.py`: ماژول شبیه‌ساز در فهرست ماژول‌های پژوهش با
   allowlist ثابت import قرار دارد.
+- `tests/test_journal_staged_fill.py`: قرارداد snapshot آداپتر، `observed_at`
+  برابر `received_at`، تبدیل سطوح عددی به متن، سیاست‌های `mid_price`، همهٔ
+  خودداری‌های نام‌دار، خوانندهٔ محدود JSONL بدون قطع جریان، مسیر انتها‌به‌انتها
+  (ژورنال → `simulate_staged_fill` با `filled`/`partial_fill` و
+  `execution_mode=paper_only`)، رد شدن رکورد کهنه/آینده/crossed/float-mid بدون
+  پرکردن، ایزوله‌بودن importها، و مسیر CLI با اعتبارسنجی «دقیقاً یک منبع».

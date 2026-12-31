@@ -1,16 +1,21 @@
 """Simulate paper-only staged fills against recorded Bitpin public snapshots.
 
 Usage: python scripts/paper_fill_sim.py --snapshots PATH --intents PATH
+       python scripts/paper_fill_sim.py --journal PATH --intents PATH
        [--ledger PATH] [--latency-seconds 2] [--queue-ahead-ratio 0.5]
        [--max-snapshot-age-seconds 120] [--taker-fee-rate 0.0035]
        [--max-intents 200] [--format json|text]
 
 The command is fully offline. It reads already-recorded public market snapshots
-(a JSONL of snapshot records, or the JSON report printed by
-``scripts/memecoin_research.py --format json``) and a JSONL of explicit paper-only
-order intents. For each intent it selects the newest snapshot observed at or
-before the intent decision time, so future data is never used, and runs the
-staged fill simulation in ``bitpin.paper_fill_simulation``.
+(a JSONL of snapshot records, the JSON report printed by
+``scripts/memecoin_research.py --format json``, or a JSONL journal written by
+``bitpin.market_journal``) and a JSONL of explicit paper-only order intents.
+Exactly one recorded source must be supplied. For each intent it selects the
+newest snapshot observed at or before the intent decision time, so future data
+is never used, and runs the staged fill simulation in
+``bitpin.paper_fill_simulation``. Journal records are converted by
+``bitpin.journal_staged_fill``, which reports every unusable record as a named
+refusal instead of dropping it silently.
 
 Nothing here contacts an exchange, loads credentials, or imports a broker,
 runner, or order path. The optional ``--ledger`` file records simulated fill
@@ -33,6 +38,9 @@ from bitpin.paper_fill_simulation import (  # noqa: E402
 )
 from bitpin.execution_feasibility import (  # noqa: E402
     DEFAULT_MAX_AGE_SECONDS, DEFAULT_TAKER_FEE_RATE,
+)
+from bitpin.journal_staged_fill import (  # noqa: E402
+    MID_POLICY_ALLOW_BOOK_DERIVED, JournalReadError, read_journal,
 )
 
 STATUS_NO_RECORDED_SNAPSHOT = "refused_no_recorded_snapshot"
@@ -143,6 +151,34 @@ def load_snapshots(path):
         rows.sort(key=lambda row: row[0])
     return {"index": index, "loaded": len(records), "invalid_records": invalid,
             "symbols": sorted(index)}
+
+
+def load_journal_snapshots(path, max_snapshot_age_seconds):
+    """Adapt a JSONL market journal into the snapshot index used by the simulation.
+
+    The journal allowlist does not persist a mid price, so the recorded
+    best-bid/best-ask midpoint is derived explicitly and the policy is reported
+    with the input counts. Every unusable record keeps its named refusal.
+    """
+    read = read_journal(
+        path, max_book_age_seconds=max_snapshot_age_seconds,
+        mid_price_policy=MID_POLICY_ALLOW_BOOK_DERIVED,
+    )
+    index = {}
+    for snapshot in read["snapshots"]:
+        index.setdefault(snapshot["symbol"], []).append(
+            (float(snapshot["observed_at"]), snapshot))
+    for rows in index.values():
+        rows.sort(key=lambda row: row[0])
+    return {
+        "index": index,
+        "loaded": read["adapted"],
+        "invalid_records": read["invalid_records"],
+        "symbols": sorted(index),
+        "journal_records": read["records"],
+        "journal_refusals": read["refusals"],
+        "mid_price_policy": read["mid_price_policy"],
+    }
 
 
 def load_intents(path, max_intents):
@@ -278,7 +314,7 @@ def _append_to_ledger(ledger_path, results, write_errors):
 
 
 def build_payload(snapshots, snapshots_path, intents, intents_path, config,
-                  ledger_path):
+                  ledger_path, journal_path=None):
     outcome = simulate_intents(
         snapshots, intents, config["latency_seconds"], config["queue_ahead_ratio"],
         config["max_snapshot_age_seconds"], config["taker_fee_rate"],
@@ -298,6 +334,7 @@ def build_payload(snapshots, snapshots_path, intents, intents_path, config,
         },
         "inputs": {
             "snapshots_provided": snapshots_path is not None,
+            "journal_provided": journal_path is not None,
             "snapshots_loaded": snapshots["loaded"],
             "invalid_snapshot_records": snapshots["invalid_records"],
             "snapshot_symbols": snapshots["symbols"],
@@ -332,6 +369,11 @@ def build_payload(snapshots, snapshots_path, intents, intents_path, config,
             summary["execution_mode"] = "paper_only"
             summary["order_authorized"] = False
             payload["ledger"] = summary
+    if journal_path is not None:
+        payload["inputs"]["journal_records"] = snapshots["journal_records"]
+        payload["inputs"]["adapted_journal_records"] = snapshots["loaded"]
+        payload["inputs"]["journal_mid_price_policy"] = snapshots["mid_price_policy"]
+        payload["inputs"]["journal_refusals"] = snapshots["journal_refusals"]
     for failure in payload["ledger"]["write_errors"]:
         print("ledger write error: %s: %s" % (failure["error"], failure["symbol"]),
               file=sys.stderr)
@@ -406,6 +448,8 @@ def main(argv=None):
                         help="JSONL snapshot records or a saved research report JSON")
     parser.add_argument("--report", default=None, metavar="PATH",
                         help="alias of --snapshots for a saved research report JSON")
+    parser.add_argument("--journal", default=None, metavar="PATH",
+                        help="JSONL journal written by bitpin.market_journal")
     parser.add_argument("--intents", required=True, metavar="PATH",
                         help="JSONL of explicit paper-only order intents")
     parser.add_argument("--ledger", default=None, metavar="PATH",
@@ -422,14 +466,26 @@ def main(argv=None):
     parser.add_argument("--format", choices=("json", "text"), default="json")
     args = parser.parse_args(argv)
 
-    snapshots_path = args.snapshots or args.report
-    if snapshots_path is None:
+    sources = [(flag, path) for flag, path in (
+        ("--journal", args.journal), ("--snapshots", args.snapshots),
+        ("--report", args.report)) if path is not None]
+    if not sources:
         print(json.dumps({
             "status": "invalid_input",
-            "error": "a recorded snapshot source is required (--snapshots or --report)",
+            "error": "a recorded snapshot source is required: exactly one of "
+                     "--journal, --snapshots, or --report",
             "execution_mode": "paper_only", "order_authorized": False,
         }, ensure_ascii=False, indent=2))
         return EXIT_INVALID_INPUT
+    if len(sources) > 1:
+        print(json.dumps({
+            "status": "invalid_input",
+            "error": "exactly one recorded snapshot source is allowed; got %s"
+                     % " and ".join(flag for flag, _ in sources),
+            "execution_mode": "paper_only", "order_authorized": False,
+        }, ensure_ascii=False, indent=2))
+        return EXIT_INVALID_INPUT
+    snapshots_path = sources[0][1]
 
     config = {
         "latency_seconds": args.latency_seconds,
@@ -446,9 +502,13 @@ def main(argv=None):
         return EXIT_INVALID_INPUT
 
     try:
-        snapshots = load_snapshots(snapshots_path)
+        if args.journal is not None:
+            snapshots = load_journal_snapshots(
+                args.journal, config["max_snapshot_age_seconds"])
+        else:
+            snapshots = load_snapshots(snapshots_path)
         intents = load_intents(args.intents, args.max_intents)
-    except InputError as exc:
+    except (InputError, JournalReadError) as exc:
         print(json.dumps({
             "status": "invalid_input", "error": str(exc),
             "execution_mode": "paper_only", "order_authorized": False,
@@ -456,7 +516,8 @@ def main(argv=None):
         return EXIT_INVALID_INPUT
 
     payload, ledger_failed = build_payload(
-        snapshots, snapshots_path, intents, args.intents, config, args.ledger,
+        snapshots, None if args.journal is not None else snapshots_path,
+        intents, args.intents, config, args.ledger, journal_path=args.journal,
     )
     if args.format == "text":
         print(_render_text(payload))
