@@ -20,3 +20,6 @@
 
 ## تست
 \`python -m unittest tests.test_market_regime -v\`
+
+## ارزیابی خارج از نمونه
+پیش‌نیاز اتصال به خط لوله، ارزیابی خارج از نمونه است که در \`bitpin.market_regime_evaluation\` و CLI آفلاین \`scripts/market_regime_eval.py\` پیاده‌سازی شده است. این ارزیابی برچسب هر پنجره را فقط از کندل‌های همان پنجره می‌سازد و پیامد را اکیداً پس از پایان پنجره اندازه می‌گیرد. تصمیم آن هرگز مجوز اتصال یا سفارش نیست. جزئیات: \`docs/MARKET_REGIME_EVALUATION_FA.md\`.

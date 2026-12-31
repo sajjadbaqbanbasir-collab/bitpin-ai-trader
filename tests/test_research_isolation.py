@@ -27,7 +27,7 @@ RESEARCH_MODULES = (
     "market_integrity", "candle_analysis", "news_risk", "token_risk",
     "contract_evidence", "execution_feasibility", "research_forecast_journal",
     "research_forecast", "forecast_evaluation", "paper_fill_simulation",
-    "research_snapshot", "forecast_governance",
+    "research_snapshot", "forecast_governance", "market_regime_evaluation",
 )
 
 ALLOWED_INTRA_PACKAGE_IMPORTS = {
@@ -49,6 +49,7 @@ ALLOWED_INTRA_PACKAGE_IMPORTS = {
     "paper_fill_simulation": ("execution_feasibility",),
     "research_snapshot": (),
     "forecast_governance": ("forecast_evaluation",),
+    "market_regime_evaluation": ("market_regime",),
 }
 
 
