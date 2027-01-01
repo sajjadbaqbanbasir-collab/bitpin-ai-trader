@@ -1,0 +1,216 @@
+"""Append-only outcomes for every paper fill-simulation intent.
+
+This journal is research evidence only. It never places, cancels, or authorizes
+orders. Rates describe the recorded simulator outcomes and assumptions, not live
+market execution or profitability.
+"""
+import hashlib
+import json
+import os
+import stat
+import time
+
+from .paper_fill_simulation import FILL_STATUSES, REFUSED_STATUSES
+
+SCHEMA_VERSION = 1
+MAX_RECORD_BYTES = 16384
+MAX_JOURNAL_BYTES = 64 * 1024 * 1024
+FIELDS = frozenset({
+    "schema_version", "attempt_id", "recorded_at", "symbol", "decision_at",
+    "fill_attempt_at", "status", "refusal_stage", "execution_mode",
+    "order_authorized", "content_sha256",
+})
+STATUSES = FILL_STATUSES | REFUSED_STATUSES
+
+
+class IntentJournalError(ValueError):
+    """A journal path or record was refused without partial aggregation."""
+
+
+def _canonical(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+
+
+def _safe_regular_file(path, create=False):
+    flags = os.O_WRONLY | os.O_APPEND
+    if create:
+        flags |= os.O_CREAT
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    try:
+        fd = os.open(path, flags, 0o600)
+    except OSError as exc:
+        raise IntentJournalError("refused_journal_open:" + type(exc).__name__)
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode):
+        os.close(fd)
+        raise IntentJournalError("refused_journal_not_regular")
+    if info.st_nlink != 1:
+        os.close(fd)
+        raise IntentJournalError("refused_journal_multiple_links")
+    if info.st_size > MAX_JOURNAL_BYTES:
+        os.close(fd)
+        raise IntentJournalError("refused_journal_size_limit")
+    return fd
+
+
+def _validate_result(result, recorded_at):
+    if not isinstance(result, dict):
+        raise IntentJournalError("refused_intent_not_mapping")
+    allowed = {
+        "symbol", "decision_at", "fill_attempt_at", "status", "stages",
+        "execution_mode", "order_authorized",
+    }
+    if set(result) - allowed:
+        raise IntentJournalError("refused_intent_unknown_field")
+    if result.get("execution_mode") != "paper_only":
+        raise IntentJournalError("refused_intent_non_paper")
+    if result.get("order_authorized") is not False:
+        raise IntentJournalError("refused_intent_order_authorized")
+    status = result.get("status")
+    if status not in STATUSES:
+        raise IntentJournalError("refused_intent_unknown_status")
+    symbol = result.get("symbol")
+    if not isinstance(symbol, str) or not symbol or len(symbol) > 80:
+        raise IntentJournalError("refused_intent_invalid_symbol")
+    decision_at = result.get("decision_at")
+    if isinstance(decision_at, bool) or not isinstance(decision_at, (int, float)):
+        raise IntentJournalError("refused_intent_invalid_decision_time")
+    fill_at = result.get("fill_attempt_at")
+    if fill_at is not None and (isinstance(fill_at, bool) or not isinstance(fill_at, (int, float))):
+        raise IntentJournalError("refused_intent_invalid_fill_time")
+    stages = result.get("stages", ())
+    if not isinstance(stages, (list, tuple)):
+        raise IntentJournalError("refused_intent_invalid_stages")
+    refusal_stage = None
+    if status in REFUSED_STATUSES:
+        refusal_stage = next((row.get("stage") for row in stages
+                              if isinstance(row, dict) and row.get("status") == "refused"), None)
+    base = {
+        "schema_version": SCHEMA_VERSION,
+        "recorded_at": float(recorded_at),
+        "symbol": symbol,
+        "decision_at": float(decision_at),
+        "fill_attempt_at": float(fill_at) if fill_at is not None else None,
+        "status": status,
+        "refusal_stage": refusal_stage,
+        "execution_mode": "paper_only",
+        "order_authorized": False,
+    }
+    identity = _canonical(base).encode("utf-8")
+    base["attempt_id"] = hashlib.sha256(identity).hexdigest()
+    base["content_sha256"] = hashlib.sha256(_canonical(base).encode("utf-8")).hexdigest()
+    encoded = _canonical(base).encode("utf-8")
+    if len(encoded) > MAX_RECORD_BYTES:
+        raise IntentJournalError("refused_intent_record_too_large")
+    return base
+
+
+class IntentOutcomeJournal:
+    """Append every simulated intent result to a protected JSONL file."""
+
+    def __init__(self, path):
+        self.path = os.fspath(path)
+
+    def append(self, result, recorded_at=None):
+        row = _validate_result(result, time.time() if recorded_at is None else recorded_at)
+        fd = _safe_regular_file(self.path, create=True)
+        try:
+            with os.fdopen(fd, "ab", closefd=True) as handle:
+                handle.write((_canonical(row) + "\n").encode("utf-8"))
+                handle.flush()
+                os.fsync(handle.fileno())
+        except OSError as exc:
+            raise IntentJournalError("refused_journal_write:" + type(exc).__name__)
+        return row["attempt_id"]
+
+
+def read_intent_journal(path):
+    """Read all rows atomically; any malformed/duplicate row refuses the report."""
+    try:
+        info = os.lstat(path)
+    except OSError as exc:
+        raise IntentJournalError("refused_journal_read:" + type(exc).__name__)
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise IntentJournalError("refused_journal_path_type")
+    if info.st_size > MAX_JOURNAL_BYTES:
+        raise IntentJournalError("refused_journal_size_limit")
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read(MAX_JOURNAL_BYTES + 1)
+    except OSError as exc:
+        raise IntentJournalError("refused_journal_read:" + type(exc).__name__)
+    if len(raw) > MAX_JOURNAL_BYTES or (raw and not raw.endswith(b"\n")):
+        raise IntentJournalError("refused_journal_truncated_or_oversize")
+    rows, seen = [], set()
+    for number, line in enumerate(raw.splitlines(), 1):
+        try:
+            row = json.loads(line.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            raise IntentJournalError("refused_journal_invalid_json_line:%d" % number)
+        if not isinstance(row, dict) or set(row) != FIELDS:
+            raise IntentJournalError("refused_journal_schema_mismatch:%d" % number)
+        if row.get("schema_version") != SCHEMA_VERSION:
+            raise IntentJournalError("refused_journal_schema_version:%d" % number)
+        if row.get("execution_mode") != "paper_only" or row.get("order_authorized") is not False:
+            raise IntentJournalError("refused_journal_execution_boundary:%d" % number)
+        if row.get("status") not in STATUSES:
+            raise IntentJournalError("refused_journal_unknown_status:%d" % number)
+        digest = row.get("content_sha256")
+        check = dict(row)
+        check.pop("content_sha256", None)
+        if digest != hashlib.sha256(_canonical(check).encode("utf-8")).hexdigest():
+            raise IntentJournalError("refused_journal_hash_mismatch:%d" % number)
+        attempt_id = row.get("attempt_id")
+        if not isinstance(attempt_id, str) or attempt_id in seen:
+            raise IntentJournalError("refused_journal_duplicate_or_invalid_id:%d" % number)
+        seen.add(attempt_id)
+        rows.append(row)
+    return rows
+
+
+def aggregate_intent_outcomes(rows):
+    """Return deterministic rates with attempted-intent denominator."""
+    if not isinstance(rows, (list, tuple)):
+        raise IntentJournalError("refused_aggregate_invalid_rows")
+    counts = {}
+    for row in rows:
+        status = row.get("status") if isinstance(row, dict) else None
+        if status not in STATUSES:
+            raise IntentJournalError("refused_aggregate_unknown_status")
+        counts[status] = counts.get(status, 0) + 1
+    attempted = len(rows)
+    filled = counts.get("filled", 0)
+    partial = counts.get("partial_fill", 0)
+    refused = attempted - filled - partial
+
+    def rate(numerator):
+        if not attempted:
+            return {"value": None, "denominator": 0,
+                    "unavailable_reason": "no_attempted_intents"}
+        return {"value": numerator / attempted, "denominator": attempted,
+                "unavailable_reason": None}
+
+    return {
+        "attempted": attempted, "filled": filled, "partial_fill": partial,
+        "refused": refused,
+        "refused_by_status": {key: counts[key] for key in sorted(counts)
+                              if key in REFUSED_STATUSES},
+        "fill_rate": rate(filled + partial),
+        "refusal_rate": rate(refused),
+        "partial_fill_rate": rate(partial),
+        "basis": "attempted_intents",
+        "partial_fill_counts_as_filled": True,
+        "execution_mode": "paper_only", "order_authorized": False,
+        "profitability_claim": False,
+        "limitations": [
+            "Rates describe recorded simulator outcomes under recorded snapshot and cost assumptions.",
+            "They are not live-market fill rates, a profit estimate, or an order authorization.",
+        ],
+    }
+
+
+def report_from_path(path):
+    """Read and aggregate; a corrupt file yields no partial metrics."""
+    rows = read_intent_journal(path)
+    return aggregate_intent_outcomes(rows)
