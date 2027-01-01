@@ -718,7 +718,8 @@ class CliJournalRouteTests(unittest.TestCase):
         loaded = paper_fill_sim.load_journal_snapshots(journal, 120.0)
         self.assertEqual(sorted(loaded), [
             "index", "invalid_records", "journal_records", "journal_refusals",
-            "loaded", "mid_price_policy", "refusals", "symbols",
+            "loaded", "mid_price_policy", "refusals", "refused_at", "symbols",
+            "unusable_record_symbols",
         ])
         self.assertEqual(loaded["symbols"], ["DOGE_USDT"])
         self.assertEqual(loaded["loaded"], 1)
@@ -858,8 +859,11 @@ class ReplayReferenceTimeTests(unittest.TestCase):
         self.assertEqual([row["status"]
                           for row in payload["inputs"]["journal_refusals"]],
                          [adapter.STATUS_REFUSED_FUTURE])
+        # N80: a record exists for the symbol, so it must not be reported missing.
         self.assertEqual(payload["results"][0]["status"],
-                         paper_fill_sim.STATUS_NO_RECORDED_SNAPSHOT)
+                         paper_fill_sim.STATUS_SNAPSHOT_UNUSABLE_RECORD)
+        self.assertEqual(payload["summary"]["no_recorded_snapshot"], 0)
+        self.assertEqual(payload["summary"]["no_usable_record"], 1)
 
     def test_a_reference_time_past_the_age_bound_still_refuses_stale_evidence(self):
         code, stdout, _ = self._replay(self.record_at + 121.0)
@@ -869,8 +873,12 @@ class ReplayReferenceTimeTests(unittest.TestCase):
         self.assertEqual([row["status"]
                           for row in payload["inputs"]["journal_refusals"]],
                          [adapter.STATUS_REFUSED_STALE])
+        # N80: freshness is still refused, but the record is named as unusable
+        # rather than denied.
         self.assertEqual(payload["results"][0]["status"],
-                         paper_fill_sim.STATUS_NO_RECORDED_SNAPSHOT)
+                         paper_fill_sim.STATUS_SNAPSHOT_UNUSABLE_RECORD)
+        self.assertEqual(payload["summary"]["no_recorded_snapshot"], 0)
+        self.assertEqual(payload["summary"]["no_usable_record"], 1)
 
     def test_the_fill_gate_still_judges_the_book_at_decision_plus_latency(self):
         code, stdout, _ = self._replay(self.record_at + 120.0,
@@ -925,6 +933,292 @@ class ReplayReferenceTimeTests(unittest.TestCase):
                 self.assertIn("--as-of", payload["error"])
                 self.assertEqual(payload["execution_mode"], "paper_only")
                 self.assertFalse(payload["order_authorized"])
+
+
+class RefusalSymbolTests(unittest.TestCase):
+    """Run 19a (N81/N85): a refusal names a symbol only after it is validated.
+
+    The adapter is the boundary that decides what a refused record may disclose.
+    It reports the record's own symbol once ``SYMBOL_PATTERN`` accepted it, so an
+    operator can attribute the refusal, and ``None`` for every refusal raised
+    before that step -- including the credential guard, which fires first and must
+    never echo a field it quarantines.
+    """
+
+    REFUSAL_FIELDS = frozenset((
+        "status", "reason", "snapshot", "provenance", "execution_mode",
+        "order_authorized", "symbol", "observed_at",
+    ))
+
+    def test_refusal_row_shape_is_explicit(self):
+        result = _adapt(_record(payload=_payload(
+            bids=[["100", "2"]], asks=[["99", "2"]])))
+        self.assertEqual(result["status"], adapter.STATUS_REFUSED_CROSSED)
+        self.assertEqual(set(result), self.REFUSAL_FIELDS)
+        self.assertIsNone(result["snapshot"])
+        self.assertIsNone(result["provenance"])
+        self.assertEqual(result["execution_mode"], "paper_only")
+        self.assertFalse(result["order_authorized"])
+
+    def test_every_book_refusal_names_the_validated_symbol(self):
+        cases = (
+            (adapter.STATUS_REFUSED_CROSSED,
+             {"bids": [["100", "2"]], "asks": [["99", "2"]]}),
+            (adapter.STATUS_REFUSED_EMPTY_SIDE, {"bids": []}),
+            (adapter.STATUS_REFUSED_LEVEL, {"bids": [["-99", "2"]]}),
+            (adapter.STATUS_REFUSED_LEVEL_ORDER,
+             {"bids": [["98", "2"], ["99", "4"]]}),
+            (adapter.STATUS_REFUSED_MID_PRICE, {"mid_price": 99.25}),
+        )
+        for status, override in cases:
+            with self.subTest(status=status):
+                result = _adapt(_record(payload=_payload(**override)))
+                self.assertEqual(result["status"], status)
+                self.assertEqual(result["symbol"], "DOGE_USDT")
+                self.assertEqual(result["observed_at"], NOW - 5.0)
+
+    def test_freshness_refusals_name_the_symbol_and_the_recorded_time(self):
+        stale = _adapt(_record(), now=NOW + 4000.0)
+        self.assertEqual(stale["status"], adapter.STATUS_REFUSED_STALE)
+        self.assertEqual(stale["symbol"], "DOGE_USDT")
+        self.assertEqual(stale["observed_at"], NOW - 5.0)
+        future = _adapt(_record(received_at=NOW + 60.0,
+                                source_timestamp=NOW + 59.0))
+        self.assertEqual(future["status"], adapter.STATUS_REFUSED_FUTURE)
+        self.assertEqual(future["symbol"], "DOGE_USDT")
+
+    def test_credential_shaped_records_never_name_a_symbol(self):
+        sentinel = "super-secret-value-should-not-surface"
+        for symbol in ("DOGE_USDT", "not-a-symbol"):
+            for override in ({"api_key": sentinel},
+                             {"payload": _payload(access_token=sentinel)}):
+                with self.subTest(symbol=symbol, override=sorted(override)):
+                    result = _adapt(_record(symbol=symbol, **override))
+                    self.assertEqual(result["status"],
+                                     adapter.STATUS_REFUSED_CREDENTIAL_FIELD)
+                    self.assertIsNone(result["symbol"])
+                    self.assertIsNone(result["observed_at"])
+                    self.assertNotIn(sentinel, json.dumps(result))
+
+    def test_refusals_raised_before_symbol_validation_name_no_symbol(self):
+        cases = (
+            (adapter.STATUS_REFUSED_RECORD, "not a record"),
+            (adapter.STATUS_REFUSED_UNKNOWN_FIELD, _record(requested_side="buy")),
+            (adapter.STATUS_REFUSED_SCHEMA_VERSION, _record(schema_version=2)),
+            (adapter.STATUS_REFUSED_SOURCE, _record(source="unknown_source")),
+            (adapter.STATUS_REFUSED_STATUS, _record(status="proposed")),
+            (adapter.STATUS_REFUSED_EVENT_TYPE, _record(event_type="trade")),
+            (adapter.STATUS_REFUSED_SYMBOL, _record(symbol="not-a-symbol")),
+            (adapter.STATUS_REFUSED_SYMBOL, _record(symbol=None)),
+        )
+        for status, record in cases:
+            with self.subTest(status=status, record=repr(record)[:60]):
+                result = _adapt(record)
+                self.assertEqual(result["status"], status)
+                self.assertIsNone(result["symbol"])
+                self.assertIsNone(result["observed_at"])
+
+    def test_a_symbol_mismatch_names_the_validated_record_symbol(self):
+        result = _adapt(_record(), symbol="PEPE_USDT")
+        self.assertEqual(result["status"], adapter.STATUS_REFUSED_SYMBOL)
+        self.assertEqual(result["symbol"], "DOGE_USDT")
+
+    def test_stream_rows_carry_the_symbol_and_the_received_time(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = os.path.join(tmp.name, "journal.jsonl")
+        crossed = _record(payload=_payload(bids=[["100", "2"]], asks=[["99", "2"]]))
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(crossed) + "\n")
+            handle.write("{not json}\n")
+        read = read_journal(path, now=NOW,
+                            mid_price_policy=adapter.MID_POLICY_ALLOW_BOOK_DERIVED)
+        rows = read["refusals"]
+        self.assertEqual([row["status"] for row in rows],
+                         [adapter.STATUS_REFUSED_CROSSED, adapter.STATUS_REFUSED_LINE])
+        self.assertEqual([row["symbol"] for row in rows], ["DOGE_USDT", None])
+        self.assertEqual([row["observed_at"] for row in rows], [NOW - 5.0, None])
+        for row in rows:
+            self.assertEqual(set(row),
+                             {"line", "status", "reason", "symbol", "observed_at"})
+
+
+class JournalRefusedRecordReportingTests(unittest.TestCase):
+    """Run 19b (N80): a refused journal record is never reported as a missing one.
+
+    Before Run 19b the journal loader returned neither ``refused_at`` nor
+    ``unusable_record_symbols``, so both reporting branches of
+    ``simulate_intents`` were unreachable on ``--journal``: every refused record
+    was surfaced as ``refused_no_recorded_snapshot`` with ``no_usable_book`` and
+    ``no_usable_record`` structurally zero. The refusals themselves are unchanged
+    -- nothing here makes a refused record usable.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = self.tmp.name
+
+    def _write(self, name, lines):
+        path = os.path.join(self.dir, name)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.writelines(line + "\n" for line in lines)
+        return path
+
+    def _run(self, argv):
+        import io
+        from contextlib import redirect_stderr, redirect_stdout
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = main(argv)
+        return code, out.getvalue(), err.getvalue()
+
+    def _journal(self, *records):
+        return self._write("journal.jsonl",
+                           [json.dumps(record) for record in records])
+
+    def _report(self, *records, intents=None):
+        journal = self._journal(*records)
+        intents_path = self._write(
+            "intents.jsonl",
+            [json.dumps(intent) for intent in (intents or [_intent()])])
+        code, stdout, stderr = self._run(
+            ["--journal", journal, "--intents", intents_path, "--as-of", str(NOW)])
+        self.assertEqual(code, EXIT_OK)
+        self.assertEqual(stderr, "")
+        return json.loads(stdout)
+
+    def test_each_book_refusal_names_the_book_not_a_missing_record(self):
+        cases = (
+            ("crossed", {"bids": [["100", "2"]], "asks": [["99", "2"]]}),
+            ("empty_side", {"bids": []}),
+            ("level", {"bids": [["-99", "2"]]}),
+            ("level_order", {"bids": [["98", "2"], ["99", "4"]]}),
+            ("mid_price", {"mid_price": 99.25}),
+        )
+        for name, override in cases:
+            with self.subTest(case=name):
+                payload = self._report(_record(payload=_payload(**override)))
+                result = payload["results"][0]
+                self.assertEqual(result["status"],
+                                 paper_fill_sim.STATUS_SNAPSHOT_WITHOUT_LEVELS)
+                self.assertEqual(payload["summary"]["no_usable_book"], 1)
+                self.assertEqual(payload["summary"]["no_usable_record"], 0)
+                self.assertEqual(payload["summary"]["no_recorded_snapshot"], 0)
+                self.assertEqual(payload["summary"]["filled"], 0)
+                self.assertIsNone(result["filled_base"])
+                self.assertIsNone(result["spent_quote"])
+                self.assertIsNone(result["snapshot_observed_at"])
+                self.assertEqual(result["execution_mode"], "paper_only")
+                self.assertFalse(result["order_authorized"])
+                self.assertEqual(payload["inputs"]["adapted_journal_records"], 0)
+                self.assertEqual(payload["inputs"]["snapshot_refusals"][0]["symbol"],
+                                 "DOGE_USDT")
+
+    def test_a_stale_record_is_named_as_an_unusable_record(self):
+        stale = _record(received_at=NOW - 500.0, source_timestamp=NOW - 500.5,
+                        payload=_payload(timestamp=NOW - 500.5))
+        payload = self._report(stale)
+        self.assertEqual(payload["inputs"]["journal_refusals"][0]["status"],
+                         adapter.STATUS_REFUSED_STALE)
+        self.assertEqual(payload["results"][0]["status"],
+                         paper_fill_sim.STATUS_SNAPSHOT_UNUSABLE_RECORD)
+        self.assertEqual(payload["summary"]["no_usable_record"], 1)
+        self.assertEqual(payload["summary"]["no_usable_book"], 0)
+        self.assertEqual(payload["summary"]["no_recorded_snapshot"], 0)
+        self.assertEqual(payload["summary"]["filled"], 0)
+
+    def test_a_symbol_with_no_record_keeps_the_missing_snapshot_status(self):
+        payload = self._report(_record(
+            symbol="PEPE_USDT", payload=_payload(symbol="PEPE_USDT")))
+        self.assertEqual(payload["results"][0]["status"],
+                         paper_fill_sim.STATUS_NO_RECORDED_SNAPSHOT)
+        self.assertEqual(payload["summary"]["no_recorded_snapshot"], 1)
+        self.assertEqual(payload["summary"]["no_usable_book"], 0)
+        self.assertEqual(payload["summary"]["no_usable_record"], 0)
+
+    def test_a_record_refused_before_symbol_validation_is_not_attributed(self):
+        sentinel = "super-secret-value-should-not-surface"
+        record = _record()
+        record["api_key"] = sentinel
+        payload = self._report(record)
+        self.assertIsNone(payload["inputs"]["snapshot_refusals"][0]["symbol"])
+        self.assertIsNone(payload["inputs"]["journal_refusals"][0]["symbol"])
+        self.assertEqual(payload["results"][0]["status"],
+                         paper_fill_sim.STATUS_NO_RECORDED_SNAPSHOT)
+        self.assertEqual(payload["summary"]["no_usable_record"], 0)
+        self.assertNotIn(sentinel, json.dumps(payload))
+
+    def test_no_usable_book_and_no_usable_record_are_both_reachable(self):
+        crossed = _record(payload=_payload(bids=[["100", "2"]], asks=[["99", "2"]]))
+        stale = _record(symbol="PEPE_USDT", received_at=NOW - 500.0,
+                        source_timestamp=NOW - 500.5,
+                        payload=_payload(symbol="PEPE_USDT", timestamp=NOW - 500.5))
+        payload = self._report(crossed, stale, intents=[
+            _intent(), _intent(symbol="PEPE_USDT")])
+        self.assertEqual([result["status"] for result in payload["results"]],
+                         [paper_fill_sim.STATUS_SNAPSHOT_WITHOUT_LEVELS,
+                          paper_fill_sim.STATUS_SNAPSHOT_UNUSABLE_RECORD])
+        self.assertEqual(payload["summary"]["no_usable_book"], 1)
+        self.assertEqual(payload["summary"]["no_usable_record"], 1)
+        self.assertEqual(payload["summary"]["no_recorded_snapshot"], 0)
+        self.assertEqual(payload["summary"]["filled"], 0)
+        self.assertEqual(payload["summary"]["refused"], 2)
+
+    def test_the_loader_exposes_the_refusal_time_and_unusable_symbols(self):
+        crossed = _record(payload=_payload(bids=[["100", "2"]], asks=[["99", "2"]]))
+        stale = _record(symbol="PEPE_USDT", received_at=NOW - 500.0,
+                        source_timestamp=NOW - 500.5,
+                        payload=_payload(symbol="PEPE_USDT", timestamp=NOW - 500.5))
+        loaded = paper_fill_sim.load_journal_snapshots(
+            self._journal(crossed, stale), 120.0, now=NOW)
+        self.assertEqual(loaded["refused_at"], {"DOGE_USDT": [NOW - 5.0]})
+        self.assertEqual(loaded["unusable_record_symbols"], ["PEPE_USDT"])
+        self.assertEqual(loaded["index"], {})
+        self.assertEqual(loaded["invalid_records"], 2)
+        self.assertEqual(len(loaded["refusals"]), loaded["invalid_records"])
+
+
+class RefusalVocabularyDocumentationTests(unittest.TestCase):
+    """Run 19b (N86/N77): the documented vocabulary must match the route.
+
+    The module docstring is the CLI's own help text. It claimed one closed status
+    set and one refusal-reporting rule for all three routes, while the journal
+    route emits its own ``refused_journal_*`` statuses. The claim is now stated
+    per route, and the journal route is pinned to the adapter's declared set.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = self.tmp.name
+
+    def test_module_docstring_states_per_route_behaviour(self):
+        doc = paper_fill_sim.__doc__
+        self.assertNotIn("on all three routes", doc)
+        self.assertIn("refused_journal_", doc)
+        self.assertIn("SNAPSHOT_REFUSAL_STATUSES", doc)
+        for status in paper_fill_sim.SNAPSHOT_REFUSAL_STATUSES:
+            self.assertIn(status, doc)
+
+    def test_the_journal_route_emits_only_the_adapter_status_set(self):
+        crossed = _record(payload=_payload(bids=[["100", "2"]], asks=[["99", "2"]]))
+        bad_symbol = _record(symbol="not-a-symbol")
+        credential = _record()
+        credential["api_key"] = "super-secret-value-should-not-surface"
+        path = os.path.join(self.dir, "journal.jsonl")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.writelines(json.dumps(record) + "\n"
+                              for record in (crossed, bad_symbol, credential))
+            handle.write("{not json}\n")
+        loaded = paper_fill_sim.load_journal_snapshots(path, 120.0, now=NOW)
+        statuses = {row["status"] for row in loaded["refusals"]}
+        self.assertEqual(statuses, {
+            adapter.STATUS_REFUSED_CROSSED, adapter.STATUS_REFUSED_SYMBOL,
+            adapter.STATUS_REFUSED_CREDENTIAL_FIELD, adapter.STATUS_REFUSED_LINE,
+        })
+        self.assertLessEqual(statuses, adapter.REFUSED_STATUSES)
+        self.assertFalse(statuses & paper_fill_sim.SNAPSHOT_REFUSAL_STATUSES)
 
 
 if __name__ == "__main__":

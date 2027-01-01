@@ -35,17 +35,31 @@ keeps the wall-clock behaviour exactly. ``--as-of`` applies only to ``--journal`
 the only route that reads a clock; supplying it with ``--snapshots`` or
 ``--report`` is an ``invalid_input`` error rather than a silent no-op.
 
-Every recorded snapshot that is read but not indexed is named exactly once in
+Every record that is read but not indexed is named exactly once in
 ``inputs.snapshot_refusals``, so ``inputs.invalid_snapshot_records`` always
-equals ``len(inputs.snapshot_refusals)`` on all three routes. The closed status
-set is ``refused_snapshot_missing_levels``, ``refused_snapshot_malformed_levels``,
-``refused_snapshot_not_a_mapping``, ``refused_snapshot_unusable_symbol`` and
-``refused_snapshot_unusable_observed_at``; each entry carries ``line``, ``symbol``
-(echoed only when already a usable non-empty string, else ``null``) and
-``status``. An intent whose only records for its symbol were dropped for
-identity reasons is refused as ``refused_snapshot_unusable_record`` and counted
-in ``summary.no_usable_record``, keeping ``refused_no_recorded_snapshot``
-reserved for symbols with no record at all.
+equals ``len(inputs.snapshot_refusals)``. What a refusal row can say depends on
+the route that read the record. ``--snapshots`` and ``--report`` refuse with the
+closed ``SNAPSHOT_REFUSAL_STATUSES`` set -- ``refused_snapshot_missing_levels``,
+``refused_snapshot_malformed_levels``, ``refused_snapshot_not_a_mapping``,
+``refused_snapshot_unusable_symbol``, ``refused_snapshot_unusable_observed_at``
+-- and each row carries ``line``, ``symbol`` (echoed only when it is already a
+usable non-empty string, else ``null``) and ``status``. ``--journal`` instead
+passes the adapter's own ``refused_journal_*`` vocabulary through unchanged, in
+``inputs.snapshot_refusals[].status`` and in ``inputs.journal_refusals``; those
+statuses belong to ``bitpin.journal_staged_fill.REFUSED_STATUSES`` and none of
+them is in ``SNAPSHOT_REFUSAL_STATUSES``. A journal row carries the record's
+symbol only when the adapter validated it against ``SYMBOL_PATTERN``, so a record
+refused earlier -- every credential-shaped record among them -- reports
+``symbol: null``.
+
+An intent whose only records for its symbol were refused as an unusable book is
+reported as ``refused_snapshot_without_levels`` and counted in
+``summary.no_usable_book``; one whose records were refused for identity or
+freshness reasons is reported as ``refused_snapshot_unusable_record`` and counted
+in ``summary.no_usable_record``. ``refused_no_recorded_snapshot`` stays reserved
+for symbols with no record at all -- on ``--journal`` that includes records
+refused before their symbol was validated, because such a record cannot be
+attributed to any symbol.
 
 Nothing here contacts an exchange, loads credentials, or imports a broker,
 runner, or order path. The optional ``--ledger`` file records simulated fill
@@ -72,6 +86,8 @@ from bitpin.execution_feasibility import (  # noqa: E402
 )
 from bitpin.journal_staged_fill import (  # noqa: E402
     MID_POLICY_ALLOW_BOOK_DERIVED, JournalReadError, read_journal,
+    STATUS_REFUSED_CROSSED, STATUS_REFUSED_EMPTY_SIDE, STATUS_REFUSED_LEVEL,
+    STATUS_REFUSED_LEVEL_ORDER, STATUS_REFUSED_MID_PRICE,
 )
 
 STATUS_NO_RECORDED_SNAPSHOT = "refused_no_recorded_snapshot"
@@ -89,6 +105,16 @@ SNAPSHOT_REFUSAL_STATUSES = frozenset({
     SNAPSHOT_UNUSABLE_SYMBOL,
     SNAPSHOT_UNUSABLE_OBSERVED_AT,
 })
+# Journal-route refusals whose cause is the recorded book rather than the record's
+# identity: the record carries levels that cannot price a fill, so it is placed at
+# its own recorded time exactly as a refused --snapshots book is.
+JOURNAL_BOOK_REFUSAL_STATUSES = frozenset({
+    STATUS_REFUSED_EMPTY_SIDE,
+    STATUS_REFUSED_LEVEL,
+    STATUS_REFUSED_LEVEL_ORDER,
+    STATUS_REFUSED_CROSSED,
+    STATUS_REFUSED_MID_PRICE,
+})
 UNUSABLE_BOOK_REASON = (
     "the recorded source carries no usable bid_levels/ask_levels for this symbol "
     "at or before the decision time; a saved research report strips the book by "
@@ -96,8 +122,8 @@ UNUSABLE_BOOK_REASON = (
 )
 UNUSABLE_RECORD_REASON = (
     "a recorded snapshot exists for this symbol but could not be used: its "
-    "identity or observed_at is unusable, so no fill can be priced and no level "
-    "is invented"
+    "identity or its observed_at is unusable at the decision time, so no fill can "
+    "be priced and no level is invented"
 )
 MAX_INPUT_BYTES = 64 * 1024 * 1024
 EXIT_OK = 0
@@ -280,7 +306,16 @@ def load_journal_snapshots(path, max_snapshot_age_seconds, now=None):
     with the input counts. Every unusable record keeps its named refusal, and
     ``refusals`` repeats it in the snapshot-input shape so
     ``invalid_records == len(refusals)`` holds here exactly as it does for
-    ``--snapshots``.
+    ``--snapshots``. A row carries the adapter's own ``refused_journal_*`` status
+    and the record's symbol, which the adapter reports only once ``SYMBOL_PATTERN``
+    accepted it; a record refused before that step reports ``symbol: None``.
+
+    ``refused_at`` and ``unusable_record_symbols`` carry the same meaning as on
+    ``--snapshots``: a book-level refusal that carries a recorded time is placed
+    at that time so a later intent can be told its book was unusable, and every
+    other symbol-attributable refusal names the symbol whose record could not be
+    used. A refusal that never reached symbol validation cannot be attributed to a
+    symbol at all, so it is reported in ``refusals`` only.
 
     ``now`` is the replay reference instant handed to the adapter's freshness and
     future-evidence bounds. ``None`` means the wall clock, which is why a book
@@ -290,7 +325,20 @@ def load_journal_snapshots(path, max_snapshot_age_seconds, now=None):
         path, max_book_age_seconds=max_snapshot_age_seconds,
         mid_price_policy=MID_POLICY_ALLOW_BOOK_DERIVED, now=now,
     )
-    index = {}
+    index, refusals = {}, []
+    refused_at, unusable_symbols = {}, set()
+    for refusal in read["refusals"]:
+        symbol = refusal.get("symbol")
+        refusals.append({"line": refusal.get("line"), "symbol": symbol,
+                         "status": refusal.get("status")})
+        if not symbol:
+            continue
+        observed_at = refusal.get("observed_at")
+        if (refusal.get("status") in JOURNAL_BOOK_REFUSAL_STATUSES
+                and observed_at is not None):
+            refused_at.setdefault(symbol, []).append(float(observed_at))
+        else:
+            unusable_symbols.add(symbol)
     for snapshot in read["snapshots"]:
         index.setdefault(snapshot["symbol"], []).append(
             (float(snapshot["observed_at"]), snapshot))
@@ -301,9 +349,9 @@ def load_journal_snapshots(path, max_snapshot_age_seconds, now=None):
         "loaded": read["adapted"],
         "invalid_records": read["invalid_records"],
         "symbols": sorted(index),
-        "refusals": [{"line": refusal.get("line"), "symbol": None,
-                      "status": refusal.get("status")}
-                     for refusal in read["refusals"]],
+        "refusals": refusals,
+        "refused_at": refused_at,
+        "unusable_record_symbols": sorted(unusable_symbols),
         "journal_records": read["records"],
         "journal_refusals": read["refusals"],
         "mid_price_policy": read["mid_price_policy"],

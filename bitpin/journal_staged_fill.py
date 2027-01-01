@@ -17,7 +17,11 @@ that the adapter refuses a record whose envelope or payload declares a non-paper
 credential-shaped key.
 
 Every rejection is a named refusal, so a malformed record is attributed to the
-adapter boundary and never to the cost model. ``mid_price`` follows the same
+adapter boundary and never to the cost model. A refusal reports the record's own
+``symbol`` and ``observed_at`` only once both have been validated, so a record
+refused earlier -- every credential-shaped record among them -- reports
+``symbol: None`` and ``observed_at: None`` and no unvalidated field is echoed.
+``mid_price`` follows the same
 rule: a declared mid that is a float, null, non-finite, non-positive, or outside
 the recorded spread is refused here instead of surfacing later as
 ``refused_cost_model``. When a record carries no mid at all, the default
@@ -123,7 +127,7 @@ class JournalReadError(Exception):
     """Raised when a whole journal file cannot be read inside its bounds."""
 
 
-def _refusal(status, reason, provenance=None):
+def _refusal(status, reason, provenance=None, symbol=None, observed_at=None):
     return {
         "status": status,
         "reason": reason,
@@ -131,6 +135,8 @@ def _refusal(status, reason, provenance=None):
         "provenance": provenance,
         "execution_mode": PAPER_EXECUTION_MODE,
         "order_authorized": False,
+        "symbol": symbol,
+        "observed_at": observed_at,
     }
 
 
@@ -355,127 +361,139 @@ def adapt_journal_record(record, symbol=None, *, now=None,
     age_bound = _age_bound(max_book_age_seconds)
     clock = _clock(now)
 
+    # A refusal may name the record's own symbol only after SYMBOL_PATTERN accepts
+    # it, so a record refused before that step -- every credential-shaped record
+    # among them -- can never echo an unvalidated envelope field.
+    refusal_symbol = None
+    refusal_observed_at = None
+
+    def _refuse(status, reason):
+        return _refusal(status, reason, symbol=refusal_symbol,
+                        observed_at=refusal_observed_at)
+
     if not isinstance(record, dict):
-        return _refusal(STATUS_REFUSED_RECORD, "journal record must be a mapping")
+        return _refuse(STATUS_REFUSED_RECORD, "journal record must be a mapping")
 
     payload = record.get("payload")
     if _credential_key(record, payload):
-        return _refusal(
+        return _refuse(
             STATUS_REFUSED_CREDENTIAL_FIELD,
             "journal record carries a credential-shaped key; its value is never read",
         )
 
     unknown = sorted(str(key) for key in set(record) - ENVELOPE_FIELDS)
     if unknown:
-        return _refusal(STATUS_REFUSED_UNKNOWN_FIELD,
-                        "journal record carries unsupported fields: %s" % ", ".join(unknown))
+        return _refuse(STATUS_REFUSED_UNKNOWN_FIELD,
+                       "journal record carries unsupported fields: %s" % ", ".join(unknown))
     missing = [field for field in REQUIRED_ENVELOPE_FIELDS if field not in record]
     if missing:
-        return _refusal(STATUS_REFUSED_MISSING_FIELD,
-                        "journal record is missing fields: %s" % ", ".join(missing))
+        return _refuse(STATUS_REFUSED_MISSING_FIELD,
+                       "journal record is missing fields: %s" % ", ".join(missing))
 
     if record.get("schema_version") != SCHEMA_VERSION:
-        return _refusal(STATUS_REFUSED_SCHEMA_VERSION,
-                        "journal record schema_version is not %d" % SCHEMA_VERSION)
+        return _refuse(STATUS_REFUSED_SCHEMA_VERSION,
+                       "journal record schema_version is not %d" % SCHEMA_VERSION)
     if record.get("source") != TRUSTED_SOURCE:
-        return _refusal(STATUS_REFUSED_SOURCE,
-                        "journal record source is not the trusted public market source")
+        return _refuse(STATUS_REFUSED_SOURCE,
+                       "journal record source is not the trusted public market source")
     if record.get("status") != RECORDED_STATUS:
-        return _refusal(STATUS_REFUSED_STATUS, "journal record status is not recorded")
+        return _refuse(STATUS_REFUSED_STATUS, "journal record status is not recorded")
     if record.get("event_type") not in BOOK_EVENT_TYPES:
-        return _refusal(STATUS_REFUSED_EVENT_TYPE,
-                        "journal record event_type is not an allowlisted book event")
+        return _refuse(STATUS_REFUSED_EVENT_TYPE,
+                       "journal record event_type is not an allowlisted book event")
 
     record_symbol = record.get("symbol")
     if not isinstance(record_symbol, str) or not SYMBOL_PATTERN.fullmatch(record_symbol):
-        return _refusal(STATUS_REFUSED_SYMBOL,
-                        "journal record symbol is not an upper-case Bitpin market symbol")
+        return _refuse(STATUS_REFUSED_SYMBOL,
+                       "journal record symbol is not an upper-case Bitpin market symbol")
+    refusal_symbol = record_symbol
     if symbol is not None and record_symbol != symbol:
-        return _refusal(STATUS_REFUSED_SYMBOL,
-                        "journal record symbol does not match the requested symbol")
+        return _refuse(STATUS_REFUSED_SYMBOL,
+                       "journal record symbol does not match the requested symbol")
     if not isinstance(payload, dict):
-        return _refusal(STATUS_REFUSED_PAYLOAD, "journal record payload must be a mapping")
+        return _refuse(STATUS_REFUSED_PAYLOAD, "journal record payload must be a mapping")
     payload_symbol = payload.get("symbol")
     if payload_symbol is not None and payload_symbol != record_symbol:
-        return _refusal(STATUS_REFUSED_SYMBOL,
-                        "journal record payload symbol does not match the record symbol")
+        return _refuse(STATUS_REFUSED_SYMBOL,
+                       "journal record payload symbol does not match the record symbol")
 
     execution_mode = _declared_flag(record, payload, "execution_mode")
     if execution_mode is not _ABSENT and execution_mode != PAPER_EXECUTION_MODE:
-        return _refusal(STATUS_REFUSED_EXECUTION_MODE,
-                        "journal record declares an execution_mode other than paper_only")
+        return _refuse(STATUS_REFUSED_EXECUTION_MODE,
+                       "journal record declares an execution_mode other than paper_only")
     declared_authorization = _declared_flag(record, payload, "order_authorized")
     if declared_authorization is not _ABSENT and declared_authorization is not False:
-        return _refusal(STATUS_REFUSED_ORDER_AUTHORIZED,
-                        "journal record declares an order_authorized value other "
-                        "than false; recorded public market evidence never "
-                        "authorizes an order")
+        return _refuse(STATUS_REFUSED_ORDER_AUTHORIZED,
+                       "journal record declares an order_authorized value other "
+                       "than false; recorded public market evidence never "
+                       "authorizes an order")
 
     unknown = sorted(str(key) for key in set(payload) - PAYLOAD_FIELDS)
     if unknown:
-        return _refusal(STATUS_REFUSED_UNKNOWN_FIELD,
-                        "journal payload carries unsupported fields: %s" % ", ".join(unknown))
+        return _refuse(STATUS_REFUSED_UNKNOWN_FIELD,
+                       "journal payload carries unsupported fields: %s" % ", ".join(unknown))
     missing = [field for field in REQUIRED_PAYLOAD_FIELDS if field not in payload]
     if missing:
-        return _refusal(STATUS_REFUSED_MISSING_FIELD,
-                        "journal payload is missing fields: %s" % ", ".join(missing))
+        return _refuse(STATUS_REFUSED_MISSING_FIELD,
+                       "journal payload is missing fields: %s" % ", ".join(missing))
 
     received_at = _timestamp(record.get("received_at"))
     if received_at is None:
-        return _refusal(STATUS_REFUSED_TIMESTAMP,
-                        "journal record received_at is missing or not a usable epoch timestamp")
+        return _refuse(STATUS_REFUSED_TIMESTAMP,
+                       "journal record received_at is missing or not a usable epoch timestamp")
+    refusal_observed_at = received_at
     source_timestamp = _timestamp(record.get("source_timestamp"))
     if source_timestamp is None:
-        return _refusal(STATUS_REFUSED_TIMESTAMP,
-                        "journal record source_timestamp is missing or not a usable epoch timestamp")
+        return _refuse(STATUS_REFUSED_TIMESTAMP,
+                       "journal record source_timestamp is missing or not a usable epoch timestamp")
     if received_at < source_timestamp:
-        return _refusal(STATUS_REFUSED_TIMESTAMP_ORDER,
-                        "journal record source_timestamp is after the local receive time")
+        return _refuse(STATUS_REFUSED_TIMESTAMP_ORDER,
+                       "journal record source_timestamp is after the local receive time")
     if received_at > clock + FUTURE_TOLERANCE_SECONDS:
-        return _refusal(STATUS_REFUSED_FUTURE,
-                        "journal record received_at is in the future")
+        return _refuse(STATUS_REFUSED_FUTURE,
+                       "journal record received_at is in the future")
     if clock - received_at > age_bound:
-        return _refusal(STATUS_REFUSED_STALE,
-                        "journal record received_at is older than the freshness bound")
+        return _refuse(STATUS_REFUSED_STALE,
+                       "journal record received_at is older than the freshness bound")
     if received_at - source_timestamp > age_bound:
-        return _refusal(STATUS_REFUSED_STALE,
-                        "journal record carried evidence older than the freshness bound")
+        return _refuse(STATUS_REFUSED_STALE,
+                       "journal record carried evidence older than the freshness bound")
 
     bids, status, reason = _book_side(payload, "bids", "bids")
     if bids is None:
-        return _refusal(status, reason)
+        return _refuse(status, reason)
     asks, status, reason = _book_side(payload, "asks", "asks")
     if asks is None:
-        return _refusal(status, reason)
+        return _refuse(status, reason)
     best_bid = Decimal(bids[0][0])
     best_ask = Decimal(asks[0][0])
     if best_bid >= best_ask:
-        return _refusal(STATUS_REFUSED_CROSSED,
-                        "journal record book is crossed or locked")
+        return _refuse(STATUS_REFUSED_CROSSED,
+                       "journal record book is crossed or locked")
 
     mid_source = MID_SOURCE_DERIVED
     if "mid_price" in payload:
         mid, reason = _declared_mid(payload.get("mid_price"))
         if mid is None:
-            return _refusal(STATUS_REFUSED_MID_PRICE, reason)
+            return _refuse(STATUS_REFUSED_MID_PRICE, reason)
         if mid < best_bid or mid > best_ask:
-            return _refusal(STATUS_REFUSED_MID_PRICE,
-                            "declared mid_price is outside the recorded best bid and best ask")
+            return _refuse(STATUS_REFUSED_MID_PRICE,
+                           "declared mid_price is outside the recorded best bid and best ask")
         mid_source = MID_SOURCE_RECORDED
     elif mid_price_policy == MID_POLICY_ALLOW_BOOK_DERIVED:
         mid = (best_bid + best_ask) / Decimal(2)
         if not mid.is_finite() or mid <= 0:
-            return _refusal(STATUS_REFUSED_MID_PRICE,
-                            "recorded best bid and best ask do not yield a usable mid_price")
+            return _refuse(STATUS_REFUSED_MID_PRICE,
+                           "recorded best bid and best ask do not yield a usable mid_price")
         try:
             converted = float(mid)
         except (OverflowError, ValueError):
             converted = None
         if converted is None or not math.isfinite(converted) or converted <= 0:
-            return _refusal(STATUS_REFUSED_MID_PRICE,
-                            "recorded best bid and best ask do not yield a usable mid_price")
+            return _refuse(STATUS_REFUSED_MID_PRICE,
+                           "recorded best bid and best ask do not yield a usable mid_price")
     else:
-        return _refusal(
+        return _refuse(
             STATUS_REFUSED_MID_PRICE,
             "journal record carries no mid_price and the recorded-only mid policy is "
             "in force; a mid is never estimated silently",
@@ -564,7 +582,8 @@ def read_journal(path, *, symbol=None, now=None,
             record = json.loads(line)
         except ValueError:
             refusals.append({"line": number, "status": STATUS_REFUSED_LINE,
-                             "reason": "journal line is not valid JSON"})
+                             "reason": "journal line is not valid JSON",
+                             "symbol": None, "observed_at": None})
             continue
         result = adapt_journal_record(
             record, symbol, now=clock, max_book_age_seconds=age_bound,
@@ -574,7 +593,9 @@ def read_journal(path, *, symbol=None, now=None,
             snapshots.append(result["snapshot"])
         else:
             refusals.append({"line": number, "status": result["status"],
-                             "reason": result["reason"]})
+                             "reason": result["reason"],
+                             "symbol": result["symbol"],
+                             "observed_at": result["observed_at"]})
     return {
         "snapshots": snapshots,
         "records": records,

@@ -231,11 +231,14 @@ python scripts/paper_fill_sim.py --journal bitpin-public-market.jsonl \
   `refused_snapshot_unusable_observed_at` (زمان مشاهده قابل‌خواندن نیست).
   پس همیشه `inputs.invalid_snapshot_records == len(inputs.snapshot_refusals)`
   است و این نابرابری در هر سه مسیر `--snapshots`، `--report` و `--journal`
-  برقرار می‌ماند؛ مسیر ژورنال همان خودداری‌ها را در همین قالب تکرار می‌کند و
-  چون رکورد ژورنال نماد قابل‌استفاده ندارد، `symbol` آن `null` است.
-- `symbol` تنها وقتی بازگو می‌شود که از پیش رشتهٔ ناتهی باشد؛ در غیر این صورت
-  مقدار `null` است، تا هیچ مقدار اعتبارسنجی‌نشدهٔ payload تکرار نشود. هیچ مقدار
-  دیگر payload بازگو نمی‌شود.
+  برقرار می‌ماند. مجموعهٔ بستهٔ پنج‌عضوی بالا **فقط** واژگان مسیرهای
+  `--snapshots` و `--report` است؛ مسیر ژورنال وضعیت‌های خود آداپتر
+  (`refused_journal_*` از `bitpin.journal_staged_fill.REFUSED_STATUSES`) را
+  بدون تغییر در همین قالب تکرار می‌کند (بخش ۴-۴).
+- `symbol` در مسیرهای `--snapshots` و `--report` تنها وقتی بازگو می‌شود که از
+  پیش رشتهٔ ناتهی باشد؛ در غیر این صورت مقدار `null` است، تا هیچ مقدار
+  اعتبارسنجی‌نشدهٔ payload تکرار نشود. هیچ مقدار دیگر payload بازگو نمی‌شود
+  (برای مسیر ژورنال بخش ۴-۴ را ببینید).
 - چون رکورد غیرقابل‌استفاده هرگز وارد ایندکس نمی‌شود، دیگر نمی‌تواند رکورد
   قابل‌استفادهٔ قدیمی‌تر را پنهان کند؛ در هر دو ترتیب رکوردها، رکورد سالم
   پرکردن را انجام می‌دهد.
@@ -328,6 +331,48 @@ python scripts/paper_fill_sim.py --journal bitpin-public-market.jsonl \
   `refused_journal_future_evidence` منتهی می‌شود.
 - بازپخش تکرارپذیر است: همان بایت‌های ژورنال با همان `--as-of` خروجی
   بیت‌به‌بیت یکسان می‌دهد.
+
+### ۴-۴. نماد در خودداری‌ها و انتساب رکورد رد‌شده (Run 19a/19b — N81/N85، N80، N86)
+
+پیش از Run 19، نتیجهٔ خودداری آداپتر هیچ کلید `symbol` نداشت و
+`load_journal_snapshots` نه `refused_at` و نه `unusable_record_symbols` را
+برمی‌گرداند. نتیجه این بود که هر رکورد رد‌شدهٔ ژورنال (مثلاً دفتر ضربدری) در
+گزارش اپراتور `refused_no_recorded_snapshot` می‌گرفت، یعنی «هیچ رکوردی وجود
+ندارد»، و شمارنده‌های `summary.no_usable_book` و `summary.no_usable_record` روی
+این مسیر به‌طور ساختاری صفر می‌ماندند؛ در حالی که `inputs.journal_refusals`
+وضعیت درست را نگه می‌داشت و گزارش را ناسازگار می‌کرد.
+
+اکنون:
+
+- هر نتیجهٔ خودداری آداپتر کلیدهای `symbol` و `observed_at` را دارد. نماد
+  **فقط پس از** عبور از `SYMBOL_PATTERN` مقدار می‌گیرد؛ هر خودداری پیش از آن
+  (نبود یا ناشناخته‌بودن فیلد، `schema_version`، `source`، `status`،
+  `event_type`، نماد نامعتبر) و نیز هر رکورد دارای کلید اعتبارنامه‌مانند،
+  `symbol: null` و `observed_at: null` گزارش می‌کند. `observed_at` همان
+  `received_at` رکورد است و فقط پس از خوانده‌شدن موفق آن مقدار می‌گیرد. بنابراین
+  هیچ فیلد اعتبارسنجی‌نشده از رکوردی که گارد اعتبارنامه آن را قرنطینه کرده بازگو
+  نمی‌شود.
+- `load_journal_snapshots` اکنون `refused_at` و `unusable_record_symbols` را با
+  همان معنای مسیر `--snapshots` برمی‌گرداند: خودداری سطح دفتر
+  (`refused_journal_empty_side`، `refused_journal_level`،
+  `refused_journal_level_order`، `refused_journal_crossed_book`،
+  `refused_journal_mid_price`) با زمان ثبت‌شده در `refused_at` جای می‌گیرد و
+  intent را به `refused_snapshot_without_levels` و شمارندهٔ
+  `summary.no_usable_book` می‌برد؛ هر خودداری دیگری که نمادش اعتبارسنجی شده
+  باشد (مثل `refused_journal_stale_evidence` یا
+  `refused_journal_future_evidence`) در `unusable_record_symbols` می‌نشیند و به
+  `refused_snapshot_unusable_record` و `summary.no_usable_record` می‌رسد.
+- `refused_no_recorded_snapshot` همچنان فقط برای نمادهای بدون هیچ رکورد
+  **قابل‌انتساب** می‌ماند. رکوردی که پیش از اعتبارسنجی نماد رد شده باشد قابل
+  انتساب به هیچ نمادی نیست، پس به‌جای بازگویی نماد اعتبارسنجی‌نشده در همین دسته
+  می‌ماند. fail-closed دست‌نخورده است: هیچ رکورد رد‌شده‌ای قابل‌استفاده نمی‌شود،
+  هیچ سطحی اختراع نمی‌گردد و هیچ شمارنده‌ای برای راضی‌کردن گزارش تغییر نمی‌کند.
+- `symbol` در `inputs.snapshot_refusals` مسیر ژورنال همان نماد اعتبارسنجی‌شدهٔ
+  آداپتر است و برای رکورد قرنطینه‌شده `null` می‌ماند.
+- متن راهنمای `scripts/paper_fill_sim.py` (که همان توضیح `--help` است) اکنون
+  رفتار را **به‌ازای هر مسیر** بیان می‌کند: مجموعهٔ بستهٔ
+  `SNAPSHOT_REFUSAL_STATUSES` برای `--snapshots`/`--report` است و `--journal`
+  واژگان `refused_journal_*` را بدون تغییر عبور می‌دهد.
 
 ## ۵. طرح‌وارهٔ ledger و رویهٔ تعمیر
 
