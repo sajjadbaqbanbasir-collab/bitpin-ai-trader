@@ -40,9 +40,9 @@
 | 19 | **Market Discovery** | bitpin/markets.py, memecoin_research.py | کاتالوگ فعال و rotation موجود؛ پوشش هر اجرا bounded است | تمام بازارهای فعال quoteها کشف و status غیرفعال/محدود مشخص شود | تست pagination/catalog completeness و rotation fairness; وابستگی: REST; Market Data |
 | 20 | **Order Book and Liquidity Analysis** | bitpin/market_integrity.py, memecoin_market_data.py | snapshot/depth checks موجود؛ turnover 24h نامعلوم در بعضی feeds | spread/depth/impact با timestamp و completeness؛ no invented turnover | تست empty book, crossed book, stale levels, Decimal bounds; وابستگی: Order Book; Risk |
 | 21 | **Paper Trading** | bitpin/paper_first.py, scripts/run_bot.py | مسیر Paper موجود؛ محدود به Paper CLI guard | Paper mode مستقل و fail-closed؛ هیچ live transport در paper tests | تست concrete PaperBroker, mode mutation, CLI guard; وابستگی: Paper Broker; Risk |
-| 22 | **Paper Broker** | bitpin/broker.py | PaperBroker موجود؛ صف/تأخیر اجرای واقعی محدود | fills با fee/slippage و محدودیت صف به‌صورت شفاف مدل شوند | تست partial fill، persistent order، restart، fee; وابستگی: Order Book; Paper Trading |
+| 22 | **Paper Broker** | bitpin/broker.py; bitpin/paper_fill_simulation.py (`JsonlPaperFillLedger`، `simulate_staged_fill`); scripts/paper_fill_sim.py (`--ledger`) | PaperBroker موجود؛ صف/تأخیر اجرای واقعی محدود؛ ledger شبیه‌سازی fill کاغذی اکنون یک مصرف‌کنندهٔ فقط‌خواندنی دارد (`bitpin/paper_ledger_report.py`) | fills با fee/slippage و محدودیت صف به‌صورت شفاف مدل شوند | تست partial fill، persistent order، restart، fee، اعتبارسنجی schema/content_hash و امتناع paper-only (tests/test_paper_fill_simulation.py)؛ اتصال خروجی به تجمیع در tests/test_paper_ledger_report.py; وابستگی: Order Book; Paper Trading |
 | 23 | **Trade Replay** | bitpin/market_replay.py, event_execution_replay.py | اجزای replay موجود؛ parity نیازمند ممیزی | بازپخش deterministic از رویدادهای نسخه‌بندی‌شده | تست ordering، duplicate events، restart parity; وابستگی: Audit Trail; Broker |
-| 24 | **Performance Analytics** | bitpin/performance.py, strategy_report.py | اجزای گزارش موجود؛ معیارها و محاسبات نیازمند ممیزی | بازده، benchmark، drawdown و ریسک از ledger واقعی Paper | تست حسابداری، timezone، zero/negative edge cases; وابستگی: Paper Trading; Portfolio |
+| 24 | **Performance Analytics** | bitpin/performance.py, strategy_report.py; bitpin/paper_ledger_report.py (`build_report`، `render_json`، `render_text`); scripts/paper_ledger_report.py; docs/PAPER_LEDGER_REPORT_FA.md | اجزای گزارش موجود؛ معیارها و محاسبات نیازمند ممیزی. **بخشی (N87/N89):** جمع `spent_quote`/`received_quote`/`entry_fee_quote`/`exit_fee_quote`/`net_quote`، گردش ناخالص، آماره‌های `total_round_trip_cost_bps`، drawdown روی منحنی `net_quote`، سود به زیان و فاصلهٔ اطمینان اعلام‌شده از ledger واقعی Paper محاسبه می‌شوند و در حالت ledger خراب/ناقص/کم‌نمونه تجمیع رد می‌شود. benchmark، بازده درصدی روی سرمایه، نرخ پرشدن و سنجه‌های ریسک همچنان ارائه نمی‌شوند (دلیل: نبود دادهٔ لازم در ledger) | بازده، benchmark، drawdown و ریسک از ledger واقعی Paper | تست تجمیع دستی‌محاسبه‌شده، drawdown، سود به زیان، فاصلهٔ اطمینان، امتناع corrupt/truncated، determinism و عدم تغییر فایل مبدأ (tests/test_paper_ledger_report.py); تست حسابداری، timezone، zero/negative edge cases; وابستگی: Paper Trading; Portfolio |
 | 25 | **Portfolio Risk** | bitpin/portfolio_replay.py, capital.py, risk.py | اجزای موجود؛ correlation/concentration coverage نیازمند ممیزی | کنترل exposure، همبستگی، concentration و liquidity budget | تست covariance gaps، concentration و max drawdown; وابستگی: Risk; Performance |
 | 26 | **Strategy Comparison** | bitpin/strategy_report.py, strategy_walkforward.py | اجزای موجود؛ مقایسه استاندارد نیازمند ممیزی | مقایسه روی داده/هزینه/بازه یکسان و out-of-sample | تست fairness و metric reproducibility; وابستگی: Strategy Evaluation; Backtesting |
 | 27 | **Learning from Errors** | bitpin/market_journal.py, replay/report modules | حافظه و journal موجود؛ حلقه یادگیری اندازه‌پذیر تأییدنشده | ثبت خطا، علت، اقدام اصلاحی و مقایسه قبل/بعد با نسخه | تست replayability و no-regression evidence; وابستگی: Audit Trail; Analytics |
@@ -59,6 +59,52 @@
 | 38 | **LLM Provider Abstraction** | bitpin/llm.py, news.py | انتزاع provider موجود؛ هزینه صفر و failover نیازمند ممیزی | core بدون LLM کار کند؛ timeout/fallback و provenance ثبت شود | تست no-provider, timeout, malformed output; وابستگی: Kimi; OpenRouter |
 | 39 | **Memecoin Research Module** | bitpin/memecoin_research.py, scripts/memecoin_research.py | ماژول مستقل read-only موجود؛ اتصال به paper runner کامل نیست | گزارش مستقل و safe; هر اتصال paper-only بدون authorization | تست no Broker imports, fail-closed gates, report integrity; وابستگی: Market Scanner; News; Token Risk |
 | 40 | **Automated Testing and CI** | .github/workflows/*, tests/ | CI فعال؛ تعداد/پوشش و معیارهای محصول نیازمند ممیزی | تست‌های Python، امنیت و research با artifact قابل بازبینی | CI matrix 3.11/3.12، security, integration, coverage gaps; وابستگی: All modules |
+
+## ردیابی N87/N89 — گزارش تجمیعی ledger Paper
+
+یافتهٔ N87 (ledger شبیه‌سازی fill فقط‌نوشتنی بود) و N89 (دامنهٔ گزارش از معیارهای
+ردیف ۲۴ عقب بود) با یک قابلیت محصول برطرف شدند:
+
+| مورد | مرجع واقعی |
+|---|---|
+| ماژول تجمیع فقط‌خواندنی | `bitpin/paper_ledger_report.py` — `build_report`, `render_json`, `render_text` |
+| مسیر CLI | `scripts/paper_ledger_report.py` — `--ledger`, `--format json\|text`, `--min-records`, `--confidence-z` |
+| تست‌ها | `tests/test_paper_ledger_report.py` |
+| مستند | `docs/PAPER_LEDGER_REPORT_FA.md` |
+| منبع داده | `JsonlPaperFillLedger.inspect()` در `bitpin/paper_fill_simulation.py` |
+
+رفتارهای قفل‌شده با تست:
+
+- تجمیع فقط روی فیلدهای اقتصادی موجود در ledger و با `Decimal(str(value))`؛
+  هیچ جمع float در خروجی نیست.
+- `status` یکی از `ok`، `empty`، `insufficient_sample`، `refused_corrupt_ledger`،
+  `refused_unreadable_ledger` است و در سه حالت آخر هر تجمیع عددی `null` است، نه صفر.
+- خط خراب یا خط آخر ناقص باعث امتناع کامل می‌شود؛ رکوردهای باقی‌مانده میانگین
+  نمی‌گیرند. تکرار `fill_id` هم امتناع می‌کند تا یک fill دوبار شمرده نشود.
+- نرخ پرشدن و نرخ رد ادعا نمی‌شوند: ledger فقط `filled` و `partial_fill` را می‌پذیرد
+  و جمعیت intent تلاش‌شده/ردشده را ندارد. `intent_outcome_coverage` همیشه
+  `unavailable_from_ledger` است.
+- benchmark و بازده درصدی روی سرمایه ادعا نمی‌شوند: نه سری قیمت مرجع در ledger است و
+  نه موجودی کیف پول. `benchmark_coverage` همیشه `unavailable_from_ledger` است.
+- خروجی `execution_mode="paper_only"`، `order_authorized=false` و
+  `profitability_claim=false` را حفظ می‌کند؛ ledger مبدأ تغییر نمی‌کند و هیچ مسیر
+  eligibility یا order routing لمس نمی‌شود.
+
+### آنچه پیش از «تکمیل» ردیف ۲۴ باقی است
+
+1. **benchmark:** نیازمند یک سری قیمت مرجع نسخه‌بندی‌شده و رایگان به‌صورت شواهد
+   جداگانه؛ در ledger فعلی وجود ندارد.
+2. **بازده روی سرمایه:** نیازمند سری equity یا موجودی اولیهٔ اعلام‌شده؛ ledger
+   موجودی کیف پول ندارد.
+3. **نرخ پرشدن / نرخ رد:** نیازمند ثبت intentهای تلاش‌شده در فایلی جدا از ledger
+   fill.
+4. **سنجه‌های ریسک ردیف ۲۴:** مواجهه، تمرکز و سقف زیان به دادهٔ کیف پول و portfolio
+   وابسته‌اند و در این گزارش نیستند.
+5. **شاهد عملکرد بازار:** تا وقتی ledger با fillهای ثبت‌شده از snapshotهای عمومی
+   واقعی در دسترس نباشد، اعداد این مسیر فقط شاهد کارکرد هستند، نه شاهد سوددهی.
+
+هیچ‌کدام از این پنج مورد با ادعا یا مقدار ساختگی پر نمی‌شود؛ تا فراهم‌شدن شواهد،
+وضعیت ردیف ۲۴ «بخشی» می‌ماند.
 
 ## موانع و ریسک‌های تأییدشده در baseline
 
