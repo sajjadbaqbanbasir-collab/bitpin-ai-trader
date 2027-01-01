@@ -256,7 +256,178 @@ class CleanAggregateTests(LedgerReportTestCase):
             self.assertEqual(report["execution_mode"], "paper_only")
             self.assertIs(report["order_authorized"], False)
             self.assertIs(report["profitability_claim"], False)
-            self.assertEqual(report["schema_version"], 1)
+            self.assertEqual(report["schema_version"], 2)
+
+
+class ReturnRatioTests(LedgerReportTestCase):
+    """Gross and net percentage return over the deployed quote notional (N90).
+
+    ``_three_fills`` deploys spent_quote=175, receives 176, and realizes
+    net_quote=-0.2285, so gross = 1/175, net = -0.2285/175, and the fee share is
+    (0.6125 + 0.616)/175 = 0.00702. Every expectation below is that hand arithmetic.
+    """
+
+    def _totals_returns(self, min_records=3):
+        return build_report(self.path, min_records=min_records)["totals"]["return_ratios"]
+
+    def test_gross_and_net_return_are_hand_computed_over_deployed_notional(self):
+        self._three_fills()
+        returns = self._totals_returns()
+        self.assertEqual(returns["basis"], "deployed_notional_quote")
+        self.assertEqual(returns["deployed_notional_quote"], "175")
+        self.assertEqual(returns["gross_return_ratio"], "0.005714285714")
+        self.assertEqual(returns["net_return_ratio"], "-0.001305714286")
+        self.assertIsNone(returns["unavailable_reason"])
+
+    def test_gross_return_matches_received_minus_spent_over_spent(self):
+        self._three_fills()
+        returns = self._totals_returns()
+        spent = Decimal("175")
+        expected = (Decimal("176") - spent) / spent
+        self.assertAlmostEqual(Decimal(returns["gross_return_ratio"]),
+                               expected, places=11)
+
+    def test_net_return_matches_net_quote_over_spent_notional(self):
+        self._three_fills()
+        returns = self._totals_returns()
+        expected = Decimal("-0.2285") / Decimal("175")
+        self.assertAlmostEqual(Decimal(returns["net_return_ratio"]),
+                               expected, places=11)
+
+    def test_gross_minus_net_equals_the_modeled_fee_share(self):
+        self._three_fills()
+        returns = self._totals_returns()
+        difference = (Decimal(returns["gross_return_ratio"])
+                      - Decimal(returns["net_return_ratio"]))
+        self.assertAlmostEqual(difference, Decimal("0.00702"), places=9)
+        self.assertEqual(returns["fee_share_ratio"], "0.00702")
+        fees = Decimal("0.6125") + Decimal("0.616")
+        self.assertAlmostEqual(Decimal(returns["fee_share_ratio"]),
+                               fees / Decimal("175"), places=11)
+
+    def test_per_symbol_return_ratios_are_reported_independently(self):
+        self._three_fills()
+        _append(self.ledger, spent="7", received="8", entry_fee="0",
+                exit_fee="0", net="1", bps="9", recorded_at=2003,
+                decision_at=1003.0, symbol="BTC_USDT")
+        report = build_report(self.path, min_records=3)
+        doge = report["symbols"]["DOGE_USDT"]["return_ratios"]
+        btc = report["symbols"]["BTC_USDT"]["return_ratios"]
+        self.assertEqual(doge["deployed_notional_quote"], "175")
+        self.assertEqual(doge["net_return_ratio"], "-0.001305714286")
+        self.assertEqual(btc["deployed_notional_quote"], "7")
+        self.assertEqual(btc["gross_return_ratio"], "0.142857142857")
+        self.assertEqual(btc["net_return_ratio"], "0.142857142857")
+        self.assertEqual(btc["fee_share_ratio"], "0")
+        self.assertEqual(report["totals"]["return_ratios"]
+                         ["deployed_notional_quote"], "182")
+
+    def test_return_ratios_are_none_when_deployed_notional_is_zero(self):
+        for index, net in enumerate(("0", "0")):
+            _append(self.ledger, spent="0", received="0", entry_fee="0",
+                    exit_fee="0", net=net, bps="5", recorded_at=2000 + index,
+                    decision_at=1000.0 + index)
+        returns = self._totals_returns(min_records=2)
+        self.assertEqual(returns["deployed_notional_quote"], "0")
+        self.assertIsNone(returns["gross_return_ratio"])
+        self.assertIsNone(returns["net_return_ratio"])
+        self.assertIsNone(returns["fee_share_ratio"])
+        self.assertIn("not positive", returns["unavailable_reason"])
+
+    def test_return_ratios_are_none_when_deployed_notional_is_negative(self):
+        for index, spent in enumerate(("-10", "-5")):
+            _append(self.ledger, spent=spent, received="-20", entry_fee="0",
+                    exit_fee="0", net="-5", bps="5", recorded_at=2000 + index,
+                    decision_at=1000.0 + index)
+        returns = self._totals_returns(min_records=2)
+        self.assertEqual(returns["deployed_notional_quote"], "-15")
+        self.assertIsNone(returns["gross_return_ratio"])
+        self.assertIsNone(returns["net_return_ratio"])
+        self.assertIsNone(returns["fee_share_ratio"])
+
+    def test_no_return_ratio_renders_as_infinity_or_nan(self):
+        for index, spent in enumerate(("0", "-1")):
+            _append(self.ledger, spent=spent, received="1", entry_fee="0",
+                    exit_fee="0", net="0", bps="5", recorded_at=2000 + index,
+                    decision_at=1000.0 + index)
+        report = build_report(self.path, min_records=2)
+        returns = report["totals"]["return_ratios"]
+        self.assertEqual(returns["deployed_notional_quote"], "-1")
+        self.assertIn('"gross_return_ratio": null', render_json(report))
+        for name in ("gross_return_ratio", "net_return_ratio", "fee_share_ratio"):
+            if returns[name] is not None:
+                self.assertTrue(Decimal(returns[name]).is_finite())
+
+    def test_a_measured_zero_return_is_zero_not_null(self):
+        for index in range(2):
+            _append(self.ledger, spent="10", received="10", entry_fee="0",
+                    exit_fee="0", net="0", bps="5", recorded_at=2000 + index,
+                    decision_at=1000.0 + index)
+        returns = self._totals_returns(min_records=2)
+        self.assertEqual(returns["deployed_notional_quote"], "20")
+        self.assertEqual(returns["gross_return_ratio"], "0")
+        self.assertEqual(returns["net_return_ratio"], "0")
+        self.assertIsNone(returns["unavailable_reason"])
+
+    def test_return_ratios_appear_in_text_and_json_for_totals_and_symbols(self):
+        self._three_fills()
+        report = build_report(self.path, min_records=3)
+        text = render_text(report)
+        self.assertIn("gross_return_ratio=0.005714285714", text)
+        self.assertIn("net_return_ratio=-0.001305714286", text)
+        self.assertIn("fee_share_ratio=0.00702", text)
+        self.assertIn("basis=deployed_notional_quote", text)
+        payload = json.loads(render_json(report))
+        self.assertEqual(payload["totals"]["return_ratios"]["gross_return_ratio"],
+                         "0.005714285714")
+        self.assertEqual(
+            payload["symbols"]["DOGE_USDT"]["return_ratios"]["net_return_ratio"],
+            "-0.001305714286")
+
+    def test_limitations_separate_deployed_notional_return_from_capital_return(self):
+        self._three_fills()
+        report = build_report(self.path, min_records=3)
+        joined = " ".join(report["limitations"])
+        self.assertIn("not a portfolio or capital return", joined)
+        self.assertIn("undeployed capital", joined)
+        self.assertIn("unrealized positions", joined)
+        self.assertIn("fee_share_ratio", joined)
+        self.assertIn("null, never zero and never infinite", joined)
+
+    def test_sums_block_shape_is_unchanged_by_the_return_ratios(self):
+        self._three_fills()
+        report = build_report(self.path, min_records=3)
+        totals = report["totals"]
+        self.assertEqual(sorted(totals["sums"]), [
+            "entry_fee_quote", "exit_fee_quote", "net_quote", "received_quote",
+            "spent_quote"])
+        self.assertIn("return_ratios", totals)
+        self.assertIn("return_ratios", report["symbols"]["DOGE_USDT"])
+        self.assertNotIn("return_ratios", totals["sums"])
+
+    def test_return_ratios_stay_none_on_refused_empty_and_thin_ledgers(self):
+        self._three_fills()
+        self.assertIsNone(
+            build_report(self.path, min_records=99)["totals"])
+        with open(self.path, "a", encoding="utf-8") as handle:
+            handle.write("{broken}\n")
+        refused = build_report(self.path, min_records=1)
+        self.assertEqual(refused["status"], STATUS_REFUSED_CORRUPT_LEDGER)
+        self.assertIsNone(refused["totals"])
+        empty = build_report(os.path.join(self.tmp.name, "absent.jsonl"))
+        self.assertEqual(empty["status"], STATUS_EMPTY)
+        self.assertIsNone(empty["totals"])
+
+    def test_return_ratios_are_deterministic_and_order_independent(self):
+        self._three_fills()
+        with open(self.path, encoding="utf-8") as handle:
+            lines = handle.readlines()
+        reversed_path = os.path.join(self.tmp.name, "reversed.jsonl")
+        with open(reversed_path, "w", encoding="utf-8") as handle:
+            handle.writelines(reversed(lines))
+        forward = build_report(self.path, min_records=3)["totals"]["return_ratios"]
+        backward = build_report(reversed_path, min_records=3)["totals"]["return_ratios"]
+        self.assertEqual(forward, backward)
 
 
 class RefusalAndEmptyTests(LedgerReportTestCase):

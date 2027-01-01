@@ -13,7 +13,9 @@ Four constraints are designed in rather than discovered later:
    intent-level win rate is derivable and none is claimed.
 2. The ledger records no benchmark price series and no wallet equity, so no
    excess return over a benchmark is claimed and no percentage return on capital
-   is computed.
+   is computed. What *is* computed is a return over the quote notional the
+   records actually deployed, and it is named that way so it cannot be read as a
+   portfolio return.
 3. ``inspect()`` lists corrupt and truncated lines while excluding them from
    ``records``; a report that ignored that status would average an incomplete
    ledger. Every aggregate is therefore ``None`` whenever the ledger is not
@@ -31,7 +33,7 @@ from .paper_fill_simulation import (
     STATUS_FILLED, STATUS_PARTIAL_FILL, JsonlPaperFillLedger, PaperFillLedgerError,
 )
 
-REPORT_SCHEMA_VERSION = 1
+REPORT_SCHEMA_VERSION = 2
 
 STATUS_OK = "ok"
 STATUS_EMPTY = "empty"
@@ -73,6 +75,13 @@ BENCHMARK_REASON = (
     "return over a benchmark and no percentage return on capital are reported"
 )
 
+RETURN_BASIS = "deployed_notional_quote"
+RETURN_UNAVAILABLE_REASON = (
+    "sum(spent_quote) is not positive, so a ratio over deployed notional has no "
+    "denominator; gross_return_ratio, net_return_ratio, and fee_share_ratio are "
+    "reported as null rather than as zero, infinite, or NaN"
+)
+
 LIMITATIONS = (
     "counts and every aggregate cover only the fills present in this ledger; the "
     "ledger is not a population of attempted intents",
@@ -84,6 +93,16 @@ LIMITATIONS = (
     "drawdown is the maximum peak-to-trough decline of the cumulative realized "
     "net_quote curve starting at zero; it is not an equity-curve drawdown and "
     "ignores unrealized positions",
+    "gross_return_ratio is (sum(received_quote) - sum(spent_quote)) / sum(spent_quote) "
+    "and net_return_ratio is sum(net_quote) / sum(spent_quote); both are returns over "
+    "the quote notional these records deployed, not a portfolio or capital return, so "
+    "undeployed capital, unrealized positions, and any benchmark comparison are "
+    "excluded",
+    "gross_return_ratio - net_return_ratio is the modeled round-trip fee share of "
+    "deployed notional, which fee_share_ratio reports directly; the identity holds on "
+    "unquantized sums and each ratio is quantized independently",
+    "a return ratio is null, never zero and never infinite, whenever "
+    "sum(spent_quote) is not positive",
     "the confidence interval is a declared normal approximation (z * s / sqrt(n)) "
     "over per-record net_quote, is not a significance test, and is None below "
     "min_records",
@@ -104,6 +123,10 @@ ASSUMPTIONS = (
     "profit_to_loss_ratio is gross_profit / gross_loss and is None when gross_loss "
     "is zero, never an infinite value",
     "win_ratio is the count of records with net_quote > 0 divided by the sample size",
+    "return ratios are computed over sum(spent_quote), not over target_notional_quote "
+    "and not over any equity figure; the ledger's identity net_quote = "
+    "received_quote - exit_fee_quote - spent_quote - entry_fee_quote is what makes the "
+    "gross and net ratios differ by exactly the modeled fee share",
 )
 
 _RATIO_QUANTUM = Decimal(1).scaleb(-12)
@@ -254,6 +277,34 @@ def _confidence_interval(rows, min_records, z):
     }
 
 
+def _return_ratios(sums):
+    """Percentage return over the deployed quote notional, or null with no denominator."""
+    deployed = sums["spent_quote"]
+    if deployed <= 0:
+        return {
+            "basis": RETURN_BASIS,
+            "deployed_notional_quote": _text(deployed),
+            "gross_return_ratio": None,
+            "net_return_ratio": None,
+            "fee_share_ratio": None,
+            "unavailable_reason": RETURN_UNAVAILABLE_REASON,
+        }
+    with localcontext() as context:
+        context.prec = 60
+        gross = _fixed((sums["received_quote"] - deployed) / deployed)
+        net = _fixed(sums["net_quote"] / deployed)
+        fee_share = _fixed(
+            (sums["entry_fee_quote"] + sums["exit_fee_quote"]) / deployed)
+    return {
+        "basis": RETURN_BASIS,
+        "deployed_notional_quote": _text(deployed),
+        "gross_return_ratio": _text(gross),
+        "net_return_ratio": _text(net),
+        "fee_share_ratio": _text(fee_share),
+        "unavailable_reason": None,
+    }
+
+
 def _block(rows, min_records, z):
     with localcontext() as context:
         context.prec = 60
@@ -274,6 +325,7 @@ def _block(rows, min_records, z):
         "last_recorded_at": _text(Decimal(str(rows[-1]["record"]["recorded_at"]))),
         "sums": {name: _text(value) for name, value in sums.items()},
         "turnover": {"gross_traded_quote": _text(turnover)},
+        "return_ratios": _return_ratios(sums),
         "round_trip_cost_bps": _cost_statistics(rows),
         "net_quote_distribution": _profit_to_loss(rows),
         "drawdown": _drawdown(rows),
@@ -437,6 +489,13 @@ def render_text(report):
                 sums["entry_fee_quote"], sums["exit_fee_quote"], sums["net_quote"]))
         lines.append("turnover gross_traded_quote=%s (in %s)" % (
             totals["turnover"]["gross_traded_quote"], report["quote_unit"]))
+        returns = totals["return_ratios"]
+        lines.append(
+            "return_ratios basis=%s deployed_notional_quote=%s "
+            "gross_return_ratio=%s net_return_ratio=%s fee_share_ratio=%s" % (
+                returns["basis"], returns["deployed_notional_quote"],
+                returns["gross_return_ratio"], returns["net_return_ratio"],
+                returns["fee_share_ratio"]))
         cost = totals["round_trip_cost_bps"]
         lines.append("round_trip_cost_bps min=%s median=%s max=%s mean=%s" % (
             cost["min"], cost["median"], cost["max"], cost["mean"]))
@@ -462,6 +521,13 @@ def render_text(report):
             lines.append("%s: records=%s net_quote=%s cost_bps_mean=%s" % (
                 symbol, block["record_count"], block["sums"]["net_quote"],
                 block["round_trip_cost_bps"]["mean"]))
+            symbol_returns = block["return_ratios"]
+            lines.append(
+                "%s: gross_return_ratio=%s net_return_ratio=%s "
+                "deployed_notional_quote=%s" % (
+                    symbol, symbol_returns["gross_return_ratio"],
+                    symbol_returns["net_return_ratio"],
+                    symbol_returns["deployed_notional_quote"]))
     else:
         lines.append("totals: none (no aggregate is presented for this status)")
     if report["corrupt_lines"]:

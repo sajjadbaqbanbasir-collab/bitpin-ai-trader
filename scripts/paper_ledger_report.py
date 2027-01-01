@@ -10,19 +10,25 @@ economic fields the ledger actually stores: ``spent_quote``, ``received_quote``,
 ``entry_fee_quote``, ``exit_fee_quote``, ``net_quote``, and
 ``total_round_trip_cost_bps``. Derived evidence is reported where the ledger can
 support it: gross traded turnover (``sum(spent_quote) + sum(received_quote)``),
-the maximum peak-to-trough decline of the cumulative realized ``net_quote`` curve,
-win/loss counts with the profit-to-loss ratio, and a declared normal-approximation
-confidence interval over per-record ``net_quote``.
+gross and net percentage returns over deployed notional
+(``gross_return_ratio``, ``net_return_ratio``, and their difference
+``fee_share_ratio``), the maximum peak-to-trough decline of the cumulative
+realized ``net_quote`` curve, win/loss counts with the profit-to-loss ratio, and a
+declared normal-approximation confidence interval over per-record ``net_quote``.
 
 Two metrics are deliberately not reported, because the ledger cannot express
 them: a fill rate (the ledger only accepts ``filled`` and ``partial_fill``
 records, so no attempted or refused intent population exists) and a benchmark
-excess return (no benchmark series is recorded).
+excess return (no benchmark series is recorded). The return ratios are returns
+over the quote notional the records deployed -- they are not a return on capital,
+which would need wallet equity the ledger does not hold.
 
 Every aggregate is ``None`` rather than zero when the ledger is empty, when the
 sample is below ``--min-records``, and when the ledger is corrupt or truncated.
 Corrupt lines are excluded from the record list by ``inspect()``, so aggregating
 what remains would describe incomplete evidence; the command therefore refuses.
+A return ratio is also ``None``, never zero or infinite, whenever
+``sum(spent_quote)`` is not positive.
 
 Exit codes: 0 = ok, 2 = invalid input, 4 = empty or insufficient sample,
 5 = refused (corrupt, truncated, or unreadable ledger). Nothing here contacts an
