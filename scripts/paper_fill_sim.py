@@ -4,7 +4,7 @@ Usage: python scripts/paper_fill_sim.py --snapshots PATH --intents PATH
        python scripts/paper_fill_sim.py --journal PATH --intents PATH
        [--ledger PATH] [--latency-seconds 2] [--queue-ahead-ratio 0.5]
        [--max-snapshot-age-seconds 120] [--taker-fee-rate 0.0035]
-       [--max-intents 200] [--format json|text]
+       [--max-intents 200] [--format json|text] [--as-of EPOCH]
 
 The command is fully offline. It reads already-recorded public market snapshots
 (a JSONL of snapshot records, the JSON report printed by
@@ -25,6 +25,15 @@ strips ``bid_levels``, ``ask_levels``, ``recent_trades`` and
 cannot produce a fill; it reports the named refusal
 ``refused_snapshot_without_levels`` and ``--journal`` is the replay route for a
 recorded book.
+
+``--as-of EPOCH`` replays a recorded journal at a declared reference instant
+instead of the wall clock. Every adapter freshness and future-evidence bound is
+judged at that instant, so a book recorded hours ago is usable evidence when the
+reference time sits beside it. The staged-fill freshness gate is unchanged and
+still judges the book at ``decision_at + latency_seconds``. Omitting ``--as-of``
+keeps the wall-clock behaviour exactly. ``--as-of`` applies only to ``--journal``,
+the only route that reads a clock; supplying it with ``--snapshots`` or
+``--report`` is an ``invalid_input`` error rather than a silent no-op.
 
 Every recorded snapshot that is read but not indexed is named exactly once in
 ``inputs.snapshot_refusals``, so ``inputs.invalid_snapshot_records`` always
@@ -263,7 +272,7 @@ def load_snapshots(path, report_source=False):
             "report_snapshots_without_levels": report_without_levels}
 
 
-def load_journal_snapshots(path, max_snapshot_age_seconds):
+def load_journal_snapshots(path, max_snapshot_age_seconds, now=None):
     """Adapt a JSONL market journal into the snapshot index used by the simulation.
 
     The journal allowlist does not persist a mid price, so the recorded
@@ -271,12 +280,15 @@ def load_journal_snapshots(path, max_snapshot_age_seconds):
     with the input counts. Every unusable record keeps its named refusal, and
     ``refusals`` repeats it in the snapshot-input shape so
     ``invalid_records == len(refusals)`` holds here exactly as it does for
-    ``--snapshots``; the journal record itself carries no usable symbol, so the
-    echoed ``symbol`` is ``None``.
+    ``--snapshots``.
+
+    ``now`` is the replay reference instant handed to the adapter's freshness and
+    future-evidence bounds. ``None`` means the wall clock, which is why a book
+    recorded long ago needs an explicit reference time to be replayed at all.
     """
     read = read_journal(
         path, max_book_age_seconds=max_snapshot_age_seconds,
-        mid_price_policy=MID_POLICY_ALLOW_BOOK_DERIVED,
+        mid_price_policy=MID_POLICY_ALLOW_BOOK_DERIVED, now=now,
     )
     index = {}
     for snapshot in read["snapshots"]:
@@ -517,6 +529,8 @@ def build_payload(snapshots, snapshots_path, intents, intents_path, config,
         "assumptions": ASSUMPTIONS,
         "limitations": LIMITATIONS,
     }
+    if config.get("replay_reference_time") is not None:
+        payload["config"]["replay_reference_time"] = config["replay_reference_time"]
     failed = False
     if ledger_path is not None:
         write_errors = []
@@ -587,6 +601,12 @@ def _render_text(payload):
             f"{payload['inputs']['report_snapshots_without_levels']} "
             "(--report carries no book by safety design; --journal is the "
             "recorded-book replay route)"))
+    if "replay_reference_time" in payload["config"]:
+        lines.insert(2, (
+            "Replay reference time: "
+            f"{payload['config']['replay_reference_time']} "
+            "(--as-of; journal freshness is judged at this instant, the fill "
+            "gate still judges it at decision time plus latency)"))
     return "\n".join(lines)
 
 
@@ -607,6 +627,13 @@ def _finite_float(text):
         raise argparse.ArgumentTypeError("expected a number")
     if not math.isfinite(value):
         raise argparse.ArgumentTypeError("expected a finite number")
+    return value
+
+
+def _epoch_arg(text):
+    value = _finite_float(text)
+    if value <= 0:
+        raise argparse.ArgumentTypeError("expected a positive epoch timestamp")
     return value
 
 
@@ -641,6 +668,9 @@ def main(argv=None):
     parser.add_argument("--taker-fee-rate", type=_decimal_arg,
                         default=DEFAULT_TAKER_FEE_RATE, metavar="RATE")
     parser.add_argument("--max-intents", type=_positive_int, default=200, metavar="N")
+    parser.add_argument("--as-of", type=_epoch_arg, default=None, metavar="EPOCH",
+                        help="replay the recorded journal at this epoch second "
+                             "instead of the wall clock")
     parser.add_argument("--format", choices=("json", "text"), default="json")
     args = parser.parse_args(argv)
 
@@ -665,12 +695,21 @@ def main(argv=None):
         return EXIT_INVALID_INPUT
     snapshots_path = sources[0][1]
     report_source = args.report is not None
+    if args.as_of is not None and args.journal is None:
+        print(json.dumps({
+            "status": "invalid_input",
+            "error": "--as-of replays a recorded journal clock and is only "
+                     "meaningful with --journal",
+            "execution_mode": "paper_only", "order_authorized": False,
+        }, ensure_ascii=False, indent=2))
+        return EXIT_INVALID_INPUT
 
     config = {
         "latency_seconds": args.latency_seconds,
         "queue_ahead_ratio": args.queue_ahead_ratio,
         "max_snapshot_age_seconds": args.max_snapshot_age_seconds,
         "taker_fee_rate": args.taker_fee_rate,
+        "replay_reference_time": args.as_of,
     }
     if config["latency_seconds"] < 0 or config["latency_seconds"] > MAX_LATENCY_SECONDS:
         print(json.dumps({
@@ -683,7 +722,8 @@ def main(argv=None):
     try:
         if args.journal is not None:
             snapshots = load_journal_snapshots(
-                args.journal, config["max_snapshot_age_seconds"])
+                args.journal, config["max_snapshot_age_seconds"],
+                now=config["replay_reference_time"])
         else:
             snapshots = load_snapshots(snapshots_path, report_source=report_source)
         intents = load_intents(args.intents, args.max_intents)

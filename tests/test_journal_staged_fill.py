@@ -745,5 +745,187 @@ class CliJournalRouteTests(unittest.TestCase):
         self.assertFalse(payload["order_authorized"])
 
 
+class ReplayReferenceTimeTests(unittest.TestCase):
+    """Run 18 (N79): a recorded journal must be replayable at a declared instant.
+
+    The adapter judges freshness against its caller's clock. Before Run 18 the
+    only production caller never supplied that clock, so it fell back to the wall
+    clock and refused every book older than ``max_book_age_seconds``. The same
+    bytes were therefore valid evidence at their own instant and unreplayable
+    later. These tests pin both halves: the replay clock reaches the adapter, and
+    no freshness or future-evidence gate is weakened by having reached it.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = self.tmp.name
+        self.record_at = NOW
+
+    def _journal(self, received_at=None):
+        received = self.record_at if received_at is None else received_at
+        record = _record(received_at=received, source_timestamp=received - 0.5,
+                         payload=_payload(timestamp=received - 0.5))
+        path = os.path.join(self.dir, "journal.jsonl")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(record) + "\n")
+        return path
+
+    def _intents(self, decision_at):
+        path = os.path.join(self.dir, "intents.jsonl")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(_intent(decision_at=decision_at)) + "\n")
+        return path
+
+    def _run(self, argv):
+        import io
+        from contextlib import redirect_stderr, redirect_stdout
+        out, err = io.StringIO(), io.StringIO()
+        try:
+            with redirect_stdout(out), redirect_stderr(err):
+                code = main(argv)
+        except SystemExit as exc:
+            return exc.code, out.getvalue(), err.getvalue()
+        return code, out.getvalue(), err.getvalue()
+
+    def _replay(self, as_of, decision_at=None):
+        journal = self._journal()
+        intents = self._intents(
+            self.record_at + 3.0 if decision_at is None else decision_at)
+        return self._run(["--journal", journal, "--intents", intents,
+                          "--as-of", str(as_of)])
+
+    def test_reference_time_reaches_the_adapter(self):
+        loaded = paper_fill_sim.load_journal_snapshots(
+            self._journal(), 120.0, now=self.record_at + 5.0)
+        self.assertEqual(loaded["loaded"], 1)
+        self.assertEqual(loaded["refusals"], [])
+        self.assertEqual(loaded["symbols"], ["DOGE_USDT"])
+
+    def test_omitting_the_reference_time_keeps_the_wall_clock(self):
+        loaded = paper_fill_sim.load_journal_snapshots(self._journal(), 120.0)
+        self.assertEqual(loaded["loaded"], 0)
+        self.assertEqual([row["status"] for row in loaded["refusals"]],
+                         [adapter.STATUS_REFUSED_STALE])
+
+    def test_recorded_book_replays_and_fills_at_its_own_instant(self):
+        code, stdout, stderr = self._replay(self.record_at + 5.0)
+        self.assertEqual(code, EXIT_OK)
+        self.assertEqual(stderr, "")
+        payload = json.loads(stdout)
+        self.assertEqual(payload["inputs"]["adapted_journal_records"], 1)
+        self.assertEqual(payload["inputs"]["journal_refusals"], [])
+        self.assertIn(payload["results"][0]["status"],
+                      (STATUS_FILLED, STATUS_PARTIAL_FILL))
+        self.assertEqual(payload["execution_mode"], "paper_only")
+        self.assertFalse(payload["order_authorized"])
+        self.assertEqual(payload["results"][0]["execution_mode"], "paper_only")
+        self.assertFalse(payload["results"][0]["order_authorized"])
+
+    def test_the_reference_time_is_echoed_in_config_and_text(self):
+        code, stdout, _ = self._replay(self.record_at + 5.0)
+        self.assertEqual(code, EXIT_OK)
+        payload = json.loads(stdout)
+        self.assertEqual(payload["config"]["replay_reference_time"],
+                         self.record_at + 5.0)
+        journal = self._journal()
+        intents = self._intents(self.record_at + 3.0)
+        code, text, _ = self._run(
+            ["--journal", journal, "--intents", intents,
+             "--as-of", str(self.record_at + 5.0), "--format", "text"])
+        self.assertEqual(code, EXIT_OK)
+        self.assertIn("Replay reference time:", text)
+
+    def test_omitting_as_of_leaves_the_report_unchanged(self):
+        journal = self._journal()
+        intents = self._intents(self.record_at + 3.0)
+        code, stdout, _ = self._run(["--journal", journal, "--intents", intents])
+        self.assertEqual(code, EXIT_OK)
+        payload = json.loads(stdout)
+        self.assertNotIn("replay_reference_time", payload["config"])
+        self.assertEqual(sorted(payload["config"]), [
+            "latency_seconds", "max_snapshot_age_seconds", "queue_ahead_ratio",
+            "taker_fee_rate",
+        ])
+        self.assertEqual(payload["inputs"]["adapted_journal_records"], 0)
+        self.assertNotIn("Replay reference time:", stdout)
+
+    def test_a_reference_time_before_the_record_refuses_future_evidence(self):
+        code, stdout, _ = self._replay(self.record_at - 10.0)
+        self.assertEqual(code, EXIT_OK)
+        payload = json.loads(stdout)
+        self.assertEqual(payload["inputs"]["adapted_journal_records"], 0)
+        self.assertEqual([row["status"]
+                          for row in payload["inputs"]["journal_refusals"]],
+                         [adapter.STATUS_REFUSED_FUTURE])
+        self.assertEqual(payload["results"][0]["status"],
+                         paper_fill_sim.STATUS_NO_RECORDED_SNAPSHOT)
+
+    def test_a_reference_time_past_the_age_bound_still_refuses_stale_evidence(self):
+        code, stdout, _ = self._replay(self.record_at + 121.0)
+        self.assertEqual(code, EXIT_OK)
+        payload = json.loads(stdout)
+        self.assertEqual(payload["inputs"]["adapted_journal_records"], 0)
+        self.assertEqual([row["status"]
+                          for row in payload["inputs"]["journal_refusals"]],
+                         [adapter.STATUS_REFUSED_STALE])
+        self.assertEqual(payload["results"][0]["status"],
+                         paper_fill_sim.STATUS_NO_RECORDED_SNAPSHOT)
+
+    def test_the_fill_gate_still_judges_the_book_at_decision_plus_latency(self):
+        code, stdout, _ = self._replay(self.record_at + 120.0,
+                                       decision_at=self.record_at + 119.0)
+        self.assertEqual(code, EXIT_OK)
+        payload = json.loads(stdout)
+        self.assertEqual(payload["inputs"]["adapted_journal_records"], 1)
+        self.assertEqual(payload["results"][0]["status"],
+                         "refused_stale_at_fill")
+        self.assertEqual(payload["summary"]["filled"], 0)
+
+    def test_replaying_the_same_bytes_twice_is_byte_identical(self):
+        journal = self._journal()
+        intents = self._intents(self.record_at + 3.0)
+        argv = ["--journal", journal, "--intents", intents,
+                "--as-of", str(self.record_at + 5.0)]
+        first_code, first, _ = self._run(argv)
+        second_code, second, _ = self._run(argv)
+        self.assertEqual(first_code, EXIT_OK)
+        self.assertEqual(second_code, EXIT_OK)
+        self.assertEqual(first, second)
+
+    def test_a_malformed_reference_time_exits_two_without_a_traceback(self):
+        journal = self._journal()
+        intents = self._intents(self.record_at + 3.0)
+        for value in ("bogus", "", "-5", "0", "nan", "inf"):
+            with self.subTest(as_of=value):
+                code, _, stderr = self._run(
+                    ["--journal", journal, "--intents", intents,
+                     "--as-of", value])
+                self.assertEqual(code, EXIT_INVALID_INPUT)
+                self.assertNotIn("Traceback", stderr)
+
+    def test_as_of_without_a_journal_is_refused_rather_than_ignored(self):
+        snapshot = {
+            "symbol": "DOGE_USDT", "observed_at": self.record_at,
+            "mid_price": "100", "bid_levels": [["99", "2"]],
+            "ask_levels": [["100", "2"]], "depth_levels": 10,
+        }
+        snapshots = os.path.join(self.dir, "snap.jsonl")
+        with open(snapshots, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(snapshot) + "\n")
+        for flag in ("--snapshots", "--report"):
+            with self.subTest(flag=flag):
+                code, stdout, _ = self._run(
+                    [flag, snapshots, "--intents", self._intents(
+                        self.record_at + 3.0),
+                     "--as-of", str(self.record_at + 5.0)])
+                self.assertEqual(code, EXIT_INVALID_INPUT)
+                payload = json.loads(stdout)
+                self.assertEqual(payload["status"], "invalid_input")
+                self.assertIn("--as-of", payload["error"])
+                self.assertEqual(payload["execution_mode"], "paper_only")
+                self.assertFalse(payload["order_authorized"])
+
+
 if __name__ == "__main__":
     unittest.main()

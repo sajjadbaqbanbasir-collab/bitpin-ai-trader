@@ -169,6 +169,13 @@ mid_price_policy, max_bytes, max_records)` ژورنال را با سقف اند�
 ثبت می‌کند (با شمارهٔ خط) و جریان را قطع نمی‌کند؛ فقط خطای کل فایل (نبود فایل،
 فایل خالی، عبور از سقف اندازه/تعداد) استثنای `JournalReadError` می‌دهد.
 
+`now` ساعت مرجع خواننده است و **اختیاری** است. هر دو کرانِ «تازگی»
+(`max_book_age_seconds`) و «شواهد آینده» (`FUTURE_TOLERANCE_SECONDS`) نسبت به
+همین ساعت سنجیده می‌شوند. اگر `now=None` باشد، ساعت دیوار (`time.time()`) به کار
+می‌رود. پیامد این پیش‌فرض مهم است: دفتری که چند ساعت پیش ثبت شده، با ساعت دیوار
+«کهنه» است و پذیرفته نمی‌شود. برای بازپخش، ساعت مرجع باید صریحاً داده شود
+(بخش ۴-۳).
+
 ## ۴. اجرای CLI
 
 ```
@@ -178,7 +185,7 @@ python scripts/paper_fill_sim.py --snapshots recorded.jsonl --intents intents.js
        [--max-intents 200] [--format json|text]
 
 python scripts/paper_fill_sim.py --journal bitpin-public-market.jsonl \
-       --intents intents.jsonl [--format json|text]
+       --intents intents.jsonl [--format json|text] [--as-of EPOCH]
 ```
 
 - `--report PATH` جایگزین `--snapshots` برای گزارش پژوهش ذخیره‌شده است.
@@ -284,6 +291,43 @@ paper-only پنهان می‌ماند و ترتیب مرحله‌ها هم از 
   را می‌دهند.
 - `execution_mode="paper_only"` و `order_authorized=false` در همهٔ این
   خودداری‌ها حفظ می‌شود و هیچ سطحی برای پرکردن ساخته نمی‌شود.
+
+### ۴-۳. ساعت مرجع بازپخش: `--as-of EPOCH` (Run 18 / N79)
+
+پیش از Run 18، `load_journal_snapshots` هرگز ساعت مرجع را به
+`read_journal(now=…)` نمی‌داد. در نتیجه آداپتر روی ساعت دیوار می‌افتاد و هر دفتری
+که بیش از `--max-snapshot-age-seconds` پیش ثبت شده بود با
+`refused_journal_stale_evidence` رد می‌شد. پیامد این بود که **همان بایت‌ها** در
+لحظهٔ ثبت خودشان شاهد معتبر بودند، ولی بعداً از مسیر مستندشدهٔ `--journal` هرگز
+بازپخش نمی‌شدند؛ در حالی که همین سند `--journal` را مسیر بازپخش دفتر ثبت‌شده
+معرفی می‌کند. ردیف ۲۳ ماتریس ردیابی (Trade Replay) به همین دلیل باز بود.
+
+اکنون:
+
+```
+python scripts/paper_fill_sim.py --journal bitpin-public-market.jsonl \
+       --intents intents.jsonl --as-of 1798772794
+```
+
+- `--as-of EPOCH` ساعت مرجع بازپخش است و به آداپتر می‌رسد؛ هم کران تازگی و هم
+  کران «شواهد آینده» نسبت به همین لحظه سنجیده می‌شوند.
+- مقدار در `config.replay_reference_time` (JSON) و در خط
+  «Replay reference time:» (قالب `text`) بازتاب داده می‌شود تا گزارش
+  خودتوصیف باشد.
+- **بدون `--as-of` خروجی دقیقاً مثل قبل است**: کلید
+  `config.replay_reference_time` اصلاً نوشته نمی‌شود و ساعت، همان ساعت دیوار است.
+- `--as-of` فقط با `--journal` معنا دارد. این پرچم با `--snapshots` یا `--report`
+  بی‌صدا نادیده گرفته **نمی‌شود**؛ با کد خروج ۲ و payload `invalid_input` رد
+  می‌شود، چون آن دو مسیر اصلاً ساعتی نمی‌خوانند.
+- مقدار نامعتبر (`bogus`، خالی، صفر، منفی، `nan`، `inf`) با کد خروج ۲ رد می‌شود،
+  نه با traceback.
+- **هیچ دروازه‌ای سست نشد**: ساعت مرجع فقط به آداپتر می‌رسد. دروازهٔ تازگی
+  `simulate_staged_fill` مستقل از آن است و دفتر را همچنان در
+  `decision_at + latency_seconds` می‌سنجد؛ اگر آنجا کهنه باشد
+  `refused_stale_at_fill` می‌دهد. `--as-of` پیش از `received_at` رکورد هم به
+  `refused_journal_future_evidence` منتهی می‌شود.
+- بازپخش تکرارپذیر است: همان بایت‌های ژورنال با همان `--as-of` خروجی
+  بیت‌به‌بیت یکسان می‌دهد.
 
 ## ۵. طرح‌وارهٔ ledger و رویهٔ تعمیر
 
