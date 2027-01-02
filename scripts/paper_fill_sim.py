@@ -2,9 +2,10 @@
 
 Usage: python scripts/paper_fill_sim.py --snapshots PATH --intents PATH
        python scripts/paper_fill_sim.py --journal PATH --intents PATH
-       [--ledger PATH] [--latency-seconds 2] [--queue-ahead-ratio 0.5]
-       [--max-snapshot-age-seconds 120] [--taker-fee-rate 0.0035]
-       [--max-intents 200] [--format json|text] [--as-of EPOCH]
+       [--ledger PATH] [--intent-journal PATH] [--latency-seconds 2]
+       [--queue-ahead-ratio 0.5] [--max-snapshot-age-seconds 120]
+       [--taker-fee-rate 0.0035] [--max-intents 200] [--format json|text]
+       [--as-of EPOCH]
 
 The command is fully offline. It reads already-recorded public market snapshots
 (a JSONL of snapshot records, the JSON report printed by
@@ -65,6 +66,17 @@ Nothing here contacts an exchange, loads credentials, or imports a broker,
 runner, or order path. The optional ``--ledger`` file records simulated fill
 evidence outside runner/broker state. Every output keeps
 ``execution_mode="paper_only"`` and ``order_authorized=false``.
+
+``--intent-journal PATH`` appends every simulated result -- fills and refusals
+alike -- to ``bitpin.paper_intent_journal``, so the attempted-intent population
+reaches disk instead of being discarded. Only the intent journal's own field set
+is projected; the paper-only gate is not relaxed to fit it. A result refused
+before its symbol and decision time were validated carries no journal identity,
+so it is counted in ``intent_journal.not_journalable`` rather than invented. The
+journal identity of an attempt excludes ``recorded_at``, so re-running the same
+inputs reports ``duplicates`` and appends nothing: the attempted denominator does
+not inflate. The payload gains an ``intent_journal`` block only when the flag is
+supplied, so output without it is unchanged.
 """
 import argparse
 import json
@@ -89,10 +101,13 @@ from bitpin.journal_staged_fill import (  # noqa: E402
     STATUS_REFUSED_CROSSED, STATUS_REFUSED_EMPTY_SIDE, STATUS_REFUSED_LEVEL,
     STATUS_REFUSED_LEVEL_ORDER, STATUS_REFUSED_MID_PRICE,
 )
+from bitpin.paper_intent_journal import (  # noqa: E402
+    STATUS_REFUSED_NO_RECORDED_SNAPSHOT as STATUS_NO_RECORDED_SNAPSHOT,
+    STATUS_REFUSED_SNAPSHOT_UNUSABLE_RECORD as STATUS_SNAPSHOT_UNUSABLE_RECORD,
+    STATUS_REFUSED_SNAPSHOT_WITHOUT_LEVELS as STATUS_SNAPSHOT_WITHOUT_LEVELS,
+    IntentJournalError, IntentOutcomeJournal,
+)
 
-STATUS_NO_RECORDED_SNAPSHOT = "refused_no_recorded_snapshot"
-STATUS_SNAPSHOT_WITHOUT_LEVELS = "refused_snapshot_without_levels"
-STATUS_SNAPSHOT_UNUSABLE_RECORD = "refused_snapshot_unusable_record"
 SNAPSHOT_MISSING_LEVELS = "refused_snapshot_missing_levels"
 SNAPSHOT_MALFORMED_LEVELS = "refused_snapshot_malformed_levels"
 SNAPSHOT_NOT_A_MAPPING = "refused_snapshot_not_a_mapping"
@@ -129,6 +144,7 @@ MAX_INPUT_BYTES = 64 * 1024 * 1024
 EXIT_OK = 0
 EXIT_INVALID_INPUT = 2
 EXIT_LEDGER_FAILED = 3
+EXIT_INTENT_JOURNAL_FAILED = 4
 
 MEANING = (
     "paper-only simulation evidence over recorded public snapshots; "
@@ -536,8 +552,53 @@ def _append_to_ledger(ledger_path, results, write_errors):
             "duplicates": duplicates, "write_errors": write_errors}
 
 
+def _intent_journal_record(result):
+    """Project one simulated result onto the intent journal's allowed fields."""
+    return {
+        "symbol": result.get("symbol"),
+        "decision_at": result.get("decision_at"),
+        "fill_attempt_at": result.get("fill_attempt_at"),
+        "status": result.get("status"),
+        "stages": result.get("stages", ()),
+        "execution_mode": result.get("execution_mode"),
+        "order_authorized": result.get("order_authorized"),
+    }
+
+
+def _append_to_intent_journal(journal_path, results, write_errors):
+    """Journal every evaluated result, fills and refusals alike.
+
+    A gate refusal is counted as ``not_journalable``: the gate refuses before the
+    symbol and decision time are validated, so journaling it would require
+    inventing the identity the journal keys on.
+    """
+    journal = IntentOutcomeJournal(journal_path)
+    # Refuse an unreadable journal once, before any row is attempted, rather
+    # than appending to a file that could never be aggregated.
+    journal.known_attempt_ids()
+    appended = duplicates = not_journalable = 0
+    for result in results:
+        if result.get("status") in GATE_REFUSAL_STATUSES:
+            not_journalable += 1
+            continue
+        try:
+            outcome = journal.append(_intent_journal_record(result))
+        except IntentJournalError as exc:
+            write_errors.append({"symbol": result.get("symbol"),
+                                 "error": str(exc)})
+            continue
+        if outcome["status"] == "duplicate":
+            duplicates += 1
+        else:
+            appended += 1
+    return {"enabled": True, "status": "ok", "appended": appended,
+            "duplicates": duplicates, "not_journalable": not_journalable,
+            "write_errors": write_errors}
+
+
 def build_payload(snapshots, snapshots_path, intents, intents_path, config,
-                  ledger_path, journal_path=None, report_source=False):
+                  ledger_path, journal_path=None, report_source=False,
+                  intent_journal_path=None):
     outcome = simulate_intents(
         snapshots, intents, config["latency_seconds"], config["queue_ahead_ratio"],
         config["max_snapshot_age_seconds"], config["taker_fee_rate"],
@@ -604,13 +665,41 @@ def build_payload(snapshots, snapshots_path, intents, intents_path, config,
         payload["inputs"]["adapted_journal_records"] = snapshots["loaded"]
         payload["inputs"]["journal_mid_price_policy"] = snapshots["mid_price_policy"]
         payload["inputs"]["journal_refusals"] = snapshots["journal_refusals"]
+    journal_failed = False
+    if intent_journal_path is not None:
+        write_errors = []
+        try:
+            summary = _append_to_intent_journal(
+                intent_journal_path, outcome["results"], write_errors)
+        except (IntentJournalError, ValueError) as exc:
+            payload["intent_journal"] = {
+                "enabled": True, "status": "write_failed",
+                "error": str(exc), "appended": 0, "duplicates": 0,
+                "not_journalable": 0, "write_errors": write_errors,
+                "execution_mode": "paper_only", "order_authorized": False,
+            }
+            journal_failed = True
+        else:
+            if write_errors:
+                summary["status"] = "partial_write_failure"
+                journal_failed = True
+            summary["execution_mode"] = "paper_only"
+            summary["order_authorized"] = False
+            payload["intent_journal"] = summary
     for failure in payload["ledger"]["write_errors"]:
         print("ledger write error: %s: %s" % (failure["error"], failure["symbol"]),
               file=sys.stderr)
     if payload["ledger"]["status"] == "write_failed":
         print("ledger error: %s" % payload["ledger"].get("error", "unknown"),
               file=sys.stderr)
-    return payload, failed
+    if "intent_journal" in payload:
+        for failure in payload["intent_journal"]["write_errors"]:
+            print("intent journal error: %s: %s"
+                  % (failure["error"], failure["symbol"]), file=sys.stderr)
+        if payload["intent_journal"]["status"] == "write_failed":
+            print("intent journal error: %s"
+                  % payload["intent_journal"].get("error", "unknown"), file=sys.stderr)
+    return payload, failed, journal_failed
 
 
 def _render_text(payload):
@@ -655,6 +744,14 @@ def _render_text(payload):
             f"{payload['config']['replay_reference_time']} "
             "(--as-of; journal freshness is judged at this instant, the fill "
             "gate still judges it at decision time plus latency)"))
+    if "intent_journal" in payload:
+        block = payload["intent_journal"]
+        position = next(index for index, line in enumerate(lines)
+                        if line.startswith("Ledger:")) + 1
+        lines.insert(position, (
+            f"Intent journal: {block['status']} "
+            f"(appended {block['appended']}, duplicates {block['duplicates']}, "
+            f"not journalable {block['not_journalable']})"))
     return "\n".join(lines)
 
 
@@ -707,6 +804,9 @@ def main(argv=None):
                         help="JSONL of explicit paper-only order intents")
     parser.add_argument("--ledger", default=None, metavar="PATH",
                         help="optional append-only JSONL ledger for simulated fills")
+    parser.add_argument("--intent-journal", default=None, metavar="PATH",
+                        help="optional append-only JSONL journal of every simulated "
+                             "intent outcome, fills and refusals alike")
     parser.add_argument("--latency-seconds", type=_finite_float,
                         default=DEFAULT_LATENCY_SECONDS, metavar="SECONDS")
     parser.add_argument("--queue-ahead-ratio", type=_decimal_arg,
@@ -782,16 +882,18 @@ def main(argv=None):
         }, ensure_ascii=False, indent=2))
         return EXIT_INVALID_INPUT
 
-    payload, ledger_failed = build_payload(
+    payload, ledger_failed, journal_failed = build_payload(
         snapshots, None if args.journal is not None else snapshots_path,
         intents, args.intents, config, args.ledger, journal_path=args.journal,
-        report_source=report_source,
+        report_source=report_source, intent_journal_path=args.intent_journal,
     )
     if args.format == "text":
         print(_render_text(payload))
     else:
         print(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
-    return EXIT_LEDGER_FAILED if ledger_failed else EXIT_OK
+    if ledger_failed:
+        return EXIT_LEDGER_FAILED
+    return EXIT_INTENT_JOURNAL_FAILED if journal_failed else EXIT_OK
 
 
 if __name__ == "__main__":

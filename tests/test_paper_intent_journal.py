@@ -1,4 +1,5 @@
 """Offline contract tests for the paper intent-outcome journal."""
+import hashlib
 import json
 import os
 import tempfile
@@ -6,8 +7,16 @@ import unittest
 
 from bitpin.paper_fill_simulation import STATUS_FILLED, STATUS_PARTIAL_FILL, STATUS_REFUSED_STALE_AT_FILL
 from bitpin.paper_intent_journal import (
+    FIELDS, SCHEMA_VERSION, STAGE_SNAPSHOT, STATUS_REFUSED_NO_RECORDED_SNAPSHOT,
+    STATUS_REFUSED_SNAPSHOT_UNUSABLE_RECORD, STATUS_REFUSED_SNAPSHOT_WITHOUT_LEVELS,
     IntentJournalError, IntentOutcomeJournal, aggregate_intent_outcomes,
     read_intent_journal, report_from_path,
+)
+
+SNAPSHOT_REFUSALS = (
+    STATUS_REFUSED_NO_RECORDED_SNAPSHOT,
+    STATUS_REFUSED_SNAPSHOT_WITHOUT_LEVELS,
+    STATUS_REFUSED_SNAPSHOT_UNUSABLE_RECORD,
 )
 
 
@@ -116,6 +125,127 @@ class IntentOutcomeJournalTests(unittest.TestCase):
         before = open(self.path, "rb").read()
         read_intent_journal(self.path)
         self.assertEqual(open(self.path, "rb").read(), before)
+
+
+class SnapshotRefusalVocabularyTests(unittest.TestCase):
+    """N98: a missing book, a book-less record and an unusable record differ."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = os.path.join(self.tmp.name, "intents.jsonl")
+
+    def test_each_snapshot_refusal_status_is_accepted_and_attributed(self):
+        for status in SNAPSHOT_REFUSALS:
+            with self.subTest(status=status):
+                path = os.path.join(self.tmp.name, status + ".jsonl")
+                journal = IntentOutcomeJournal(path)
+                self.assertEqual(
+                    journal.append(result(status), recorded_at=2000)["status"], "appended")
+                rows = read_intent_journal(path)
+                self.assertEqual(rows[0]["status"], status)
+                self.assertEqual(rows[0]["refusal_stage"], STAGE_SNAPSHOT)
+                report = aggregate_intent_outcomes(rows)
+                self.assertEqual(report["refused_by_status"], {status: 1})
+                self.assertEqual(report["refusal_rate"]["value"], 1.0)
+                self.assertEqual(report["attempted"], 1)
+
+    def test_snapshot_refusals_are_not_collapsed_onto_invalid_snapshot(self):
+        journal = IntentOutcomeJournal(self.path)
+        ids = {journal.append(result(status), recorded_at=2000)["attempt_id"]
+               for status in SNAPSHOT_REFUSALS}
+        self.assertEqual(len(ids), 3)
+        statuses = {row["status"] for row in read_intent_journal(self.path)}
+        self.assertEqual(statuses, set(SNAPSHOT_REFUSALS))
+        self.assertNotIn("refused_invalid_snapshot", statuses)
+
+    def test_the_latency_stage_inside_the_result_is_not_echoed_for_a_book_refusal(self):
+        IntentOutcomeJournal(self.path).append(
+            result(STATUS_REFUSED_NO_RECORDED_SNAPSHOT,
+                   stages=[{"stage": "latency", "status": "refused",
+                            "detail": "no recorded snapshot exists"}]), recorded_at=2000)
+        stored = read_intent_journal(self.path)[0]
+        self.assertEqual(stored["refusal_stage"], STAGE_SNAPSHOT)
+        self.assertNotEqual(stored["refusal_stage"], "latency")
+
+    def test_an_unknown_refusal_stage_is_refused(self):
+        with self.assertRaisesRegex(IntentJournalError, "unknown_refusal_stage"):
+            IntentOutcomeJournal(self.path).append(
+                result(STATUS_REFUSED_STALE_AT_FILL,
+                       stages=[{"stage": "book_depth", "status": "refused"}]))
+
+
+class AttemptIdentityTests(unittest.TestCase):
+    """N94: one logical attempt must keep one identity across repeated runs."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = os.path.join(self.tmp.name, "intents.jsonl")
+
+    def test_recorded_at_is_metadata_and_not_attempt_identity(self):
+        journal = IntentOutcomeJournal(self.path)
+        first = journal.append(result(STATUS_FILLED), recorded_at=2000)
+        second = journal.append(result(STATUS_FILLED), recorded_at=9999)
+        self.assertEqual(first["attempt_id"], second["attempt_id"])
+        self.assertEqual((first["status"], second["status"]), ("appended", "duplicate"))
+        self.assertEqual(first["recorded_at"], 2000.0)
+
+    def test_repeated_append_of_one_attempt_does_not_inflate_the_denominator(self):
+        journal = IntentOutcomeJournal(self.path)
+        for stamp in (2000, 2001, 2002):
+            journal.append(result(STATUS_REFUSED_STALE_AT_FILL), recorded_at=stamp)
+        self.assertEqual(len(read_intent_journal(self.path)), 1)
+        report = report_from_path(self.path)
+        self.assertEqual((report["attempted"], report["refused"]), (1, 1))
+
+    def test_duplicate_append_leaves_the_stored_row_untouched(self):
+        journal = IntentOutcomeJournal(self.path)
+        journal.append(result(STATUS_FILLED), recorded_at=2000)
+        with open(self.path, "rb") as handle:
+            before = handle.read()
+        outcome = journal.append(result(STATUS_FILLED), recorded_at=5000)
+        self.assertEqual(outcome["status"], "duplicate")
+        with open(self.path, "rb") as handle:
+            self.assertEqual(handle.read(), before)
+        self.assertEqual(read_intent_journal(self.path)[0]["recorded_at"], 2000.0)
+
+    def test_a_fresh_journal_instance_dedupes_against_the_file_on_disk(self):
+        IntentOutcomeJournal(self.path).append(result(STATUS_FILLED), recorded_at=2000)
+        outcome = IntentOutcomeJournal(self.path).append(result(STATUS_FILLED), recorded_at=2000)
+        self.assertEqual(outcome["status"], "duplicate")
+        self.assertEqual(len(read_intent_journal(self.path)), 1)
+
+    def test_a_different_outcome_for_the_same_intent_is_a_distinct_attempt(self):
+        journal = IntentOutcomeJournal(self.path)
+        filled = journal.append(result(STATUS_FILLED), recorded_at=2000)
+        refused = journal.append(result(STATUS_REFUSED_STALE_AT_FILL), recorded_at=2000)
+        self.assertNotEqual(filled["attempt_id"], refused["attempt_id"])
+        self.assertEqual(len(read_intent_journal(self.path)), 2)
+
+    def test_rows_keep_the_current_schema_version_and_older_rows_stay_readable(self):
+        row = IntentOutcomeJournal(self.path).append(result(STATUS_FILLED), recorded_at=2000)
+        self.assertEqual(read_intent_journal(self.path)[0]["schema_version"], SCHEMA_VERSION)
+        stored = dict(read_intent_journal(self.path)[0], schema_version=1)
+        stored.pop("content_sha256")
+        stored["content_sha256"] = hashlib.sha256(
+            json.dumps(stored, sort_keys=True, separators=(",", ":"),
+                       ensure_ascii=True).encode("utf-8")).hexdigest()
+        self.assertEqual(set(stored), FIELDS)
+        with open(self.path, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(stored, sort_keys=True) + "\n")
+        self.assertEqual(report_from_path(self.path)["attempted"], 1)
+        self.assertEqual(row["attempt_id"], stored["attempt_id"])
+
+    def test_append_refuses_an_existing_journal_it_cannot_read(self):
+        with open(self.path, "ab") as handle:
+            handle.write(b'{"broken":')
+        with open(self.path, "rb") as handle:
+            before = handle.read()
+        with self.assertRaisesRegex(IntentJournalError, "refused_journal"):
+            IntentOutcomeJournal(self.path).append(result(STATUS_FILLED), recorded_at=2000)
+        with open(self.path, "rb") as handle:
+            self.assertEqual(handle.read(), before)
 
 
 if __name__ == "__main__":

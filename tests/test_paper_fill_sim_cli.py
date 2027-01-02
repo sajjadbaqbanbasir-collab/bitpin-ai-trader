@@ -1,4 +1,5 @@
 """Offline CLI tests for the paper-only staged fill simulation."""
+import hashlib
 import io
 import json
 import os
@@ -12,12 +13,18 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from scripts import paper_fill_sim  # noqa: E402
 from scripts.paper_fill_sim import (  # noqa: E402
-    EXIT_INVALID_INPUT, EXIT_LEDGER_FAILED, EXIT_OK, SNAPSHOT_MALFORMED_LEVELS,
-    SNAPSHOT_MISSING_LEVELS, SNAPSHOT_NOT_A_MAPPING, SNAPSHOT_REFUSAL_STATUSES,
-    SNAPSHOT_UNUSABLE_OBSERVED_AT, SNAPSHOT_UNUSABLE_SYMBOL, main,
+    EXIT_INTENT_JOURNAL_FAILED, EXIT_INVALID_INPUT, EXIT_LEDGER_FAILED, EXIT_OK,
+    SNAPSHOT_MALFORMED_LEVELS, SNAPSHOT_MISSING_LEVELS, SNAPSHOT_NOT_A_MAPPING,
+    SNAPSHOT_REFUSAL_STATUSES, SNAPSHOT_UNUSABLE_OBSERVED_AT,
+    SNAPSHOT_UNUSABLE_SYMBOL, main,
 )
 from bitpin.paper_fill_simulation import (  # noqa: E402
     GATE_REFUSAL_STATUSES, REFUSED_STATUSES,
+)
+from bitpin.paper_intent_journal import (  # noqa: E402
+    FIELDS, STAGE_SNAPSHOT, STATUS_REFUSED_NO_RECORDED_SNAPSHOT,
+    STATUS_REFUSED_SNAPSHOT_UNUSABLE_RECORD, STATUS_REFUSED_SNAPSHOT_WITHOUT_LEVELS,
+    aggregate_intent_outcomes, read_intent_journal,
 )
 
 
@@ -763,6 +770,200 @@ class IntentGateOrderingTests(_Base):
             "refused_invalid_intent",
         )))
         self.assertTrue(GATE_REFUSAL_STATUSES.issubset(REFUSED_STATUSES))
+
+
+class IntentJournalCliTests(_Base):
+    """N92: the intent-outcome journal is reachable from the paper CLI."""
+
+    FLAGLESS_JSON_SHA256 = (
+        "679cd4e6ce41b95f27cc341b16078a7967fa18e26b59eddb33cc3f80a78255b7")
+    FLAGLESS_TEXT_SHA256 = (
+        "e94f7b133c4e7956728fd09a2fccdd358cf772776d0164ae42e62ca65d0b0afe")
+
+    def _snapshot_refusal_cases(self):
+        """One fixture per simulator status the journal must accept verbatim."""
+        return (
+            (STATUS_REFUSED_NO_RECORDED_SNAPSHOT,
+             [_snapshot(observed_at=1005.0)], _intent(decision_at=1000.0)),
+            (STATUS_REFUSED_SNAPSHOT_WITHOUT_LEVELS,
+             [_producer_snapshot()], _intent()),
+            (STATUS_REFUSED_SNAPSHOT_UNUSABLE_RECORD,
+             [{"symbol": "DOGE_USDT", "observed_at": "not-a-time",
+               "bid_levels": [["99", "1"]], "ask_levels": [["100", "1"]]}],
+             _intent()),
+        )
+
+    def test_each_snapshot_refusal_reaches_the_journal_with_its_own_status(self):
+        for status, snapshots, intent in self._snapshot_refusal_cases():
+            with self.subTest(status=status):
+                case_dir = tempfile.mkdtemp(dir=self.dir)
+                snapshots_path = os.path.join(case_dir, "snap.jsonl")
+                with open(snapshots_path, "w", encoding="utf-8") as handle:
+                    for record in snapshots:
+                        handle.write(json.dumps(record) + "\n")
+                intents = os.path.join(case_dir, "intents.jsonl")
+                with open(intents, "w", encoding="utf-8") as handle:
+                    handle.write(json.dumps(intent) + "\n")
+                journal = os.path.join(case_dir, "intent-journal.jsonl")
+                code, stdout, _ = self._run([
+                    "--snapshots", snapshots_path, "--intents", intents,
+                    "--intent-journal", journal])
+                self.assertEqual(code, EXIT_OK)
+                payload = json.loads(stdout)
+                block = payload["intent_journal"]
+                self.assertEqual(
+                    (block["status"], block["appended"], block["duplicates"],
+                     block["not_journalable"], block["write_errors"]),
+                    ("ok", 1, 0, 0, []))
+                self.assertEqual(block["execution_mode"], "paper_only")
+                self.assertFalse(block["order_authorized"])
+                self.assertEqual(payload["results"][0]["status"], status)
+                rows = read_intent_journal(journal)
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(rows[0]["status"], status)
+                self.assertEqual(rows[0]["refusal_stage"], STAGE_SNAPSHOT)
+                self.assertEqual(rows[0]["execution_mode"], "paper_only")
+                self.assertFalse(rows[0]["order_authorized"])
+                report = aggregate_intent_outcomes(rows)
+                self.assertEqual(report["refused_by_status"], {status: 1})
+                self.assertEqual(report["attempted"], 1)
+
+    def test_fill_and_refusal_share_one_attempted_population(self):
+        snapshots = self._write_jsonl("snap.jsonl", [_snapshot()])
+        intents = self._write_jsonl("intents.jsonl", [
+            _intent(decision_at=1000.0),
+            _intent(symbol="PEPE_USDT", decision_at=1000.0),
+        ])
+        journal = os.path.join(self.dir, "intent-journal.jsonl")
+        code, stdout, _ = self._run([
+            "--snapshots", snapshots, "--intents", intents,
+            "--intent-journal", journal])
+        self.assertEqual(code, EXIT_OK)
+        self.assertEqual(json.loads(stdout)["intent_journal"]["appended"], 2)
+        report = aggregate_intent_outcomes(read_intent_journal(journal))
+        self.assertEqual((report["attempted"], report["filled"], report["refused"]),
+                         (2, 1, 1))
+        self.assertEqual(report["fill_rate"]["value"], 0.5)
+        self.assertEqual(report["refusal_rate"]["value"], 0.5)
+        self.assertEqual(report["refused_by_status"],
+                         {STATUS_REFUSED_NO_RECORDED_SNAPSHOT: 1})
+
+    def test_replaying_the_same_inputs_appends_nothing_and_keeps_the_denominator(self):
+        snapshots = self._write_jsonl("snap.jsonl", [_snapshot()])
+        intents = self._write_jsonl("intents.jsonl", [_intent()])
+        journal = os.path.join(self.dir, "intent-journal.jsonl")
+        argv = ["--snapshots", snapshots, "--intents", intents,
+                "--intent-journal", journal]
+        first_code, first_stdout, _ = self._run(argv)
+        with open(journal, "rb") as handle:
+            before = handle.read()
+        second_code, second_stdout, _ = self._run(argv)
+        self.assertEqual((first_code, second_code), (EXIT_OK, EXIT_OK))
+        self.assertEqual(json.loads(first_stdout)["intent_journal"]["appended"], 1)
+        self.assertEqual(
+            (json.loads(second_stdout)["intent_journal"]["appended"],
+             json.loads(second_stdout)["intent_journal"]["duplicates"]), (0, 1))
+        with open(journal, "rb") as handle:
+            self.assertEqual(handle.read(), before)
+        self.assertEqual(aggregate_intent_outcomes(
+            read_intent_journal(journal))["attempted"], 1)
+
+    def test_every_journaled_row_carries_exactly_the_journal_fields(self):
+        snapshots = self._write_jsonl("snap.jsonl", [_snapshot()])
+        intents = self._write_jsonl("intents.jsonl", [
+            _intent(), _intent(symbol="PEPE_USDT")])
+        journal = os.path.join(self.dir, "intent-journal.jsonl")
+        self._run(["--snapshots", snapshots, "--intents", intents,
+                   "--intent-journal", journal])
+        for row in read_intent_journal(journal):
+            self.assertEqual(set(row), FIELDS)
+            for leaked in ("reason", "filled_base", "snapshot_observed_at",
+                           "stages"):
+                self.assertNotIn(leaked, row)
+
+    def test_the_projection_never_relaxes_the_paper_only_gate(self):
+        write_errors = []
+        summary = paper_fill_sim._append_to_intent_journal(
+            os.path.join(self.dir, "intent-journal.jsonl"),
+            [{"symbol": "DOGE_USDT", "decision_at": 1000.0,
+              "fill_attempt_at": 1002.0, "status": "filled",
+              "stages": [], "execution_mode": "live", "order_authorized": True}],
+            write_errors)
+        self.assertEqual(summary["appended"], 0)
+        self.assertEqual([error["error"] for error in write_errors],
+                         ["refused_intent_non_paper"])
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "intent-journal.jsonl")))
+
+    def test_a_live_intent_is_counted_as_not_journalable_and_writes_no_file(self):
+        snapshots = self._write_jsonl("snap.jsonl", [_snapshot()])
+        intents = self._write_jsonl(
+            "intents.jsonl", [_intent(execution_mode="live")])
+        journal = os.path.join(self.dir, "intent-journal.jsonl")
+        code, stdout, _ = self._run([
+            "--snapshots", snapshots, "--intents", intents,
+            "--intent-journal", journal])
+        self.assertEqual(code, EXIT_OK)
+        block = json.loads(stdout)["intent_journal"]
+        self.assertEqual((block["status"], block["appended"],
+                          block["not_journalable"]), ("ok", 0, 1))
+        self.assertFalse(os.path.exists(journal))
+
+    def test_an_unreadable_journal_destination_fails_closed(self):
+        snapshots = self._write_jsonl("snap.jsonl", [_snapshot()])
+        intents = self._write_jsonl("intents.jsonl", [_intent()])
+        code, stdout, stderr = self._run([
+            "--snapshots", snapshots, "--intents", intents,
+            "--intent-journal", self.dir])
+        self.assertEqual(code, EXIT_INTENT_JOURNAL_FAILED)
+        self.assertNotEqual(code, EXIT_INVALID_INPUT)
+        payload = json.loads(stdout)
+        self.assertEqual(payload["status"], "completed")
+        self.assertEqual(payload["summary"]["filled"], 1)
+        self.assertEqual(payload["intent_journal"]["status"], "write_failed")
+        self.assertEqual(payload["intent_journal"]["error"],
+                         "refused_journal_path_type")
+        self.assertEqual(payload["intent_journal"]["appended"], 0)
+        self.assertIn("intent journal error", stderr)
+
+    def test_a_failed_append_is_named_and_never_silently_dropped(self):
+        snapshots = self._write_jsonl("snap.jsonl", [_snapshot()])
+        intents = self._write_jsonl("intents.jsonl", [_intent()])
+        code, stdout, stderr = self._run([
+            "--snapshots", snapshots, "--intents", intents,
+            "--intent-journal", os.path.join(self.dir, "missing", "journal.jsonl")])
+        self.assertEqual(code, EXIT_INTENT_JOURNAL_FAILED)
+        payload = json.loads(stdout)
+        self.assertEqual(payload["intent_journal"]["status"], "partial_write_failure")
+        self.assertEqual([error["error"] for error in
+                          payload["intent_journal"]["write_errors"]],
+                         ["refused_journal_open:FileNotFoundError"])
+        self.assertIn("intent journal error", stderr)
+
+    def test_text_format_names_the_intent_journal_block(self):
+        snapshots = self._write_jsonl("snap.jsonl", [_snapshot()])
+        intents = self._write_jsonl("intents.jsonl", [_intent()])
+        code, stdout, _ = self._run([
+            "--snapshots", snapshots, "--intents", intents,
+            "--intent-journal", os.path.join(self.dir, "journal.jsonl"),
+            "--format", "text"])
+        self.assertEqual(code, EXIT_OK)
+        self.assertIn("Intent journal: ok (appended 1, duplicates 0, "
+                      "not journalable 0)", stdout)
+
+    def test_flagless_output_is_byte_identical_to_the_recorded_baseline(self):
+        snapshots = self._write_jsonl("snap.jsonl", [_snapshot()])
+        intents = self._write_jsonl("intents.jsonl", [_intent()])
+        for extra_args, expected in (([], self.FLAGLESS_JSON_SHA256),
+                                     (["--format", "text"], self.FLAGLESS_TEXT_SHA256)):
+            with self.subTest(expected=expected):
+                code, stdout, stderr = self._run(
+                    ["--snapshots", snapshots, "--intents", intents] + extra_args)
+                self.assertEqual((code, stderr), (EXIT_OK, ""))
+                self.assertEqual(
+                    hashlib.sha256(stdout.encode("utf-8")).hexdigest(), expected)
+                self.assertNotIn("intent_journal", stdout)
+        self.assertEqual(sorted(os.listdir(self.dir)),
+                         ["intents.jsonl", "snap.jsonl"])
 
 
 if __name__ == "__main__":

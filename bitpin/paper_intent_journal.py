@@ -10,9 +10,16 @@ import os
 import stat
 import time
 
-from .paper_fill_simulation import FILL_STATUSES, REFUSED_STATUSES
+from .paper_fill_simulation import (
+    FILL_STATUSES, REFUSED_STATUSES, STAGE_COST_MODEL, STAGE_INTENT,
+    STAGE_LATENCY, STAGE_PARTICIPATION,
+)
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+# Version 1 rows keep the same field set and hash rule, so they stay readable.
+# Their attempt_id was derived with recorded_at included and is therefore not
+# dedupable against version 2 identities.
+READABLE_SCHEMA_VERSIONS = frozenset({1, SCHEMA_VERSION})
 MAX_RECORD_BYTES = 16384
 MAX_JOURNAL_BYTES = 64 * 1024 * 1024
 FIELDS = frozenset({
@@ -20,7 +27,27 @@ FIELDS = frozenset({
     "fill_attempt_at", "status", "refusal_stage", "execution_mode",
     "order_authorized", "content_sha256",
 })
-STATUSES = FILL_STATUSES | REFUSED_STATUSES
+# Refusals whose cause is the recorded book: the simulator names them, and
+# collapsing them onto refused_invalid_snapshot would report a missing book as a
+# malformed one.
+STATUS_REFUSED_NO_RECORDED_SNAPSHOT = "refused_no_recorded_snapshot"
+STATUS_REFUSED_SNAPSHOT_WITHOUT_LEVELS = "refused_snapshot_without_levels"
+STATUS_REFUSED_SNAPSHOT_UNUSABLE_RECORD = "refused_snapshot_unusable_record"
+SNAPSHOT_REFUSAL_STATUSES = frozenset({
+    STATUS_REFUSED_NO_RECORDED_SNAPSHOT,
+    STATUS_REFUSED_SNAPSHOT_WITHOUT_LEVELS,
+    STATUS_REFUSED_SNAPSHOT_UNUSABLE_RECORD,
+})
+REFUSAL_STATUSES = REFUSED_STATUSES | SNAPSHOT_REFUSAL_STATUSES
+STATUSES = FILL_STATUSES | REFUSAL_STATUSES
+# A book-availability refusal happens before participation and cost_model, but
+# the simulator records it inside its latency stage; the journal names the real
+# cause rather than echoing a stage that does not describe it.
+STAGE_SNAPSHOT = "snapshot"
+REFUSAL_STAGES = frozenset({
+    STAGE_INTENT, STAGE_LATENCY, STAGE_PARTICIPATION, STAGE_COST_MODEL,
+    STAGE_SNAPSHOT,
+})
 
 
 class IntentJournalError(ValueError):
@@ -83,9 +110,13 @@ def _validate_result(result, recorded_at):
     if not isinstance(stages, (list, tuple)):
         raise IntentJournalError("refused_intent_invalid_stages")
     refusal_stage = None
-    if status in REFUSED_STATUSES:
+    if status in SNAPSHOT_REFUSAL_STATUSES:
+        refusal_stage = STAGE_SNAPSHOT
+    elif status in REFUSED_STATUSES:
         refusal_stage = next((row.get("stage") for row in stages
                               if isinstance(row, dict) and row.get("status") == "refused"), None)
+        if refusal_stage is not None and refusal_stage not in REFUSAL_STAGES:
+            raise IntentJournalError("refused_intent_unknown_refusal_stage")
     base = {
         "schema_version": SCHEMA_VERSION,
         "recorded_at": float(recorded_at),
@@ -97,8 +128,10 @@ def _validate_result(result, recorded_at):
         "execution_mode": "paper_only",
         "order_authorized": False,
     }
-    identity = _canonical(base).encode("utf-8")
-    base["attempt_id"] = hashlib.sha256(identity).hexdigest()
+    # recorded_at is journal metadata, not attempt identity: including it would
+    # give one logical attempt a new id on every run and double the denominator.
+    identity = {key: value for key, value in base.items() if key != "recorded_at"}
+    base["attempt_id"] = hashlib.sha256(_canonical(identity).encode("utf-8")).hexdigest()
     base["content_sha256"] = hashlib.sha256(_canonical(base).encode("utf-8")).hexdigest()
     encoded = _canonical(base).encode("utf-8")
     if len(encoded) > MAX_RECORD_BYTES:
@@ -107,13 +140,38 @@ def _validate_result(result, recorded_at):
 
 
 class IntentOutcomeJournal:
-    """Append every simulated intent result to a protected JSONL file."""
+    """Append every simulated intent result to a protected JSONL file.
+
+    Re-offering a logical attempt that is already on disk is idempotent: the
+    second append reports ``duplicate`` and writes nothing, so a repeated run
+    leaves the attempted-intent denominator unchanged.
+    """
 
     def __init__(self, path):
         self.path = os.fspath(path)
+        self._known_attempt_ids = None
+
+    def known_attempt_ids(self):
+        """Load the ids already on disk so a re-append cannot double a row.
+
+        An unreadable or unsafe existing journal raises instead of being
+        appended to, because appending would make the file unaggregatable.
+        """
+        if self._known_attempt_ids is None:
+            if os.path.exists(self.path):
+                self._known_attempt_ids = frozenset(
+                    row["attempt_id"] for row in read_intent_journal(self.path))
+            else:
+                self._known_attempt_ids = frozenset()
+        return self._known_attempt_ids
 
     def append(self, result, recorded_at=None):
+        """Append one result; return its attempt id and whether it was written."""
         row = _validate_result(result, time.time() if recorded_at is None else recorded_at)
+        known = self.known_attempt_ids()
+        outcome = {"attempt_id": row["attempt_id"], "recorded_at": row["recorded_at"]}
+        if row["attempt_id"] in known:
+            return dict(outcome, status="duplicate")
         fd = _safe_regular_file(self.path, create=True)
         try:
             with os.fdopen(fd, "ab", closefd=True) as handle:
@@ -122,7 +180,8 @@ class IntentOutcomeJournal:
                 os.fsync(handle.fileno())
         except OSError as exc:
             raise IntentJournalError("refused_journal_write:" + type(exc).__name__)
-        return row["attempt_id"]
+        self._known_attempt_ids = known | {row["attempt_id"]}
+        return dict(outcome, status="appended")
 
 
 def read_intent_journal(path):
@@ -150,7 +209,7 @@ def read_intent_journal(path):
             raise IntentJournalError("refused_journal_invalid_json_line:%d" % number)
         if not isinstance(row, dict) or set(row) != FIELDS:
             raise IntentJournalError("refused_journal_schema_mismatch:%d" % number)
-        if row.get("schema_version") != SCHEMA_VERSION:
+        if row.get("schema_version") not in READABLE_SCHEMA_VERSIONS:
             raise IntentJournalError("refused_journal_schema_version:%d" % number)
         if row.get("execution_mode") != "paper_only" or row.get("order_authorized") is not False:
             raise IntentJournalError("refused_journal_execution_boundary:%d" % number)
@@ -195,7 +254,7 @@ def aggregate_intent_outcomes(rows):
         "attempted": attempted, "filled": filled, "partial_fill": partial,
         "refused": refused,
         "refused_by_status": {key: counts[key] for key in sorted(counts)
-                              if key in REFUSED_STATUSES},
+                              if key in REFUSAL_STATUSES},
         "fill_rate": rate(filled + partial),
         "refusal_rate": rate(refused),
         "partial_fill_rate": rate(partial),
