@@ -42,7 +42,7 @@
 | 21 | **Paper Trading** | bitpin/paper_first.py, scripts/run_bot.py | مسیر Paper موجود؛ محدود به Paper CLI guard | Paper mode مستقل و fail-closed؛ هیچ live transport در paper tests | تست concrete PaperBroker, mode mutation, CLI guard; وابستگی: Paper Broker; Risk |
 | 22 | **Paper Broker** | bitpin/broker.py; bitpin/paper_fill_simulation.py (`JsonlPaperFillLedger`، `simulate_staged_fill`); scripts/paper_fill_sim.py (`--ledger`) | PaperBroker موجود؛ صف/تأخیر اجرای واقعی محدود؛ ledger شبیه‌سازی fill کاغذی اکنون یک مصرف‌کنندهٔ فقط‌خواندنی دارد (`bitpin/paper_ledger_report.py`) | fills با fee/slippage و محدودیت صف به‌صورت شفاف مدل شوند | تست partial fill، persistent order، restart، fee، اعتبارسنجی schema/content_hash و امتناع paper-only (tests/test_paper_fill_simulation.py)؛ اتصال خروجی به تجمیع در tests/test_paper_ledger_report.py; وابستگی: Order Book; Paper Trading |
 | 23 | **Trade Replay** | bitpin/market_replay.py, event_execution_replay.py | اجزای replay موجود؛ parity نیازمند ممیزی | بازپخش deterministic از رویدادهای نسخه‌بندی‌شده | تست ordering، duplicate events، restart parity; وابستگی: Audit Trail; Broker |
-| 24 | **Performance Analytics** | bitpin/performance.py, strategy_report.py; bitpin/paper_ledger_report.py (`build_report`، `render_json`، `render_text`); scripts/paper_ledger_report.py; docs/PAPER_LEDGER_REPORT_FA.md | اجزای گزارش موجود؛ معیارها و محاسبات نیازمند ممیزی. **بخشی (N87/N89/N90):** جمع `spent_quote`/`received_quote`/`entry_fee_quote`/`exit_fee_quote`/`net_quote`، گردش ناخالص، آماره‌های `total_round_trip_cost_bps`، drawdown روی منحنی `net_quote`، سود به زیان و فاصلهٔ اطمینان اعلام‌شده از ledger واقعی Paper محاسبه می‌شوند و در حالت ledger خراب/ناقص/کم‌نمونه تجمیع رد می‌شود. **N90 معیار بازده را برآورده کرد:** `return_ratios.gross_return_ratio` و `return_ratios.net_return_ratio` بازده درصدی روی notional به‌کار‌رفته (و `fee_share_ratio` تفاضل آن‌ها) را به تفکیک نماد و در مجموع می‌دهند؛ با مخرج نامثبت `null` می‌شوند و هرگز `0`/`inf`/`NaN` نیستند. benchmark، بازده روی سرمایه (portfolio return)، نرخ پرشدن و سنجه‌های ریسک همچنان ارائه نمی‌شوند (دلیل: نبود دادهٔ لازم در ledger) | بازده، benchmark، drawdown و ریسک از ledger واقعی Paper — **بازده: برآورده‌شده (N90)**؛ benchmark/بازده روی سرمایه/ریسک همچنان باز | تست تجمیع دستی‌محاسبه‌شده، drawdown، سود به زیان، فاصلهٔ اطمینان، امتناع corrupt/truncated، determinism و عدم تغییر فایل مبدأ (tests/test_paper_ledger_report.py); نسبت‌های بازده ناخالص/خالص و مخرج نامثبت (tests/test_paper_ledger_report.py::ReturnRatioTests); تست حسابداری، timezone، zero/negative edge cases; وابستگی: Paper Trading; Portfolio |
+| 24 | **Performance Analytics** | bitpin/performance.py, strategy_report.py; bitpin/paper_ledger_report.py (`build_report`، `render_json`، `render_text`); scripts/paper_ledger_report.py; bitpin/paper_intent_journal.py; scripts/paper_intent_report.py (N100); docs/PAPER_LEDGER_REPORT_FA.md | اجزای گزارش موجود؛ معیارها و محاسبات نیازمند ممیزی. **بخشی (N87/N89/N90):** جمع `spent_quote`/`received_quote`/`entry_fee_quote`/`exit_fee_quote`/`net_quote`، گردش ناخالص، آماره‌های `total_round_trip_cost_bps`، drawdown روی منحنی `net_quote`، سود به زیان و فاصلهٔ اطمینان اعلام‌شده از ledger واقعی Paper محاسبه می‌شوند و در حالت ledger خراب/ناقص/کم‌نمونه تجمیع رد می‌شود. **N90 معیار بازده را برآورده کرد:** `return_ratios.gross_return_ratio` و `return_ratios.net_return_ratio` بازده درصدی روی notional به‌کار‌رفته (و `fee_share_ratio` تفاضل آن‌ها) را به تفکیک نماد و در مجموع می‌دهند؛ با مخرج نامثبت `null` می‌شوند و هرگز `0`/`inf`/`NaN` نیستند. benchmark، بازده روی سرمایه (portfolio return)، نرخ پرشدن و سنجه‌های ریسک همچنان ارائه نمی‌شوند (دلیل: نبود دادهٔ لازم در ledger) | بازده، benchmark، drawdown و ریسک از ledger واقعی Paper — **بازده: برآورده‌شده (N90)**؛ benchmark/بازده روی سرمایه/ریسک همچنان باز | تست تجمیع دستی‌محاسبه‌شده، drawdown، سود به زیان، فاصلهٔ اطمینان، امتناع corrupt/truncated، determinism و عدم تغییر فایل مبدأ (tests/test_paper_ledger_report.py); نسبت‌های بازده ناخالص/خالص و مخرج نامثبت (tests/test_paper_ledger_report.py::ReturnRatioTests); تست حسابداری، timezone، zero/negative edge cases; وابستگی: Paper Trading; Portfolio |
 | 25 | **Portfolio Risk** | bitpin/portfolio_replay.py, capital.py, risk.py | اجزای موجود؛ correlation/concentration coverage نیازمند ممیزی | کنترل exposure، همبستگی، concentration و liquidity budget | تست covariance gaps، concentration و max drawdown; وابستگی: Risk; Performance |
 | 26 | **Strategy Comparison** | bitpin/strategy_report.py, strategy_walkforward.py | اجزای موجود؛ مقایسه استاندارد نیازمند ممیزی | مقایسه روی داده/هزینه/بازه یکسان و out-of-sample | تست fairness و metric reproducibility; وابستگی: Strategy Evaluation; Backtesting |
 | 27 | **Learning from Errors** | bitpin/market_journal.py, replay/report modules | حافظه و journal موجود؛ حلقه یادگیری اندازه‌پذیر تأییدنشده | ثبت خطا، علت، اقدام اصلاحی و مقایسه قبل/بعد با نسخه | تست replayability و no-regression evidence; وابستگی: Audit Trail; Analytics |
@@ -98,8 +98,9 @@
    جداگانه؛ در ledger فعلی وجود ندارد.
 2. **بازده روی سرمایه:** نیازمند سری equity یا موجودی اولیهٔ اعلام‌شده؛ ledger
    موجودی کیف پول ندارد.
-3. **نرخ پرشدن / نرخ رد:** نیازمند ثبت intentهای تلاش‌شده در فایلی جدا از ledger
-   fill.
+3. **نرخ پرشدن / نرخ رد — برآورده‌شده (N100):** ژورنال intent تلاش‌شده در فایلی جدا
+   از ledger fill ثبت می‌شود (`bitpin/paper_intent_journal.py`) و
+   `scripts/paper_intent_report.py` آن نرخ‌ها را فقط‌خواندنی گزارش می‌کند.
 4. **سنجه‌های ریسک ردیف ۲۴:** مواجهه، تمرکز و سقف زیان به دادهٔ کیف پول و portfolio
    وابسته‌اند و در این گزارش نیستند.
 5. **شاهد عملکرد بازار:** تا وقتی ledger با fillهای ثبت‌شده از snapshotهای عمومی
@@ -108,17 +109,43 @@
 هیچ‌کدام از این پنج مورد با ادعا یا مقدار ساختگی پر نمی‌شود؛ تا فراهم‌شدن شواهد،
 وضعیت ردیف ۲۴ «بخشی» می‌ماند.
 
+## ردیابی N100 — گزارش فقط‌خواندنی ژورنال intent
+
+N100 (نرخ‌های intent محاسبه می‌شد ولی هیچ فرمانی آن‌ها را به کاربر نمی‌داد) با یک
+CLI فقط‌خواندنی بسته شد:
+
+| مورد | مرجع واقعی |
+|---|---|
+| مسیر CLI | `scripts/paper_intent_report.py` — `--journal`, `--format json\|text` |
+| منبع داده | `bitpin/paper_intent_journal.py` — `read_intent_journal`، `aggregate_intent_outcomes` |
+| تست‌ها | `tests/test_paper_intent_report_cli.py` (۲۲ تست) |
+
+رفتارهای قفل‌شده با تست:
+
+- `attempted`، `filled`، `partial_fill`، `refused`، `refused_by_status` و سه نرخ
+  `fill_rate`/`refusal_rate`/`partial_fill_rate` هر یک با `denominator` و
+  `unavailable_reason` گزارش می‌شوند؛ `basis="attempted_intents"`.
+- ژورنال موجود با صفر ردیف، نرخ‌ها را `null` با
+  `unavailable_reason="no_attempted_intents"` می‌دهد، هرگز `0`؛ خروج ۴.
+- ژورنال نبودنی/غیرقابل‌بازکردن/غیرفایل‌منظم/بزرگ‌تر از سقف با
+  `refused_unreadable_journal` و ژورنال ناقص/دست‌کاری‌شده/شناسه‌تکراری با
+  `refused_corrupt_journal` رد می‌شود؛ خروج ۵، نام دقیق `refused_journal_*` و
+  هیچ نرخی چاپ نمی‌شود.
+- خروجی برای ورودی یکسان بایت‌به‌بایت یکسان است، ژورنال مبدأ تغییر نمی‌کند، و
+  `execution_mode="paper_only"`، `order_authorized=false`،
+  `profitability_claim=false` حفظ می‌شود.
+
 ## ردیابی N97/N100/N101 — زنجیرهٔ intent به paper
 
 یافته‌های باز، اندازه‌گیری‌شده در
 `docs/AUDIT_2027-01-02_FORTYFIFTH_PASS_OPENHANDS.md`، مسیر «پژوهش → intent → شبیه‌سازی paper →
-گزارش» را ناقص نگه می‌دارند. هیچ‌کدام با مقدار ساختگی پر نمی‌شود. **N101 بسته شد**
-(`docs/AUDIT_2027-01-02_FORTYSEVENTH_PASS_OPENHANDS.md`)؛ N97 و N100 هنوز بازند.
+گزارش» را ناقص نگه می‌دارند. هیچ‌کدام با مقدار ساختگی پر نمی‌شود. **N100 و N101 بسته شدند**
+(`docs/AUDIT_2027-01-02_FORTYSEVENTH_PASS_OPENHANDS.md`، بخش «ردیابی N100»)؛ N97 هنوز باز است.
 
 | یافته | شاهد واقعی | اثر بر ردیف |
 |---|---|---|
 | **N97** | `scripts/paper_fill_sim.py` آرگومان `--intents PATH` را اجباری می‌کند و ورودی باید دست‌نویس باشد؛ `bitpin/portfolio_replay.py:61 build_paper_buy_decisions` به `INTENT_FIELDS` (`bitpin/paper_fill_simulation.py:67`) تصویر نمی‌شود | ردیف ۳۹ («اتصال به paper runner واقعی کامل نیست») |
-| **N100** | `report_from_path` و `aggregate_intent_outcomes` در `bitpin/paper_intent_journal.py` بیرون از `tests/` هیچ فراخوان‌کننده ندارند و `scripts/` هیچ CLI intent ندارد | ردیف ۲۴ (نرخ پرشدن/رد محاسبه می‌شود ولی برای کاربر قابل دریافت نیست) |
+| **N100 — بسته شد** | `scripts/paper_intent_report.py` تنها فراخوان‌کنندهٔ محصولی `report_from_path`/`aggregate_intent_outcomes` است: `--journal`، `--format json\|text`، کدهای خروج ۰/۴/۵، رد fail-closed با نام `refused_journal_*` و بدون هیچ نرخی. `grep -rn "report_from_path\\|aggregate_intent_outcomes" --include=*.py . | grep -v ^./tests/` اکنون دو تعریف به‌علاوهٔ همین CLI را نشان می‌دهد | ردیف ۲۴ (نرخ پرشدن/رد اکنون از ژورنال intent قابل دریافت است) |
 | **N101 — بسته شد** | `IntentOutcomeJournal.append` اکنون قفل انحصاری قابل‌حمل (`fcntl.flock` / `msvcrt.locking`) را پیش از بررسی شناسه می‌گیرد و تا پایان نوشتن نگه می‌دارد؛ کش شناسه‌ها با `(dev, inode, size, mtime)` اعتبارسنجی مجدد می‌شود. دو فرایند واقعی که هر دو از پیش بارگذاری کرده‌اند: `['appended', 'duplicate']`، یک ردیف روی دیسک، `attempted=1`. کران انتظار `--journal-lock-timeout` (۰٫۰۵..۶۰ ثانیه) است و قفل نویسندهٔ زنده هرگز گرفته نمی‌شود | ردیف ۲۴ (دوام شاهد ثبت‌شده) |
 
 ## موانع و ریسک‌های تأییدشده در baseline
