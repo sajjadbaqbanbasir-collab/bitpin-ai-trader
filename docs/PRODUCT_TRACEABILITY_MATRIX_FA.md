@@ -110,15 +110,16 @@
 
 ## ردیابی N97/N100/N101 — زنجیرهٔ intent به paper
 
-سه یافتهٔ باز، اندازه‌گیری‌شده در
+یافته‌های باز، اندازه‌گیری‌شده در
 `docs/AUDIT_2027-01-02_FORTYFIFTH_PASS_OPENHANDS.md`، مسیر «پژوهش → intent → شبیه‌سازی paper →
-گزارش» را ناقص نگه می‌دارند. هیچ‌کدام با مقدار ساختگی پر نمی‌شود.
+گزارش» را ناقص نگه می‌دارند. هیچ‌کدام با مقدار ساختگی پر نمی‌شود. **N101 بسته شد**
+(`docs/AUDIT_2027-01-02_FORTYSEVENTH_PASS_OPENHANDS.md`)؛ N97 و N100 هنوز بازند.
 
 | یافته | شاهد واقعی | اثر بر ردیف |
 |---|---|---|
-| **N97** | `scripts/paper_fill_sim.py` آرگومان `--intents PATH` را اجباری می‌کند و ورودی باید دست‌نویس باشد؛ `bitpin/portfolio_replay.py:61 build_paper_buy_decisions` به `INTENT_FIELDS` (`bitpin/paper_fill_simulation.py:67`) تصویر نمی‌شود | ردیف ۳۹ («اتصال به paper runner کامل نیست») |
-| **N100** | `report_from_path` و `aggregate_intent_outcomes` در `bitpin/paper_intent_journal.py:231,272` بیرون از `tests/` هیچ فراخوان‌کننده ندارند و `scripts/` هیچ CLI intent ندارد | ردیف ۲۴ (نرخ پرشدن/رد محاسبه می‌شود ولی برای کاربر قابل دریافت نیست) |
-| **N101** | `IntentOutcomeJournal.append` (`bitpin/paper_intent_journal.py:168-184`) بین بررسی کش شناسه و نوشتن قفل ندارد؛ دو نویسنده با کش از پیش بارگذاری‌شده دو ردیف با یک `attempt_id` می‌نویسند و `read_intent_journal:223-225` کل فایل را برای همیشه رد می‌کند | ردیف ۲۴ (دوام شاهد ثبت‌شده) |
+| **N97** | `scripts/paper_fill_sim.py` آرگومان `--intents PATH` را اجباری می‌کند و ورودی باید دست‌نویس باشد؛ `bitpin/portfolio_replay.py:61 build_paper_buy_decisions` به `INTENT_FIELDS` (`bitpin/paper_fill_simulation.py:67`) تصویر نمی‌شود | ردیف ۳۹ («اتصال به paper runner واقعی کامل نیست») |
+| **N100** | `report_from_path` و `aggregate_intent_outcomes` در `bitpin/paper_intent_journal.py` بیرون از `tests/` هیچ فراخوان‌کننده ندارند و `scripts/` هیچ CLI intent ندارد | ردیف ۲۴ (نرخ پرشدن/رد محاسبه می‌شود ولی برای کاربر قابل دریافت نیست) |
+| **N101 — بسته شد** | `IntentOutcomeJournal.append` اکنون قفل انحصاری قابل‌حمل (`fcntl.flock` / `msvcrt.locking`) را پیش از بررسی شناسه می‌گیرد و تا پایان نوشتن نگه می‌دارد؛ کش شناسه‌ها با `(dev, inode, size, mtime)` اعتبارسنجی مجدد می‌شود. دو فرایند واقعی که هر دو از پیش بارگذاری کرده‌اند: `['appended', 'duplicate']`، یک ردیف روی دیسک، `attempted=1`. کران انتظار `--journal-lock-timeout` (۰٫۰۵..۶۰ ثانیه) است و قفل نویسندهٔ زنده هرگز گرفته نمی‌شود | ردیف ۲۴ (دوام شاهد ثبت‌شده) |
 
 ## موانع و ریسک‌های تأییدشده در baseline
 

@@ -24,7 +24,8 @@ from bitpin.paper_fill_simulation import (  # noqa: E402
 from bitpin.paper_intent_journal import (  # noqa: E402
     FIELDS, STAGE_SNAPSHOT, STATUS_REFUSED_NO_RECORDED_SNAPSHOT,
     STATUS_REFUSED_SNAPSHOT_UNUSABLE_RECORD, STATUS_REFUSED_SNAPSHOT_WITHOUT_LEVELS,
-    aggregate_intent_outcomes, read_intent_journal,
+    _exclusive_journal_lock, aggregate_intent_outcomes, lock_path,
+    read_intent_journal,
 )
 
 
@@ -938,6 +939,35 @@ class IntentJournalCliTests(_Base):
                           payload["intent_journal"]["write_errors"]],
                          ["refused_journal_open:FileNotFoundError"])
         self.assertIn("intent journal error", stderr)
+
+    def test_a_concurrent_writer_holding_the_journal_lock_fails_the_run_closed(self):
+        snapshots = self._write_jsonl("snap.jsonl", [_snapshot()])
+        intents = self._write_jsonl("intents.jsonl", [_intent()])
+        journal = os.path.join(self.dir, "journal.jsonl")
+        with _exclusive_journal_lock(journal, 5):
+            code, stdout, stderr = self._run([
+                "--snapshots", snapshots, "--intents", intents,
+                "--intent-journal", journal, "--journal-lock-timeout", "0.2"])
+        self.assertEqual(code, EXIT_INTENT_JOURNAL_FAILED)
+        block = json.loads(stdout)["intent_journal"]
+        self.assertEqual(block["status"], "write_failed")
+        self.assertEqual(block["error"], "refused_journal_lock_timeout:"
+                                         + lock_path(journal))
+        self.assertEqual((block["appended"], block["write_errors"]), (0, []))
+        self.assertIn("intent journal error", stderr)
+        self.assertFalse(os.path.exists(journal))
+
+    def test_a_journal_lock_timeout_outside_the_allowed_range_is_invalid_input(self):
+        snapshots = self._write_jsonl("snap.jsonl", [_snapshot()])
+        intents = self._write_jsonl("intents.jsonl", [_intent()])
+        for value in ("0", "0.01", "61", "-1"):
+            with self.subTest(value=value):
+                code, stdout, _ = self._run([
+                    "--snapshots", snapshots, "--intents", intents,
+                    "--intent-journal", os.path.join(self.dir, "journal.jsonl"),
+                    "--journal-lock-timeout", value])
+                self.assertEqual(code, EXIT_INVALID_INPUT)
+                self.assertEqual(json.loads(stdout)["status"], "invalid_input")
 
     def test_text_format_names_the_intent_journal_block(self):
         snapshots = self._write_jsonl("snap.jsonl", [_snapshot()])

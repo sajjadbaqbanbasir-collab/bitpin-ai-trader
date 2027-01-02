@@ -5,7 +5,7 @@ Usage: python scripts/paper_fill_sim.py --snapshots PATH --intents PATH
        [--ledger PATH] [--intent-journal PATH] [--latency-seconds 2]
        [--queue-ahead-ratio 0.5] [--max-snapshot-age-seconds 120]
        [--taker-fee-rate 0.0035] [--max-intents 200] [--format json|text]
-       [--as-of EPOCH]
+       [--journal-lock-timeout SECONDS] [--as-of EPOCH]
 
 The command is fully offline. It reads already-recorded public market snapshots
 (a JSONL of snapshot records, the JSON report printed by
@@ -77,6 +77,12 @@ journal identity of an attempt excludes ``recorded_at``, so re-running the same
 inputs reports ``duplicates`` and appends nothing: the attempted denominator does
 not inflate. The payload gains an ``intent_journal`` block only when the flag is
 supplied, so output without it is unchanged.
+
+``--journal-lock-timeout SECONDS`` bounds how long a run waits for the exclusive
+lock an append holds over its duplicate check and its write. When another process
+owns that lock, the journal step reports ``status="write_failed"`` naming
+``refused_journal_lock_timeout`` and the run exits ``4``; it never steals a live
+writer's lock and never deletes recorded rows.
 """
 import argparse
 import json
@@ -105,7 +111,8 @@ from bitpin.paper_intent_journal import (  # noqa: E402
     STATUS_REFUSED_NO_RECORDED_SNAPSHOT as STATUS_NO_RECORDED_SNAPSHOT,
     STATUS_REFUSED_SNAPSHOT_UNUSABLE_RECORD as STATUS_SNAPSHOT_UNUSABLE_RECORD,
     STATUS_REFUSED_SNAPSHOT_WITHOUT_LEVELS as STATUS_SNAPSHOT_WITHOUT_LEVELS,
-    IntentJournalError, IntentOutcomeJournal,
+    LOCK_TIMEOUT_SECONDS, IntentJournalError, IntentJournalLockError,
+    IntentOutcomeJournal,
 )
 
 SNAPSHOT_MISSING_LEVELS = "refused_snapshot_missing_levels"
@@ -141,6 +148,8 @@ UNUSABLE_RECORD_REASON = (
     "be priced and no level is invented"
 )
 MAX_INPUT_BYTES = 64 * 1024 * 1024
+MIN_JOURNAL_LOCK_TIMEOUT = 0.05
+MAX_JOURNAL_LOCK_TIMEOUT = 60.0
 EXIT_OK = 0
 EXIT_INVALID_INPUT = 2
 EXIT_LEDGER_FAILED = 3
@@ -565,14 +574,15 @@ def _intent_journal_record(result):
     }
 
 
-def _append_to_intent_journal(journal_path, results, write_errors):
+def _append_to_intent_journal(journal_path, results, write_errors,
+                              lock_timeout=LOCK_TIMEOUT_SECONDS):
     """Journal every evaluated result, fills and refusals alike.
 
     A gate refusal is counted as ``not_journalable``: the gate refuses before the
     symbol and decision time are validated, so journaling it would require
     inventing the identity the journal keys on.
     """
-    journal = IntentOutcomeJournal(journal_path)
+    journal = IntentOutcomeJournal(journal_path, lock_timeout=lock_timeout)
     # Refuse an unreadable journal once, before any row is attempted, rather
     # than appending to a file that could never be aggregated.
     journal.known_attempt_ids()
@@ -583,6 +593,10 @@ def _append_to_intent_journal(journal_path, results, write_errors):
             continue
         try:
             outcome = journal.append(_intent_journal_record(result))
+        except IntentJournalLockError:
+            # Another writer owns the journal, so every remaining row would wait
+            # out the same bound again. Fail the journal step as a whole instead.
+            raise
         except IntentJournalError as exc:
             write_errors.append({"symbol": result.get("symbol"),
                                  "error": str(exc)})
@@ -598,7 +612,8 @@ def _append_to_intent_journal(journal_path, results, write_errors):
 
 def build_payload(snapshots, snapshots_path, intents, intents_path, config,
                   ledger_path, journal_path=None, report_source=False,
-                  intent_journal_path=None):
+                  intent_journal_path=None,
+                  intent_journal_lock_timeout=LOCK_TIMEOUT_SECONDS):
     outcome = simulate_intents(
         snapshots, intents, config["latency_seconds"], config["queue_ahead_ratio"],
         config["max_snapshot_age_seconds"], config["taker_fee_rate"],
@@ -670,7 +685,8 @@ def build_payload(snapshots, snapshots_path, intents, intents_path, config,
         write_errors = []
         try:
             summary = _append_to_intent_journal(
-                intent_journal_path, outcome["results"], write_errors)
+                intent_journal_path, outcome["results"], write_errors,
+                lock_timeout=intent_journal_lock_timeout)
         except (IntentJournalError, ValueError) as exc:
             payload["intent_journal"] = {
                 "enabled": True, "status": "write_failed",
@@ -807,6 +823,10 @@ def main(argv=None):
     parser.add_argument("--intent-journal", default=None, metavar="PATH",
                         help="optional append-only JSONL journal of every simulated "
                              "intent outcome, fills and refusals alike")
+    parser.add_argument("--journal-lock-timeout", type=_finite_float,
+                        default=LOCK_TIMEOUT_SECONDS, metavar="SECONDS",
+                        help="bounded wait for a concurrent writer's intent-journal "
+                             "lock before the run fails closed (0.05..60)")
     parser.add_argument("--latency-seconds", type=_finite_float,
                         default=DEFAULT_LATENCY_SECONDS, metavar="SECONDS")
     parser.add_argument("--queue-ahead-ratio", type=_decimal_arg,
@@ -866,6 +886,13 @@ def main(argv=None):
             "execution_mode": "paper_only", "order_authorized": False,
         }, ensure_ascii=False, indent=2))
         return EXIT_INVALID_INPUT
+    if not MIN_JOURNAL_LOCK_TIMEOUT <= args.journal_lock_timeout <= MAX_JOURNAL_LOCK_TIMEOUT:
+        print(json.dumps({
+            "status": "invalid_input",
+            "error": "journal-lock-timeout is outside the allowed range",
+            "execution_mode": "paper_only", "order_authorized": False,
+        }, ensure_ascii=False, indent=2))
+        return EXIT_INVALID_INPUT
 
     try:
         if args.journal is not None:
@@ -886,6 +913,7 @@ def main(argv=None):
         snapshots, None if args.journal is not None else snapshots_path,
         intents, args.intents, config, args.ledger, journal_path=args.journal,
         report_source=report_source, intent_journal_path=args.intent_journal,
+        intent_journal_lock_timeout=args.journal_lock_timeout,
     )
     if args.format == "text":
         print(_render_text(payload))

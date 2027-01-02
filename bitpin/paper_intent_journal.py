@@ -4,6 +4,7 @@ This journal is research evidence only. It never places, cancels, or authorizes
 orders. Rates describe the recorded simulator outcomes and assumptions, not live
 market execution or profitability.
 """
+import contextlib
 import hashlib
 import json
 import os
@@ -22,6 +23,11 @@ SCHEMA_VERSION = 2
 READABLE_SCHEMA_VERSIONS = frozenset({1, SCHEMA_VERSION})
 MAX_RECORD_BYTES = 16384
 MAX_JOURNAL_BYTES = 64 * 1024 * 1024
+# Appends are serialized so the duplicate check cannot be interleaved by a second
+# writer. The wait is bounded so a wedged writer fails loudly instead of hanging.
+LOCK_SUFFIX = ".lock"
+LOCK_TIMEOUT_SECONDS = 10.0
+LOCK_POLL_SECONDS = 0.01
 FIELDS = frozenset({
     "schema_version", "attempt_id", "recorded_at", "symbol", "decision_at",
     "fill_attempt_at", "status", "refusal_stage", "execution_mode",
@@ -54,8 +60,82 @@ class IntentJournalError(ValueError):
     """A journal path or record was refused without partial aggregation."""
 
 
+class IntentJournalLockError(IntentJournalError):
+    """Another writer held the journal lock past the bounded wait."""
+
+
 def _canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+
+
+def lock_path(path):
+    """Return the advisory lock file guarding ``path``."""
+    return os.fspath(path) + LOCK_SUFFIX
+
+
+def _try_lock(fd):
+    if os.name == "nt":
+        import msvcrt
+        if os.fstat(fd).st_size == 0:
+            os.write(fd, b"0")
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _unlock(fd):
+    if os.name == "nt":
+        import msvcrt
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(fd, fcntl.LOCK_UN)
+
+
+@contextlib.contextmanager
+def _exclusive_journal_lock(path, timeout=LOCK_TIMEOUT_SECONDS):
+    """Serialize the duplicate check and the append across processes.
+
+    The advisory lock is taken before the id check and held across the write,
+    because those two steps are only safe together. The lock file is created once
+    and never unlinked: removing it would let two writers hold separate locks on
+    separate inodes and bring the race back. Because the lock belongs to the file
+    descriptor, a writer that dies releases it, so a lock file left behind by a
+    crashed writer is acquirable and needs no manual repair. If a live writer holds
+    the lock past ``timeout``, this refuses rather than stealing it; the remedy is
+    to wait for that writer, and at worst to remove only the lock file named in the
+    error, never the recorded journal rows.
+    """
+    path = lock_path(path)
+    flags = os.O_RDWR | os.O_CREAT
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    try:
+        fd = os.open(path, flags, 0o600)
+    except OSError as exc:
+        # Same refusal name as the journal open: the destination is unusable,
+        # and the caller already treats any refused_journal_* name as fatal.
+        raise IntentJournalError("refused_journal_open:" + type(exc).__name__)
+    try:
+        deadline = time.monotonic() + max(0.0, timeout)
+        while True:
+            try:
+                _try_lock(fd)
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise IntentJournalLockError("refused_journal_lock_timeout:" + path)
+                time.sleep(LOCK_POLL_SECONDS)
+            else:
+                break
+        try:
+            yield
+        finally:
+            _unlock(fd)
+    finally:
+        os.close(fd)
 
 
 def _safe_regular_file(path, create=False):
@@ -144,44 +224,61 @@ class IntentOutcomeJournal:
 
     Re-offering a logical attempt that is already on disk is idempotent: the
     second append reports ``duplicate`` and writes nothing, so a repeated run
-    leaves the attempted-intent denominator unchanged.
+    leaves the attempted-intent denominator unchanged. That idempotency holds
+    across processes because ``append`` holds an exclusive lock over both the
+    check and the write; ``IntentJournalLockError`` is raised instead of waiting
+    forever or stealing a live writer's lock.
     """
 
-    def __init__(self, path):
+    def __init__(self, path, lock_timeout=LOCK_TIMEOUT_SECONDS):
         self.path = os.fspath(path)
+        self.lock_path = lock_path(self.path)
+        self.lock_timeout = lock_timeout
         self._known_attempt_ids = None
+        self._cache_stat_key = None
+
+    def _journal_stat_key(self):
+        try:
+            info = os.lstat(self.path)
+        except OSError:
+            return None
+        return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
 
     def known_attempt_ids(self):
         """Load the ids already on disk so a re-append cannot double a row.
 
         An unreadable or unsafe existing journal raises instead of being
         appended to, because appending would make the file unaggregatable.
+        The cache is keyed on the journal's identity and size, so a row written by
+        another process invalidates it instead of staying invisible to this writer.
         """
-        if self._known_attempt_ids is None:
-            if os.path.exists(self.path):
-                self._known_attempt_ids = frozenset(
-                    row["attempt_id"] for row in read_intent_journal(self.path))
-            else:
-                self._known_attempt_ids = frozenset()
-        return self._known_attempt_ids
+        key = self._journal_stat_key()
+        if self._known_attempt_ids is not None and key == self._cache_stat_key:
+            return self._known_attempt_ids
+        ids = (frozenset(row["attempt_id"] for row in read_intent_journal(self.path))
+               if key is not None else frozenset())
+        self._known_attempt_ids, self._cache_stat_key = ids, key
+        return ids
 
     def append(self, result, recorded_at=None):
         """Append one result; return its attempt id and whether it was written."""
         row = _validate_result(result, time.time() if recorded_at is None else recorded_at)
-        known = self.known_attempt_ids()
         outcome = {"attempt_id": row["attempt_id"], "recorded_at": row["recorded_at"]}
-        if row["attempt_id"] in known:
-            return dict(outcome, status="duplicate")
-        fd = _safe_regular_file(self.path, create=True)
-        try:
-            with os.fdopen(fd, "ab", closefd=True) as handle:
-                handle.write((_canonical(row) + "\n").encode("utf-8"))
-                handle.flush()
-                os.fsync(handle.fileno())
-        except OSError as exc:
-            raise IntentJournalError("refused_journal_write:" + type(exc).__name__)
-        self._known_attempt_ids = known | {row["attempt_id"]}
-        return dict(outcome, status="appended")
+        with _exclusive_journal_lock(self.path, self.lock_timeout):
+            known = self.known_attempt_ids()
+            if row["attempt_id"] in known:
+                return dict(outcome, status="duplicate")
+            fd = _safe_regular_file(self.path, create=True)
+            try:
+                with os.fdopen(fd, "ab", closefd=True) as handle:
+                    handle.write((_canonical(row) + "\n").encode("utf-8"))
+                    handle.flush()
+                    os.fsync(handle.fileno())
+            except OSError as exc:
+                raise IntentJournalError("refused_journal_write:" + type(exc).__name__)
+            self._known_attempt_ids = known | {row["attempt_id"]}
+            self._cache_stat_key = self._journal_stat_key()
+            return dict(outcome, status="appended")
 
 
 def read_intent_journal(path):
