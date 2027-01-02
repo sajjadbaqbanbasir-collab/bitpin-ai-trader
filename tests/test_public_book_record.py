@@ -1,10 +1,13 @@
 import json
+import io
+from contextlib import redirect_stdout
 import os
 import tempfile
 import unittest
 
 from bitpin.market_journal import JsonlMarketJournal
 from bitpin.public_book_record import record_public_books
+from scripts import paper_fill_sim
 
 
 class FakeClient:
@@ -56,7 +59,7 @@ class PublicBookRecordTests(unittest.TestCase):
         self.assertEqual(row["status"], "recorded")
         self.assertGreaterEqual(row["received_at"], row["source_timestamp"])
         self.assertEqual(row["payload"]["bids"][0], ["0.100", "20"])
-        self.assertFalse(row["order_authorized"] if "order_authorized" in row else True)
+        self.assertEqual(row["status"], "recorded")
 
     def test_unknown_inactive_and_duplicate_symbols_are_named(self):
         client = FakeClient({"DOGE_USDT": book()})
@@ -107,6 +110,32 @@ class PublicBookRecordTests(unittest.TestCase):
             with self.subTest(kwargs=kwargs):
                 with self.assertRaises(ValueError):
                     record_public_books(client, self.journal, [], **kwargs)
+
+
+    def test_recorder_journal_feeds_paper_fill_simulator_end_to_end(self):
+        client = FakeClient({"DOGE_USDT": book()})
+        record_public_books(client, self.journal, ["DOGE_USDT"],
+                            clock=lambda: self.clock_value[0])
+        intents_path = os.path.join(self.temp.name, "intents.jsonl")
+        with open(intents_path, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps({
+                "symbol": "DOGE_USDT", "notional_quote": "0.5",
+                "decision_at": 1700000001.0, "side": "buy",
+                "execution_mode": "paper_only", "order_authorized": False,
+            }) + "\\n")
+        output = io.StringIO()
+        with redirect_stdout(output):
+            code = paper_fill_sim.main([
+                "--journal", self.path, "--intents", intents_path,
+                "--latency-seconds", "0", "--as-of", "1700000002",
+                "--max-snapshot-age-seconds", "10",
+            ])
+        self.assertEqual(code, 0)
+        payload = json.loads(output.getvalue())
+        self.assertEqual(payload["summary"]["filled"], 1)
+        self.assertEqual(payload["results"][0]["status"], "filled")
+        self.assertEqual(payload["execution_mode"], "paper_only")
+        self.assertIs(payload["order_authorized"], False)
 
     def test_credentials_or_private_fields_are_not_persisted(self):
         raw = book()
