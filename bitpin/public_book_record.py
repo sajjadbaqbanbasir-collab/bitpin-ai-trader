@@ -8,7 +8,7 @@ import re
 import time
 from decimal import Decimal, InvalidOperation
 
-from .market_journal import JournalError, make_journal_sink
+from .market_journal import make_journal_sink
 
 _SYMBOL = re.compile(r"^[A-Z0-9]{2,20}_(?:IRT|USDT)$")
 
@@ -68,7 +68,9 @@ def _book_payload(raw, symbol, depth_levels, now):
         if key in raw:
             source_time = _stamp(raw[key])
             break
-    if source_time is not None and source_time > now:
+    if source_time is None:
+        raise PublicBookRecordError("missing_source_timestamp")
+    if source_time > now:
         raise PublicBookRecordError("future_source_timestamp")
     payload = {
         "symbol": symbol,

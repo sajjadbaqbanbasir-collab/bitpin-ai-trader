@@ -95,6 +95,14 @@ class PublicBookRecordTests(unittest.TestCase):
                          ["future_source_timestamp", "crossed_or_locked_book"])
         self.assertFalse(os.path.exists(self.path))
 
+    def test_missing_source_timestamp_is_refused_not_fabricated(self):
+        client = FakeClient({"DOGE_USDT": {
+            "bids": [["0.1", "2"]], "asks": [["0.11", "2"]]}})
+        result = record_public_books(client, self.journal, ["DOGE_USDT"],
+                                     clock=lambda: self.clock_value[0])
+        self.assertEqual(result["refusals"][0]["status"], "missing_source_timestamp")
+        self.assertFalse(os.path.exists(self.path))
+
     def test_fetch_exception_is_isolated(self):
         client = FakeClient({"DOGE_USDT": RuntimeError("offline"), "BTC_IRT": book()})
         result = record_public_books(
