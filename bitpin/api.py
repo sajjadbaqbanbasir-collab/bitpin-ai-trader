@@ -61,10 +61,14 @@ AUTH_PATH = "/api/v1/usr/authenticate/"
 REFRESH_PATH = "/api/v1/usr/refresh_token/"
 ORDERS_PATH = "/api/v1/odr/orders/"
 
+# Fixed fail-closed product boundary: public-data research and PaperBroker only.
+LIVE_ORDER_EXECUTION_ENABLED = False
+
 _SYM = r"[A-Z0-9]+_[A-Z0-9]+"
 _ALLOWED = [
     ("GET", re.compile(r"^/api/v1/mkt/markets/$")),
     ("GET", re.compile(r"^/api/v1/mkt/tickers/$")),
+    ("GET", re.compile(r"^/api/v1/mkt/candles/$")),
     ("GET", re.compile(r"^/api/v1/mkt/commissions/$")),
     ("GET", re.compile(r"^/api/v1/mth/orderbook/%s/$" % _SYM)),
     ("GET", re.compile(r"^/api/v1/mth/matches/%s/$" % _SYM)),
@@ -164,9 +168,31 @@ def mask(secret):
     return "<set>" if secret else "<not set>"
 
 
+FINGERPRINT_SALT = b"bitpin-ai-trader/token-cache-fingerprint/v2"
+FINGERPRINT_ITERATIONS = 210_000     # explicit PBKDF2-HMAC-SHA256 work factor
+FINGERPRINT_HEX_LEN = 32             # 16-byte digest, lowercase hex
+
+
 def key_fingerprint(api_key):
-    """Short one-way fingerprint so cached tokens are not reused with different keys."""
-    return hashlib.sha256(("bitpin-bot:" + (api_key or "")).encode("utf-8")).hexdigest()[:16]
+    """Short one-way fingerprint so cached tokens are not reused with different keys.
+
+    PBKDF2-HMAC-SHA256 with a fixed, documented domain-separation salt and work factor:
+    the API key never passes through a bare fast hash. Deterministic across processes and
+    restarts, distinct per key, fixed length, and never reversible to the key.
+
+    The salt is not per-user: the input is a high-entropy API key and the output is a local
+    cache identity, never a password verifier. Changing this scheme invalidates the cached
+    token (`bitpin_token.json`) and any live state-dir account binding once; both then
+    re-authenticate / re-bind rather than reuse a stale identity.
+    """
+    digest = hashlib.pbkdf2_hmac(
+        "sha256",
+        (api_key or "").encode("utf-8"),
+        FINGERPRINT_SALT,
+        FINGERPRINT_ITERATIONS,
+        dklen=16,
+    )
+    return digest.hex()
 
 
 def jwt_claims(token):
@@ -546,6 +572,8 @@ class BitpinClient:
 
     def _send(self, method, path, params=None, body=None, token=None):
         self._check_allowed(method, path)
+        if method in ("POST", "DELETE") and path.startswith(ORDERS_PATH) and not LIVE_ORDER_EXECUTION_ENABLED:
+            raise BitpinError("live order placement and cancellation are disabled; use PaperBroker")
         url = self.base_url + path
         if params:
             url += "?" + urllib.parse.urlencode([(k, v) for k, v in params.items() if v is not None])
@@ -656,6 +684,25 @@ class BitpinClient:
     def tickers(self):
         return self._get_list("/api/v1/mkt/tickers/")
 
+    def candles(self, symbol, timeframe="1h", limit=120):
+        """Public OHLCV candles; timeframe and count are strictly bounded."""
+        symbol = _sym(symbol)
+        if timeframe not in ("1m", "5m", "15m", "30m", "1h", "3h", "4h", "6h", "1d", "1w", "1M"):
+            raise ValueError("unsupported candle timeframe")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+            raise ValueError("candle limit must be an integer from 1 to 500")
+        seconds = {"1m": 60, "5m": 300, "15m": 900, "30m": 1800,
+                   "1h": 3600, "3h": 10800, "4h": 14400, "6h": 21600,
+                   "1d": 86400, "1w": 604800, "1M": 2592000}[timeframe]
+        end = int(self._clock())
+        params = {"symbol": symbol, "res": timeframe,
+                  "from": end - limit * seconds, "to": end}
+        rows = self._call("GET", "/api/v1/mkt/candles/", params)
+        if not isinstance(rows, list):
+            raise BitpinAPIError(200, "bad_response", rows,
+                                 "unexpected candle response from Bitpin")
+        return rows[-limit:]
+
     def commissions(self):
         return self._get_list("/api/v1/mkt/commissions/")
 
@@ -703,6 +750,8 @@ class BitpinClient:
         order asynchronously, and it may still fill in between), False if the order no longer
         exists (HTTP 404). Any other error (e.g. 406 'not allowed' for an order that just closed)
         is raised."""
+        if not LIVE_ORDER_EXECUTION_ENABLED:
+            raise BitpinError("live order cancellation is disabled; use PaperBroker")
         try:
             self._call("DELETE", "%s%s/" % (ORDERS_PATH, _oid(order_id)), auth=True)
             return True
@@ -721,6 +770,8 @@ class BitpinClient:
         base_amount). Never re-POSTs after an ambiguous failure: looks the order up by `identifier`
         instead and raises OrderStatusUnknown if it cannot be found. (stop_limit / oco are not
         supported on purpose.)"""
+        if not LIVE_ORDER_EXECUTION_ENABLED:
+            raise BitpinError("live order placement is disabled; use PaperBroker")
         if side not in ("buy", "sell"):
             raise ValueError("side must be buy or sell")
         if type not in ("market", "limit"):

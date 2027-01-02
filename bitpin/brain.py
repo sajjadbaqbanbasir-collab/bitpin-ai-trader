@@ -920,7 +920,7 @@ def _floor8(x):
 
 
 _URL_RE = re.compile(r"(?i)\b(?:https?://|www\.|t\.me/|telegram\.me/)\S+")
-_BIDI_CONTROLS = set("‪‫‬‭‮⁦⁧⁨⁩‎‏؜")
+_BIDI_CONTROLS = set("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\u200e\u200f\u061c")
 
 
 def sanitize_report_fa(value, limit=REPORT_FA_MAX):

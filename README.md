@@ -2,6 +2,9 @@
 
 **English** · [فارسی](README_FA.md)
 
+> [!IMPORTANT]
+> **Scope of this development branch:** this README also documents the upstream/legacy live-trading product. Those live installation, credential, confirmation, and service commands are **not instructions for this paper-first branch**. The authorized development scope here is public read-only market research and paper-only simulation. Do not configure exchange credentials or run the live commands below from this branch. The presence of legacy live components in the repository is not evidence that they are disabled globally.
+
 An autonomous trading bot for [Bitpin](https://bitpin.ir), the Iranian crypto exchange. A large language model
 decides what the account holds: **Kimi K3** by Moonshot AI by default, or any model on **OpenRouter** or another
 OpenAI-compatible API. The code supplies the market data, enforces hard limits and executes the orders. Every

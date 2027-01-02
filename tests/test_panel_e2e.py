@@ -23,7 +23,7 @@ from bitpin.panel_auth import hash_password  # noqa: E402
 from bitpin.panel_web import HelperClient, PanelApp  # noqa: E402
 
 HAVE_UNIX = hasattr(socket, "AF_UNIX") and os.name == "posix"
-KEY = "sk-e2e-secret-key-0123456789abcdef"
+KEY = "sk-e2e-secret-key-0123456789abcdef"  # gitleaks:allow -- synthetic test fixture; no production credential
 PW = "Correct-Horse-9-Battery"
 
 
@@ -170,7 +170,7 @@ class TestPanelEndToEnd(unittest.TestCase):
     def test_a_key_is_write_only_and_the_bitpin_url_stays(self):
         r = self.c.post("/models/key", {"name": "OPENROUTER_API_KEY", "value": "sk-or-v1-e2e-0123456789"})
         self.assertIn(r.status, (200, 303))
-        self.assertIn("OPENROUTER_API_KEY=sk-or-v1-e2e-0123456789\n", self.read("etc", "bitpin-bot.env"))
+        self.assertIn("OPENROUTER_API_KEY=sk-or-v1-e2e-0123456789\n", self.read("etc", "bitpin-bot.env"))  # gitleaks:allow -- synthetic test fixture; no production credential
         for page in ("/", "/models", "/security", "/settings"):
             text = self.c.get(page).text
             self.assertNotIn("sk-or-v1-e2e-0123456789", text, page)

@@ -29,7 +29,7 @@ from bitpin.runner import plan_orders  # noqa: E402
 logging.getLogger("bitpin").addHandler(logging.NullHandler())
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-KEY = "sk-TESTKEY1234567890abcdef"
+KEY = "sk-TESTKEY1234567890abcdef"  # gitleaks:allow -- synthetic test fixture; no production credential
 T0 = 1790074800.0
 ALLOWED = ["USDT_IRT", "BTC_IRT", "ETH_IRT", "SOL_IRT", "XRP_IRT"]
 BAL = RISK_PROFILES["balanced"]
@@ -597,7 +597,7 @@ class TestSecrets(BrainBase):
         self.assertTrue(d.valid, d.error)
         headers, body = sent[0]
         self.assertEqual(headers["Authorization"], "Bearer " + KEY)
-        for secret in (KEY, "sk-BITPINSECRETKEY123456", jwt, "abcdefghijklmnop"):
+        for secret in (KEY, "sk-BITPINSECRETKEY123456", jwt, "abcdefghijklmnop"):  # gitleaks:allow -- synthetic test fixture; no production credential
             self.assertNotIn(secret, body)
         self.assertNotIn(KEY, d.raw)
         self.assertNotIn(KEY, d.reasoning)
@@ -1430,7 +1430,7 @@ class TestServerCheck(unittest.TestCase):
             r = cs.Resp()
             if any(url.startswith(u) for u in cs.IP_ECHO):
                 r.status, r.body = 200, ip.encode("ascii")
-            elif "ipinfo.io" in url or "country.is" in url:
+            elif url.startswith(("https://ipinfo.io/", "https://country.is/")):
                 r.status, r.body = 200, (country or "").encode("ascii")
             else:
                 r.status, r.body = 500, b""
@@ -1449,7 +1449,7 @@ class TestServerCheck(unittest.TestCase):
         self.assertIn("public IPv4: 203.0.113.45", out)
         self.assertIn("whitelist", out)
         self.assertEqual(rep.failed, [])
-        self.assertTrue(any("country.is" in u or "ipinfo.io" in u for u, _ in seen), seen)
+        self.assertTrue(any(u.startswith(("https://country.is/", "https://ipinfo.io/")) for u, _ in seen), seen)
         self.assertEqual([p for _, p in seen], [None] * len(seen), seen)   # every request DIRECT
         # a country outside Iran is a warning, not a crash
         self.cs.request, _ = self.ip_transport(country="DE")

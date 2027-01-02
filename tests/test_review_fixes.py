@@ -219,7 +219,7 @@ class TestTotpStep(unittest.TestCase):
             self.assertEqual(pw.PanelApp(cfg, helper=None)._totp_last, 1234)          # a restart remembers it
             pw.PanelApp(cfg, helper=None)._remember_step(self.SECRET, 1200)           # never backwards
             self.assertEqual(pw.PanelApp(cfg, helper=None)._totp_last, 1234)
-            self.assertIsNone(pw.PanelApp(dict(cfg, totp_secret="KRSXG5CTMVRXEZLUKRSXG5CTMVRXEZLU"),
+            self.assertIsNone(pw.PanelApp(dict(cfg, totp_secret="KRSXG5CTMVRXEZLUKRSXG5CTMVRXEZLU"),  # gitleaks:allow -- synthetic test fixture; no production credential
                                           helper=None)._totp_last)                   # another secret starts over
             if os.name == "posix":
                 self.assertEqual(os.stat(app._totp_path).st_mode & 0o777, 0o600)

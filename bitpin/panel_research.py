@@ -8,21 +8,85 @@ import html
 import json
 import math
 import os
+import re
 import stat
 from datetime import datetime, timezone
 
+from .forecast_governance_snapshot import (
+    GovernanceSnapshotError,
+    validate_governance_document,
+)
 from .panel_i18n import Text, tr
 from .personal_wallets import WALLETS
+from .research_snapshot import COMPLETED_REPORT_STATUSES
+from .research_snapshot import SUPPORTED_SCHEMA_VERSIONS as RESEARCH_SNAPSHOT_SCHEMA_VERSIONS
 
 MAX_BYTES = 2 * 1024 * 1024
+RESEARCH_SNAPSHOT_MAX_AGE = 12 * 3600
+GOVERNANCE_SNAPSHOT_MAX_AGE = 12 * 3600
+MAX_GOVERNANCE_DELTAS_SHOWN = 4
+MAX_RESEARCH_CANDIDATES_SHOWN = 20
+MAX_RESEARCH_SHORTLIST_SHOWN = 10
+MAX_RESEARCH_REASONS_SHOWN = 8
+MAX_REASON_HISTOGRAM_SHOWN = 16
+MAX_NEWS_FEEDS_SHOWN = 8
+MAX_COST_FLOOR_ROWS_SHOWN = 10
+_MAX_SYMBOL = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,39}$')
+_IDENTIFIER = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.:+/@-]{0,79}$')
+_REASON = re.compile(r'^[a-z][a-z0-9_]{0,63}$')
+_CONTROL = re.compile(r'[\x00-\x1f\x7f]')
 PUBLIC_PATHS = {
     'flow': '/var/lib/bitpin-flow-public/snapshot.json',
     'defi': '/var/lib/bitpin-defi-shadow/defi-daily.json',
     'whale': '/var/lib/bitpin-whale-shadow/whale-shadow.json',
     'personal_whale': '/var/lib/bitpin-personal-whale-shadow/personal-whale-shadow.json',
     'strategy': '/var/lib/bitpin-strategy-shadow/strategy-shadow.json',
+    'memecoin_research': '/var/lib/bitpin-memecoin-research/research.json',
+    'forecast_governance': '/var/lib/bitpin-forecast-governance/governance.json',
 }
 LIVE_STATUS_PATH = '/var/lib/bitpin-bot/live-evidence-status.json'
+PAPER_REPLAY_REPORT_PATH = '/var/lib/bitpin-bot/paper-portfolio-replay-report.json'
+SUPPORTED_SCHEMA_TEXT = ', '.join(str(version) for version in sorted(RESEARCH_SNAPSHOT_SCHEMA_VERSIONS))
+
+
+def _paper_replay(path):
+    """Accept only the versioned, explicitly paper-only portfolio report."""
+    doc, status = _read(path)
+    if status != 'ok':
+        return {'status': status}
+    if (doc.get('schema_version') != 1 or doc.get('status') != 'completed' or
+            doc.get('execution_mode') != 'paper_only' or doc.get('order_authorized') is not False or
+            doc.get('quote_asset') not in ('IRT', 'USDT')):
+        return {'status': 'invalid'}
+    required = ('initial_cash', 'final_equity', 'total_return', 'total_pnl',
+                'realized_pnl', 'unrealized_pnl', 'fees_paid', 'turnover_quote',
+                'max_drawdown', 'current_drawdown_pct')
+    optional = ('win_rate', 'cash_pct_of_equity', 'invested_pct_of_equity',
+                'max_symbol_exposure_pct', 'exposure_hhi')
+    clean = {key: _num(doc.get(key)) for key in required + optional}
+    if any(clean[key] is None for key in ('initial_cash', 'final_equity', 'total_return', 'total_pnl')):
+        return {'status': 'invalid'}
+    if clean['initial_cash'] <= 0 or clean['final_equity'] < 0 or clean['turnover_quote'] is not None and clean['turnover_quote'] < 0:
+        return {'status': 'invalid'}
+    bounded_ratios = ('max_drawdown', 'current_drawdown_pct', 'win_rate',
+                      'cash_pct_of_equity', 'invested_pct_of_equity',
+                      'max_symbol_exposure_pct', 'exposure_hhi')
+    if any(clean[key] is not None and (clean[key] < 0 or clean[key] > 1)
+           for key in bounded_ratios):
+        return {'status': 'invalid'}
+    rows = doc.get('symbol_rows', [])
+    if not isinstance(rows, list) or len(rows) > 100:
+        return {'status': 'invalid'}
+    clean_rows = []
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get('symbol'), str) or not row['symbol'] or len(row['symbol']) > 40:
+            return {'status': 'invalid'}
+        clean_rows.append({'symbol': row['symbol'], 'total_pnl': _num(row.get('total_pnl')),
+                           'pnl_status': row.get('pnl_status') if row.get('pnl_status') in ('complete', 'partial') else 'partial',
+                           'fill_count': _int(row.get('fill_count'))})
+    clean.update({'status': 'ok', 'quote_asset': doc['quote_asset'], 'symbol_rows': clean_rows,
+                  'sell_fill_count': _int(doc.get('sell_fill_count')), 'rejected_decision_count': _int(doc.get('rejected_decision_count'))})
+    return clean
 CAPS = {'technical': .50, 'flow': .20, 'macro': .15, 'whale': .05, 'news': .10}
 BTC_ADDRESSES = ('1Kr6QSydW9bFQG1mXiPNNu6WpJGmUa9i1g', '3JZq4atUahhuA9rLhXLMhhTo133J9rF97j',
                  'bc1qgdjqv0av3q56jvd82tkdjpy7gdp9ut8tlqmgrpmv24sq90ecnvqqjwvw97')
@@ -32,6 +96,8 @@ NAMES = {
     'whale': Text('آدرس‌های امانی بیت‌کوین', 'BTC custody addresses'),
     'personal_whale': Text('آدرس‌های اتریوم منتسب به افراد', 'Publicly attributed ETH addresses'),
     'strategy': Text('آرشیو شواهد', 'Evidence archive'),
+    'memecoin_research': Text('اسنپ‌شات پژوهش میم‌کوین', 'Memecoin research snapshot'),
+    'forecast_governance': Text('حاکمیت پیش‌بینی (پژوهش)', 'Forecast governance (research)'),
     'technical': Text('قیمت و روند', 'Price and trend'),
     'macro': Text('شرایط کلان و دیفای', 'Macro and DeFi conditions'),
     'news': Text('اخبار', 'News'),
@@ -50,7 +116,42 @@ STATES = {
     'partial': Text('پوشش ناقص', 'Partial coverage'), 'error': Text('خطای منبع', 'Source error'),
     'disagreement': Text('عدم توافق منابع', 'Provider disagreement'),
     'collecting': Text('در حال دریافت', 'Collecting'), 'cooldown': Text('انتظار برای منبع', 'Provider cooldown'),
+    'accepted': Text('پذیرفته‌شدهٔ پژوهشی، نه مجوز', 'Accepted research evidence, not an authorization'),
+    'recorded': Text('ثبت‌شده', 'Recorded'),
     'unknown': Text('نامشخص', 'Unknown'),
+}
+GOVERNANCE_COMPARISON = {
+    'compared': Text('مقایسه‌شده', 'Compared'),
+    'insufficient_sample': Text('نمونهٔ ناکافی', 'Insufficient sample'),
+}
+GOVERNANCE_REASONS = {
+    'both_windows_meet_minimum': Text('هر دو پنجره حداقل نمونه را دارند',
+                                      'Both windows meet the minimum sample'),
+    'one_or_both_windows_below_minimum': Text('یک یا هر دو پنجره زیر حداقل نمونه‌اند',
+                                              'One or both windows are below the minimum sample'),
+    'calibration_never_authorizes_promotion': Text('کالیبراسیون هرگز مجوز ارتقا نمی‌دهد',
+                                                   'Calibration never authorizes promotion'),
+    'missing_or_insufficient_calibration_evidence': Text('شواهد کالیبراسیون غایب یا ناکافی است',
+                                                         'Calibration evidence is missing or insufficient'),
+    'invalid_summary': Text('خلاصهٔ نامعتبر', 'Invalid summary'),
+}
+GOVERNANCE_VERDICTS = {
+    'descriptive_evidence_only': Text('فقط شواهد توصیفی', 'Descriptive evidence only'),
+    'insufficient_sample': Text('نمونهٔ ناکافی', 'Insufficient sample'),
+}
+GOVERNANCE_GATES = {
+    'not_promoted': Text('ارتقا داده نشد', 'Not promoted'),
+    'insufficient_evidence': Text('شواهد ناکافی', 'Insufficient evidence'),
+}
+GOVERNANCE_METRICS = {
+    'coverage': Text('پوشش', 'Coverage'),
+    'hit_rate': Text('نرخ برد', 'Hit rate'),
+    'median_forward_return': Text('میانهٔ بازده آینده', 'Median forward return'),
+    'rank_statistic': Text('آمار رتبه', 'Rank statistic'),
+}
+GOVERNANCE_WINDOWS = {
+    'earlier': Text('پنجرهٔ زودتر', 'Earlier window'),
+    'later': Text('پنجرهٔ بعدتر', 'Later window'),
 }
 
 
@@ -193,14 +294,272 @@ def _evaluation(doc):
     return result
 
 
+def _safe_token(value, pattern):
+    return value if isinstance(value, str) and pattern.match(value) else None
+
+
+def _safe_text(value, limit=100):
+    text = _text(value, limit)
+    return '' if _CONTROL.search(text) else text
+
+
+def _snapshot_universe(value):
+    value = _obj(value)
+    universe = {key: _int(value.get(key)) for key in (
+        'active_symbol_count', 'catalogue_symbol_count', 'scanned_symbol_count',
+        'unscanned_symbol_count', 'screened_count', 'eligible_for_paper_count',
+        'rejected_count', 'error_count')}
+    universe['scan_coverage_pct'] = _num(value.get('scan_coverage_pct'))
+    return universe
+
+
+def _snapshot_candidates(value):
+    rows = value if isinstance(value, list) else []
+    projected, skipped = [], 0
+    for row in rows:
+        if not isinstance(row, dict) or _safe_token(row.get('symbol'), _MAX_SYMBOL) is None:
+            skipped += 1
+            continue
+        raw_reasons = row.get('rejection_reasons')
+        reasons = []
+        if isinstance(raw_reasons, list):
+            reasons = [reason for reason in (_safe_token(item, _REASON) for item in raw_reasons)
+                       if reason is not None][:MAX_RESEARCH_REASONS_SHOWN]
+        projected.append({'symbol': row['symbol'],
+                          'screening_status': _safe_text(row.get('screening_status'), 64),
+                          'eligible_for_paper': row.get('eligible_for_paper') is True,
+                          'screening_score': _int(row.get('screening_score')),
+                          'research_priority_rank': _int(row.get('research_priority_rank'), True),
+                          'rejection_reasons': reasons})
+    return projected, skipped
+
+
+def _snapshot_shortlist(value):
+    rows = value if isinstance(value, list) else []
+    projected, skipped = [], 0
+    for row in rows:
+        if not isinstance(row, dict) or _safe_token(row.get('symbol'), _MAX_SYMBOL) is None:
+            skipped += 1
+            continue
+        projected.append({'symbol': row['symbol'],
+                          'research_priority_rank': _int(row.get('research_priority_rank'), True),
+                          'technical_score': _num(row.get('technical_score')),
+                          'data_coverage_pct': _num(row.get('data_coverage_pct')),
+                          'paper_eligible': row.get('paper_eligible') is True})
+    return projected, skipped
+
+
+def _snapshot_reason_counts(value):
+    rows = []
+    for key, count in _obj(value).items():
+        reason, number = _safe_token(key, _REASON), _int(count)
+        if reason is not None and number is not None:
+            rows.append((reason, number))
+    rows.sort(key=lambda item: (-item[1], item[0]))
+    return dict(rows[:MAX_REASON_HISTOGRAM_SHOWN]), len(rows) > MAX_REASON_HISTOGRAM_SHOWN
+
+
+def _snapshot_journal(value):
+    value = _obj(value)
+    if not value or value.get('execution_mode') != 'paper_only' or value.get('order_authorized') is not False:
+        return None
+    return {'status': _safe_text(value.get('status'), 64),
+            'run_id': _safe_token(value.get('run_id'), _IDENTIFIER) or '',
+            'horizon_seconds': _int(value.get('horizon_seconds')),
+            'issued_count': _int(value.get('issued_count')),
+            'not_issued_count': _int(value.get('not_issued_count')),
+            'appended_count': _int(value.get('appended_count')),
+            'duplicate_count': _int(value.get('duplicate_count')),
+            'write_error_count': _int(value.get('write_error_count'))}
+
+
+def _snapshot_technical_scoring(value):
+    """Project the report-level scoring identity; the id is producer-reported.
+
+    Nothing here recomputes the weight hash: the panel can only show what the
+    producer declared, so it never claims independent verification.
+    """
+    value = _obj(value)
+    weight_set_id = _safe_token(value.get('weight_set_id'), _IDENTIFIER)
+    version = _int(value.get('weight_schema_version'))
+    if weight_set_id is None and version is None:
+        return None
+    return {'weight_set_id': weight_set_id or '',
+            'weight_schema_version': version,
+            'consistent': weight_set_id is not None and version is not None and
+                          value.get('consistent') is True,
+            'reporting_row_count': _int(value.get('reporting_row_count'))}
+
+
+def _has_news_evidence(value, feeds):
+    """An all-empty producer block says nothing was recorded, not that nothing happened."""
+    if feeds or _safe_text(value.get('status'), 64):
+        return True
+    return any(_int(value.get(key)) for key in ('headline_count', 'source_count',
+                                                'feeds_tried', 'feeds_ok', 'feeds_failed'))
+
+
+def _snapshot_news(value):
+    """Project the report's news block; absent stays not-recorded, never zero."""
+    value = _obj(value)
+    if not value:
+        return None
+    feeds = []
+    rows = value.get('feeds')
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict):
+            continue
+        site = _safe_token(row.get('site'), _IDENTIFIER)
+        if site is None:
+            continue
+        feeds.append({'site': site,
+                      'ok': row.get('ok') is True,
+                      'status': _int(row.get('status')),
+                      'entry_count': _int(row.get('entry_count')),
+                      'route': _safe_text(row.get('route'), 16)})
+        if len(feeds) >= MAX_NEWS_FEEDS_SHOWN:
+            break
+    return {'status': _safe_text(value.get('status'), 64),
+            'headline_count': _int(value.get('headline_count')),
+            'source_count': _int(value.get('source_count')),
+            'feeds_tried': _int(value.get('feeds_tried')),
+            'feeds_ok': _int(value.get('feeds_ok')),
+            'feeds_failed': _int(value.get('feeds_failed')),
+            'feeds': feeds} if (_has_news_evidence(value, feeds)) else None
+
+
+def _snapshot_cost_floor(value):
+    """Project the modelled cost floor; it is a research estimate, not an order."""
+    value = _obj(value)
+    if (not value or value.get('execution_mode') != 'paper_only' or
+            value.get('order_authorized') is not False):
+        return None
+    rows = []
+    raw = value.get('candidates')
+    for row in raw if isinstance(raw, list) else []:
+        if not isinstance(row, dict) or _safe_token(row.get('symbol'), _MAX_SYMBOL) is None:
+            continue
+        rows.append({'symbol': row['symbol'],
+                     'status': _safe_text(row.get('status'), 40),
+                     'reason': _safe_text(row.get('reason'), 120),
+                     'model_version': _safe_text(row.get('model_version'), 32),
+                     'total_round_trip_cost_bps': _num(row.get('total_round_trip_cost_bps'))})
+        if len(rows) >= MAX_COST_FLOOR_ROWS_SHOWN:
+            break
+    status_counts, counts_truncated = _snapshot_reason_counts(value.get('status_counts'))
+    return {'configured_notional_quote': _num(value.get('configured_notional_quote')),
+            'configured_depth_levels': _int(value.get('configured_depth_levels')),
+            'model_version': _safe_text(value.get('model_version'), 32),
+            'status_counts': status_counts,
+            'status_counts_truncated': counts_truncated,
+            'candidates': rows}
+
+
+def _research_snapshot(doc, read_status, now):
+    """Validate a stored research snapshot and project it through an allowlist.
+
+    Acceptance is fail-closed. A missing file stays ``missing`` and is never
+    rendered as "no candidates"; an accepted snapshot is never rendered green
+    and never authorizes an order.
+    """
+    snapshot = {'status': 'invalid', 'generated_at': _num(doc.get('generated_at')),
+                'universe': {}, 'candidates': [], 'shortlist': [],
+                'candidates_truncated': False, 'shortlist_truncated': False,
+                'skipped_candidate_count': 0, 'skipped_shortlist_count': 0,
+                'rejection_reason_counts': {}, 'reasons_truncated': False,
+                'technical_scoring': None, 'forecast_journal': None,
+                'news': None, 'execution_cost_floor': None}
+    if read_status != 'ok':
+        snapshot['status'] = read_status
+        return snapshot
+    if (_int(doc.get('schema_version')) not in RESEARCH_SNAPSHOT_SCHEMA_VERSIONS or
+            doc.get('execution_mode') != 'paper_only' or
+            doc.get('order_authorized') is not False or
+            not isinstance(doc.get('status'), str) or
+            doc.get('status') not in COMPLETED_REPORT_STATUSES):
+        return snapshot
+    if not _fresh(snapshot['generated_at'], now, RESEARCH_SNAPSHOT_MAX_AGE):
+        snapshot['status'] = 'stale'
+        return snapshot
+    candidates, skipped_candidates = _snapshot_candidates(doc.get('screened_candidates'))
+    shortlist, skipped_shortlist = _snapshot_shortlist(doc.get('shortlist'))
+    reasons, reasons_truncated = _snapshot_reason_counts(doc.get('rejection_reason_counts'))
+    snapshot.update({
+        'status': 'accepted',
+        'universe': _snapshot_universe(doc.get('universe')),
+        'candidates': candidates[:MAX_RESEARCH_CANDIDATES_SHOWN],
+        'shortlist': shortlist[:MAX_RESEARCH_SHORTLIST_SHOWN],
+        'candidates_truncated': doc.get('screened_candidates_truncated') is True or
+                                len(candidates) > MAX_RESEARCH_CANDIDATES_SHOWN,
+        'shortlist_truncated': doc.get('shortlist_truncated') is True or
+                               len(shortlist) > MAX_RESEARCH_SHORTLIST_SHOWN,
+        'skipped_candidate_count': skipped_candidates,
+        'skipped_shortlist_count': skipped_shortlist,
+        'rejection_reason_counts': reasons,
+        'reasons_truncated': reasons_truncated,
+        'technical_scoring': _snapshot_technical_scoring(doc.get('technical_scoring')),
+        'forecast_journal': _snapshot_journal(doc.get('forecast_journal')),
+        'news': _snapshot_news(doc.get('news')),
+        'execution_cost_floor': _snapshot_cost_floor(doc.get('execution_cost_floor')),
+    })
+    return snapshot
+
+
+def _governance_snapshot(doc, read_status, now):
+    """Re-validate the stored governance projection; never infer a comparison.
+
+    A refused, absent, stale or non-paper document yields a named status and no
+    numbers at all, so an unreadable artifact can never render as a clean drift
+    comparison with zero deltas.
+    """
+    snapshot = {'status': 'invalid', 'generated_at': _num(doc.get('generated_at')),
+                'timeframe': '', 'comparison': None, 'promotion_gate': None,
+                'journal': None}
+    if read_status != 'ok':
+        snapshot['status'] = read_status
+        return snapshot
+    try:
+        clean = validate_governance_document(doc)
+    except GovernanceSnapshotError:
+        return snapshot
+    snapshot['generated_at'] = clean['generated_at']
+    if not _fresh(clean['generated_at'], now, GOVERNANCE_SNAPSHOT_MAX_AGE):
+        snapshot['status'] = 'stale'
+        return snapshot
+    snapshot.update({'status': 'recorded', 'timeframe': clean['timeframe'],
+                     'comparison': clean['comparison'],
+                     'promotion_gate': clean['promotion_gate'],
+                     'journal': clean['journal']})
+    return snapshot
+
+
 def collect(app_dir, now):
-    """Five public snapshots, sanitized delivery receipt, and installed results."""
+    """Seven public snapshots, sanitized delivery receipt, and installed results."""
     from .live_evidence import read_delivery_status
     result = {'generated_at': now, 'sources': {}, 'flow': [], 'defi': [], 'wallets': [], 'btc_wallets': [],
-              'weights': {}, 'receipt_count': None, 'live_delivery': read_delivery_status(LIVE_STATUS_PATH, now)}
+              'weights': {}, 'receipt_count': None, 'live_delivery': read_delivery_status(LIVE_STATUS_PATH, now),
+              'paper_replay': _paper_replay(PAPER_REPLAY_REPORT_PATH),
+              'research_snapshot': {'status': 'missing'},
+              'governance_snapshot': {'status': 'missing'}}
     docs = {}
     for key, path in PUBLIC_PATHS.items():
         doc, read_status = _read(path)
+        if key == 'memecoin_research':
+            snapshot = _research_snapshot(doc, read_status, now)
+            result['research_snapshot'] = snapshot
+            result['sources'][key] = {'status': snapshot['status'],
+                                      'generated_at': snapshot.get('generated_at'),
+                                      'received_at': None}
+            docs[key] = doc
+            continue
+        if key == 'forecast_governance':
+            governance = _governance_snapshot(doc, read_status, now)
+            result['governance_snapshot'] = governance
+            result['sources'][key] = {'status': governance['status'],
+                                      'generated_at': governance.get('generated_at'),
+                                      'received_at': None}
+            docs[key] = doc
+            continue
         status = _state(doc, read_status, now, 900 if key == 'flow' else 9000,
                         receipt=key in ('whale', 'personal_whale'))
         if status == 'ok' and ((key == 'flow' and not isinstance(doc.get('markets'), dict)) or
@@ -400,6 +759,253 @@ def _delivery(value):
            'A returned response does not prove the model acted on the facts or earned a profit. Missing delivery records do not establish that settings are off.'))
 
 
+def _snapshot_detail(snapshot):
+    status = snapshot.get('status')
+    if status == 'missing':
+        return '<p class="research-empty">%s</p>' % _t(
+            'در مسیر ثابت پنل هیچ اسنپ‌شات پژوهشی پیدا نشد. نبود فایل به معنی «هیچ کاندیدی نیست» یا عملکرد صفر نیست؛ یعنی تولیدکنندهٔ تحقیق هنوز این فایل را نساخته است.',
+            'No research snapshot was found at the fixed panel path. Missing is not "no candidates" and not zero performance; it means no producer has written the file yet.')
+    if status == 'stale':
+        return '<p class="research-empty">%s</p>' % _t(
+            'فایل وجود دارد اما زمان ساخت آن بیرون از پنجرهٔ ۱۲ ساعته است؛ اعداد آن شاهد تازه‌ای برای تصمیم نیست.',
+            'The file exists but its generated_at is outside the 12-hour window; its numbers are not fresh evidence.')
+    if status == 'invalid':
+        return '<p class="research-empty">%s</p>' % _t(
+            'فایل وجود دارد اما اعتبارسنجی پنل را رد نکرد. فقط schema_version در {%s}، execution_mode=paper_only، order_authorized=false و وضعیت تکمیل‌شده پذیرفته می‌شود.' % SUPPORTED_SCHEMA_TEXT,
+            'The file exists but failed panel validation. Only schema_version in {%s}, execution_mode paper_only, order_authorized false and a completed status are accepted.' % SUPPORTED_SCHEMA_TEXT)
+    return '<p class="research-empty">%s</p>' % _t(
+        'وضعیت اسنپ‌شات نامشخص است؛ هیچ عددی از آن نمایش داده نمی‌شود.',
+        'Snapshot status is unknown; none of its numbers are shown.')
+
+
+def _snapshot_news_block(news):
+    """Render a projected news block, or an explicit not-recorded state."""
+    head = '<h3>%s</h3>' % _t('شواهد خبری', 'News evidence')
+    if not news:
+        return head + '<p class="research-empty">%s</p>' % _t(
+            'بلوک خبر در این اسنپ‌شات ثبت نشده است؛ نبود آن به معنی «هیچ خبری نبود» نیست.',
+            'No news block was recorded in this snapshot; absence is not "no news existed".')
+    meta = '<p>%s: %s · %s: %s · %s: %s · %s: %s / %s / %s</p>' % (
+        _t('سطح ریسک خبر', 'News risk level'),
+        '<bdi dir="ltr">%s</bdi>' % _e(news.get('status')) if news.get('status') else
+        _t('ثبت نشده', 'Not recorded'),
+        _t('تیترها', 'Headlines'), _number(news.get('headline_count'), 0),
+        _t('منابع', 'Sources'), _number(news.get('source_count'), 0),
+        _t('فیدها (تلاش/موفق/ناموفق)', 'Feeds (tried/ok/failed)'), _number(news.get('feeds_tried'), 0),
+        _number(news.get('feeds_ok'), 0), _number(news.get('feeds_failed'), 0))
+    rows = []
+    for row in news.get('feeds', []):
+        rows.append(['<bdi dir="ltr">%s</bdi>' % _e(row.get('site', '')),
+                     _t('بله', 'Yes') if row.get('ok') else _t('خیر', 'No'),
+                     _number(row.get('status'), 0),
+                     _number(row.get('entry_count'), 0),
+                     '<bdi dir="ltr">%s</bdi>' % _e(row.get('route', '')) if row.get('route') else
+                     _t('ثبت نشده', 'Not recorded')])
+    feeds = _table([_t('فید', 'Feed'), _t('موفق', 'OK'), _t('کد وضعیت', 'Status code'),
+                    _t('تعداد ورودی', 'Entry count'), _t('مسیر', 'Route')], rows) if rows else (
+        '<p class="research-empty">%s</p>' % _t('ردیف فیدی ثبت نشده است.',
+                                                'No per-feed row was recorded.'))
+    return head + meta + feeds + '<p class="research-caveat">%s</p>' % _t(
+        'شمارش تیترها از فیدهای عمومی RSS است و درستی یا اثرگذاری خبر را تأیید نمی‌کند؛ فید ناموفق ناموفق نمایش داده می‌شود و صفر تیتر به معنی نبود رویداد نیست.',
+        'Headline counts come from public RSS feeds and do not verify accuracy or influence; a failed feed stays marked failed and zero headlines do not prove no event happened.')
+
+
+def _snapshot_cost_floor_block(cost):
+    """Render a projected cost-floor block; it is an estimate, never a signal."""
+    head = '<h3>%s</h3>' % _t('کف هزینهٔ اجرا (برآورد پژوهشی)', 'Execution cost floor (research estimate)')
+    if not cost:
+        return head + '<p class="research-empty">%s</p>' % _t(
+            'بلوک کف هزینهٔ اجرا در این اسنپ‌شات ثبت نشده است؛ نبود آن به معنی هزینهٔ صفر نیست.',
+            'No execution cost-floor block was recorded in this snapshot; absence is not zero cost.')
+    meta = '<p>%s: %s · %s: %s · %s: %s</p>' % (
+        _t('مبلغ اسمی پیکربندی‌شده', 'Configured notional'), _number(cost.get('configured_notional_quote')),
+        _t('سطوح عمق پیکربندی‌شده', 'Configured depth levels'), _number(cost.get('configured_depth_levels'), 0),
+        _t('نسخهٔ مدل هزینه', 'Cost model version'),
+        '<bdi dir="ltr">%s</bdi>' % _e(cost.get('model_version')) if cost.get('model_version') else
+        _t('ثبت نشده', 'Not recorded'))
+    count_rows = [[_e(reason), _number(count, 0)]
+                  for reason, count in _obj(cost.get('status_counts')).items()]
+    counts = _table([_t('وضعیت امکان‌سنجی', 'Feasibility status'), _t('تعداد', 'Count')],
+                    count_rows) if count_rows else (
+        '<p class="research-empty">%s</p>' % _t('شمار وضعیتی ثبت نشده است.',
+                                                'No status count was recorded.'))
+    if cost.get('status_counts_truncated'):
+        counts += '<p>%s</p>' % _t('بخشی از شمار وضعیت‌ها کوتاه شده است.',
+                                   'Some status counts were truncated to bound the page.')
+    rows = []
+    for row in cost.get('candidates', []):
+        rows.append(['<bdi dir="ltr">%s</bdi>' % _e(row.get('symbol', '')),
+                     _e(row.get('status', '')),
+                     _e(row.get('reason', '')),
+                     '<bdi dir="ltr">%s</bdi>' % _e(row.get('model_version', '')) if row.get('model_version') else
+                     _t('ثبت نشده', 'Not recorded'),
+                     _number(row.get('total_round_trip_cost_bps'), 1)])
+    candidates = _table([_t('نماد', 'Symbol'), _t('وضعیت', 'Status'), _t('دلیل', 'Reason'),
+                         _t('نسخهٔ مدل هزینه', 'Cost model version'),
+                         _t('هزینهٔ رفت‌وبرگشت (bps)', 'Round-trip cost (bps)')], rows) if rows else (
+        '<p class="research-empty">%s</p>' % _t(
+            'ردیف امکان‌سنجی معتبری ثبت نشده است؛ این با «همهٔ نمادها امکان‌پذیرند» یکی نیست.',
+            'No valid feasibility row was recorded; this is not the same as "every symbol is feasible".'))
+    return head + meta + counts + candidates + '<p class="research-caveat">%s</p>' % _t(
+        'این کف هزینه از مبلغ اسمی و سطوح عمق پیکربندی‌شده برآورد می‌شود: نه تضمین کارمزد واقعی است، نه مجوز سفارش و نه اثبات واجد شرایط بودن paper.',
+        'This floor is estimated from the configured notional and depth levels: not a guarantee of real fees, not an order authorization and not proof of paper eligibility.')
+
+
+def _research_snapshot_section(snapshot):
+    snapshot = _obj(snapshot)
+    status = snapshot.get('status') if snapshot.get('status') in STATES else 'unknown'
+    inner = [_snapshot_detail(snapshot)]
+    if status == 'accepted':
+        universe = _obj(snapshot.get('universe'))
+        journal = _obj(snapshot.get('forecast_journal'))
+        meta = ('<div class="research-result-meta"><span>%s: %s</span><span>%s: %s</span><span>%s: %s</span>'
+                '<span>%s: %s</span><span>%s: %s</span></div>') % (
+            _t('زمان ساخت', 'Generated'), _stamp(snapshot.get('generated_at')),
+            _t('نمادهای کاتالوگ', 'Catalogue symbols'), _number(universe.get('catalogue_symbol_count'), 0),
+            _t('اسکن‌شده', 'Scanned'), _number(universe.get('scanned_symbol_count'), 0),
+            _t('ردشده', 'Rejected'), _number(universe.get('rejected_count'), 0),
+            _t('واجد شرایط paper', 'Paper-eligible'), _number(universe.get('eligible_for_paper_count'), 0))
+        if journal:
+            meta += '<p>%s: %s · %s: %s · %s: %s · %s: %s</p>' % (
+                _t('پیش‌بینی صادرشده', 'Forecasts issued'), _number(journal.get('issued_count'), 0),
+                _t('صادرنشده', 'Not issued'), _number(journal.get('not_issued_count'), 0),
+                _t('تکراری', 'Duplicates'), _number(journal.get('duplicate_count'), 0),
+                _t('خطای نوشتن', 'Write errors'), _number(journal.get('write_error_count'), 0))
+        scoring = _obj(snapshot.get('technical_scoring'))
+        if scoring:
+            identity = scoring.get('weight_set_id')
+            version = scoring.get('weight_schema_version')
+            meta += '<p>%s: %s · %s: %s · %s: %s · %s: %s</p>' % (
+                _t('شناسهٔ وزن‌های امتیازدهی (به‌گزارش تولیدکننده)', 'Scoring weight-set id (producer-reported)'),
+                '<bdi dir="ltr">%s</bdi>' % _e(identity) if identity else _t('ثبت نشده', 'Not recorded'),
+                _t('نسخهٔ طرح وزن', 'Weight schema version'),
+                _number(version, 0) if version is not None else _t('ثبت نشده', 'Not recorded'),
+                _t('هم‌خوانی ردیف‌ها', 'Row agreement'),
+                _t('هم‌خوان', 'Consistent') if scoring.get('consistent') else _t('ناهم‌خوان یا نامشخص', 'Inconsistent or unknown'),
+                _t('ردیف‌های گزارش‌دهنده', 'Reporting rows'), _number(scoring.get('reporting_row_count'), 0))
+        reason_rows = [[_e(reason), _number(count, 0)]
+                       for reason, count in _obj(snapshot.get('rejection_reason_counts')).items()]
+        histogram = _table([_t('دلیل رد', 'Rejection reason'), _t('تعداد', 'Count')], reason_rows) if reason_rows else (
+            '<p class="research-empty">%s</p>' % _t('هیچ دلیلی برای رد ثبت نشده است.', 'No rejection reason was recorded.'))
+        shortlist_rows = []
+        for row in snapshot.get('shortlist', []):
+            shortlist_rows.append(['<bdi dir="ltr">%s</bdi>' % _e(row.get('symbol', '')),
+                                   _number(row.get('research_priority_rank'), 0),
+                                   _number(row.get('technical_score'), 3),
+                                   _number(row.get('data_coverage_pct'), 1, '%'),
+                                   _t('بله', 'Yes') if row.get('paper_eligible') else _t('خیر', 'No')])
+        shortlist = _table([_t('نماد', 'Symbol'), _t('رتبه', 'Rank'), _t('امتیاز فنی', 'Technical score'),
+                            _t('پوشش داده', 'Data coverage'), _t('واجد شرایط paper', 'Paper-eligible')],
+                           shortlist_rows) if shortlist_rows else (
+            '<p class="research-empty">%s</p>' % _t('فهرست کوتاه معتبری ثبت نشده است.', 'No valid shortlist was recorded.'))
+        candidate_rows = []
+        for row in snapshot.get('candidates', []):
+            candidate_rows.append(['<bdi dir="ltr">%s</bdi>' % _e(row.get('symbol', '')),
+                                   _e(row.get('screening_status', '')),
+                                   _number(row.get('screening_score'), 0),
+                                   _number(row.get('research_priority_rank'), 0),
+                                   ' '.join('<bdi dir="ltr">%s</bdi>' % _e(reason)
+                                            for reason in row.get('rejection_reasons', []))])
+        candidates = _table([_t('نماد', 'Symbol'), _t('وضعیت غربالگری', 'Screening status'),
+                             _t('امتیاز', 'Score'), _t('رتبه', 'Rank'), _t('دلایل رد', 'Rejection reasons')],
+                            candidate_rows) if candidate_rows else (
+            '<p class="research-empty">%s</p>' % _t(
+                'کاندید معتبری در اسنپ‌شات نیست؛ این با «هیچ کاندیدی وجود ندارد» یکی نیست.',
+                'No valid candidate is stored; this is not the same as "no candidate exists".'))
+        notes = []
+        if snapshot.get('candidates_truncated') or snapshot.get('shortlist_truncated') or snapshot.get('reasons_truncated'):
+            notes.append(_t('برخی ردیف‌ها برای اندازهٔ صفحه کوتاه شده‌اند.', 'Some rows were truncated to bound the page.'))
+        if snapshot.get('skipped_candidate_count') or snapshot.get('skipped_shortlist_count'):
+            notes.append(_t('ردیف‌های دارای نماد یا متن نامعتبر کنار گذاشته شدند.', 'Rows with an invalid symbol or text were dropped.'))
+        inner.append(meta + '<div class="research-snapshot-grid"><div><h3>%s</h3>%s</div><div><h3>%s</h3>%s</div></div>'
+                     '<h3>%s</h3>%s%s' % (
+            _t('تاریخچهٔ دلایل رد', 'Rejection reason histogram'), histogram,
+            _t('فهرست کوتاه', 'Shortlist'), shortlist,
+            _t('کاندیدهای غربال‌شده', 'Screened candidates'), candidates,
+            ''.join('<p>%s</p>' % note for note in notes)))
+        inner.append(_snapshot_news_block(_obj(snapshot.get('news'))))
+        inner.append(_snapshot_cost_floor_block(_obj(snapshot.get('execution_cost_floor'))))
+    inner.append('<p class="research-caveat">%s</p>' % _t(
+        'این اسنپ‌شات فقط شواهد ذخیره‌شده را نشان می‌دهد: نه مجوز معامله، نه اثبات واجد شرایط بودن paper و نه ادعای دقت پیش‌بینی. این بخش فقط‌خواندنی است و هیچ کنترل سفارش یا فعال‌سازی ندارد.',
+        'This snapshot displays stored evidence only: not an order authorization, not proof of paper eligibility and not a forecast-accuracy claim. This view is read-only and has no order or activation control.'))
+    return ('<section class="research-section" id="research-memecoin-snapshot"><div class="research-heading">'
+            '<h2>%s</h2>%s</div>%s</section>') % (
+        _t('اسنپ‌شات پژوهش میم‌کوین', 'Memecoin research snapshot'), _badge(status), ''.join(inner))
+
+
+def _governance_delta(value):
+    """An unavailable delta is labelled, never shown as zero."""
+    if _num(value) is None:
+        return '<span class="research-unknown">%s</span>' % _t('در دسترس نیست', 'Unavailable')
+    return '<bdi dir="ltr">%+.6f</bdi>' % value
+
+
+def _governance_section(snapshot):
+    snapshot = _obj(snapshot)
+    status = snapshot.get('status') if snapshot.get('status') in STATES else 'unknown'
+    inner = []
+    if status == 'recorded':
+        comparison = _obj(snapshot.get('comparison'))
+        gate = _obj(snapshot.get('promotion_gate'))
+        journal = _obj(snapshot.get('journal'))
+        inner.append('<div class="research-result-meta"><span>%s: %s</span><span>%s: %s</span>'
+                     '<span>%s: %s</span><span>%s: %s</span></div>' % (
+            _t('زمان ثبت', 'Recorded'), _stamp(snapshot.get('generated_at')),
+            _t('بازهٔ زمانی', 'Timeframe'), '<bdi dir="ltr">%s</bdi>' % _e(snapshot.get('timeframe', '')),
+            _t('وضعیت مقایسه', 'Comparison status'),
+            _label(comparison.get('status'), GOVERNANCE_COMPARISON),
+            _t('دلیل', 'Reason'), _label(comparison.get('reason'), GOVERNANCE_REASONS)))
+        window_rows = []
+        for window in ('earlier', 'later'):
+            row = _obj(comparison.get(window))
+            window_rows.append([_e(tr(GOVERNANCE_WINDOWS[window])),
+                                _label(row.get('verdict'), GOVERNANCE_VERDICTS),
+                                _number(row.get('record_count'), 0),
+                                _number(row.get('resolved_count'), 0),
+                                _number(row.get('coverage'), 4)])
+        windows = _table([_t('پنجره', 'Window'), _t('حکم', 'Verdict'), _t('رکورد', 'Records'),
+                          _t('حل‌شده', 'Resolved'), _t('پوشش', 'Coverage')], window_rows)
+        deltas = _obj(comparison.get('deltas'))
+        metric_rows = [[_e(tr(GOVERNANCE_METRICS[metric])), _governance_delta(deltas.get(metric))]
+                       for metric in list(GOVERNANCE_METRICS)[:MAX_GOVERNANCE_DELTAS_SHOWN]]
+        delta_table = _table([_t('معیار', 'Metric'), _t('اختلاف', 'Delta')], metric_rows)
+        inner.append('<h3>%s</h3>%s<h3>%s</h3>%s' % (
+            _t('پنجره‌های مقایسه', 'Compared windows'), windows,
+            _t('اختلاف‌ها', 'Deltas'), delta_table))
+        inner.append('<p>%s: %s · %s: %s · %s: %s · %s: %s · %s: %s</p>' % (
+            _t('دروازهٔ ارتقا', 'Promotion gate'), _label(gate.get('status'), GOVERNANCE_GATES),
+            _t('دلیل دروازه', 'Gate reason'), _label(gate.get('reason'), GOVERNANCE_REASONS),
+            _t('نمادهای ارزیابی‌شده', 'Symbols evaluated'),
+            _number(journal.get('symbols_evaluated_count'), 0),
+            _t('خطای خواندن کندل', 'Candle read errors'),
+            _number(journal.get('candle_read_error_count'), 0),
+            _t('نوشتن در حین اجرا', 'Writes during the run'),
+            _t('خیر', 'No') if journal.get('writes_performed') is False else
+            _t('نامشخص', 'Unknown')))
+    else:
+        explanation = {
+            'missing': _t('سند حاکمیت ثبت نشده است؛ این با «هیچ رانشی نبوده» یکی نیست.',
+                          'No governance record is stored; this is not the same as "no run happened".'),
+            'stale': _t('سند حاکمیت قدیمی‌تر از پنجرهٔ مجاز است و شاهد تازه‌ای نیست.',
+                        'The governance record is older than the allowed window and is not fresh evidence.'),
+            'invalid': _t('سند حاکمیت نامعتبر است و نمایش داده نمی‌شود.',
+                          'The governance record is invalid and is not displayed.'),
+        }.get(status, _t('وضعیت سند حاکمیت نامشخص است.',
+                         'The governance record status is unknown.'))
+        inner.append('<p class="research-empty">%s</p>' % explanation)
+    inner.append('<p class="research-caveat">%s</p>' % _t(
+        'این بلوک فقط شواهد رانش توصیفی را نشان می‌دهد: نه مجوز معامله، نه ارتقای استراتژی و نه اثبات سوددهی. '
+        'اختلاف عددی فقط وقتی نمایش داده می‌شود که هر دو پنجره حداقل نمونه را داشته باشند؛ در غیر این صورت «در دسترس نیست» است. '
+        'این بخش فقط‌خواندنی است و هیچ کنترل سفارش، فعال‌سازی یا ارتقا ندارد.',
+        'This block shows descriptive drift evidence only: not an order authorization, not a strategy promotion '
+        'and not a profitability claim. A numeric delta appears only when both windows meet the minimum sample; '
+        'otherwise it reads unavailable. This view is read-only and has no order, activation or promotion control.'))
+    return ('<section class="research-section" id="research-forecast-governance"><div class="research-heading">'
+            '<h2>%s</h2>%s</div>%s</section>') % (
+        _t('حاکمیت پیش‌بینی (پژوهش)', 'Forecast governance (research)'),
+        _badge(status), ''.join(inner))
+
+
 def render(data, currency='IRT', period='holdout'):
     """Authenticated panel content; all remote fields are escaped, no inline CSS/JS."""
     data = _obj(data)
@@ -417,6 +1023,8 @@ def render(data, currency='IRT', period='holdout'):
         source_cards.append('<article class="research-source"><h3>%s</h3>%s<p>%s</p></article>' % (
             _label(key, NAMES), _badge(row.get('status', 'missing')), _stamp(row.get('generated_at'))))
     out.append('<div class="research-sources">%s</div>' % ''.join(source_cards))
+    out.append(_research_snapshot_section(data.get('research_snapshot')))
+    out.append(_governance_section(data.get('governance_snapshot')))
     out.append(_delivery(data.get('live_delivery')))
     weight_cards = []
     for key, cap in CAPS.items():
@@ -556,6 +1164,41 @@ def render(data, currency='IRT', period='holdout'):
             _t('فقط هزینهٔ ورود و خروج؛ نگهداری در کل بازه، بدون بستن و بازکردن روزانه. این مرجع با شبیه‌سازی بالا روش متفاوتی دارد.',
                'Endpoint costs only; held for the whole period without daily reopening. This benchmark uses a different method from the daily simulation.'))
     result_html += '</div>'
+    paper = _obj(data.get('paper_replay'))
+    if paper.get('status') == 'ok':
+        paper_rows = []
+        for row in paper.get('symbol_rows', []):
+            paper_rows.append(['<bdi dir="ltr">%s</bdi>' % _e(row.get('symbol', '')),
+                               _number(row.get('total_pnl')), _number(row.get('fill_count'), 0),
+                               _badge(row.get('pnl_status'))])
+        paper_summary = '<div class="research-result-meta"><span>%s: <bdi dir="ltr">%s</bdi></span><span>%s: %s</span><span>%s: %s</span><span>%s: %s</span></div>' % (
+            _t('بازار مبنا', 'Quote asset'), _e(paper.get('quote_asset')),
+            _t('ارزش نهایی', 'Final equity'), _number(paper.get('final_equity')),
+            _t('بازده کل', 'Total return'), _number(paper.get('total_return') * 100 if _num(paper.get('total_return')) is not None else None, 2, '%'),
+            _t('افت سرمایهٔ ثبت‌شده', 'Observed drawdown'), _number(paper.get('max_drawdown') * 100 if _num(paper.get('max_drawdown')) is not None else None, 2, '%'))
+        paper_summary += '<p>%s: %s · %s: %s · %s: %s · %s: %s</p>' % (
+            _t('سود و زیان کل', 'Total PnL'), _number(paper.get('total_pnl')),
+            _t('سود و زیان تحقق‌یافته', 'Realized PnL'), _number(paper.get('realized_pnl')),
+            _t('سود و زیان تحقق‌نیافته', 'Unrealized PnL'), _number(paper.get('unrealized_pnl')),
+            _t('کارمزد', 'Fees'), _number(paper.get('fees_paid')))
+        paper_summary += '<p>%s: %s · %s: %s · %s: %s · %s: %s</p>' % (
+            _t('گردش معاملات', 'Turnover'), _number(paper.get('turnover_quote')),
+            _t('نرخ برد فروش‌ها', 'Profitable sell-fill rate'), _number(paper.get('win_rate') * 100 if _num(paper.get('win_rate')) is not None else None, 2, '%'),
+            _t('تعداد فروش', 'Sell fills'), _number(paper.get('sell_fill_count'), 0),
+            _t('تصمیم‌های ردشده', 'Rejected decisions'), _number(paper.get('rejected_decision_count'), 0))
+        paper_summary += '<p>%s: %s · %s: %s · %s: %s · %s: %s</p>' % (
+            _t('وجه نقد از ارزش پرتفوی', 'Cash / equity'), _number(paper.get('cash_pct_of_equity') * 100 if _num(paper.get('cash_pct_of_equity')) is not None else None, 2, '%'),
+            _t('سرمایه‌گذاری‌شده', 'Invested / equity'), _number(paper.get('invested_pct_of_equity') * 100 if _num(paper.get('invested_pct_of_equity')) is not None else None, 2, '%'),
+            _t('بیشترین وزن یک نماد', 'Largest symbol exposure'), _number(paper.get('max_symbol_exposure_pct') * 100 if _num(paper.get('max_symbol_exposure_pct')) is not None else None, 2, '%'),
+            _t('تمرکز پرتفوی (HHI)', 'Portfolio concentration (HHI)'), _number(paper.get('exposure_hhi'), 4))
+        paper_summary += _table([_t('نماد', 'Symbol'), _t('سود و زیان', 'PnL'), _t('تعداد پرشدن', 'Fills'), _t('کامل‌بودن ارزش‌گذاری', 'Mark quality')], paper_rows) if paper_rows else '<p class="research-empty">%s</p>' % _t('ردیف نمادی ثبت نشده است.', 'No symbol rows recorded.')
+        paper_note = _t('این فقط گزارش ذخیره‌شدهٔ بازپخش تاریخی است؛ صف سفارش، پیوستگی دفتر سفارش و مسیر افت درون معامله مدل نشده‌اند. این بخش فقط‌خواندنی است و هیچ سفارشی مجاز نمی‌کند.',
+                        'Saved historical replay only. Queue position, book continuity and intratrade drawdown are not modelled. This view is read-only and authorizes no orders.')
+    else:
+        paper_summary = '<p class="research-empty">%s</p>' % _label(paper.get('status', 'missing'), STATES)
+        paper_note = _t('گزارش معتبر Paper Replay در مسیر ثابت سیستم پیدا نشد؛ نبود گزارش به معنی عملکرد صفر نیست.',
+                        'No valid Paper Replay report was found at the fixed system path; missing data does not mean zero performance.')
+    out.append(_section(_t('عملکرد بازپخش پرتفوی آزمایشی', 'Paper portfolio replay performance'), paper_summary, paper_note))
     out.append(_section(_t('نتایج آزمایش تاریخی', 'Historical evaluation'), result_html,
         _t('این آزمایش فقط قیمت را بررسی می‌کند. پوشش تاریخی هم‌زمان برای جریان سفارش، دیفای و نهنگ‌ها نداریم؛ بهبود اندک احتمال‌ها سودآوری را ثابت نمی‌کند.',
            'This is price-only research. Historical receipt coverage for flow, DeFi and wallets is unavailable; small probability improvements do not prove profitable trades.')))

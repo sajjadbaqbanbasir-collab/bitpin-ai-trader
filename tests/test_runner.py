@@ -1145,14 +1145,14 @@ class CliTest(unittest.TestCase):
     def test_live_takes_account_and_state_locks_before_reading_state(self):
         atomic_write_json(os.path.join(self.dir, self.rb.CONFIRM_FILE),
                           {"confirmed": True, "irt_asset_code": "IRT", "irt_unit_divisor": "1"})
-        env = {"BITPIN_API_KEY": "DUMMYAPIKEY123", "BITPIN_SECRET_KEY": "DUMMYSECRET456",
+        env = {"BITPIN_API_KEY": "DUMMYAPIKEY123", "BITPIN_SECRET_KEY": "DUMMYSECRET456",  # gitleaks:allow -- synthetic test fixture; no production credential
                "BITPIN_BOT_LOCK_DIR": self.lockdir}
         called = []
         self.rb.make_live = lambda *a, **k: called.append(a)
         other_dir = tempfile.mkdtemp(prefix="bitpin_cli_other_")
         self.addCleanup(shutil.rmtree, other_dir, True)
         with mock.patch.dict(os.environ, env), mock.patch("sys.stdin", FakeTTY()):
-            fp = self.rb.account_fingerprint("DUMMYAPIKEY123", "DUMMYSECRET456")
+            fp = self.rb.account_fingerprint("DUMMYAPIKEY123", "DUMMYSECRET456")  # gitleaks:allow -- synthetic test fixture; no production credential
             with account_lock(fp):                       # another bot on the same account, other state dir
                 with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                     self.rb.main(["live", "--i-accept-the-risk", "--state-dir", self.dir])
@@ -1226,6 +1226,18 @@ class CliTest(unittest.TestCase):
                 contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as cm:
             self.rb.main(["live", "--i-accept-the-risk", "--state-dir", self.dir])
         self.assertEqual((cm.exception.code, called), (78, []))
+
+    def test_legacy_fingerprint_binding_is_refused_not_silently_rebound(self):
+        """A state dir bound under the previous 16-hex fingerprint must fail closed, never re-bind."""
+        legacy = "0f1e2d3c4b5a6978"
+        path = os.path.join(self.dir, self.rb.ACCOUNT_FILE)
+        atomic_write_json(path, {"account_fingerprint": legacy, "bound_utc": "2026-01-01 00:00:00"})
+        fp = self.rb.account_fingerprint("KEYA111111", "SECRETA111")
+        self.assertNotEqual(legacy, fp)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as cm:
+            self.rb.check_account_binding(self.dir, fp, write=True)
+        self.assertEqual(cm.exception.code, 78)
+        self.assertEqual(read_json(path)["account_fingerprint"], legacy)   # not overwritten
 
     def test_resolve_order_lists_and_records_not_executed(self):
         from bitpin.broker import OrderJournal

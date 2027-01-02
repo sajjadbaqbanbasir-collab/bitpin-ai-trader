@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """Research view uses public receipts only; failures cannot look like live evidence."""
+import ast
 import importlib.util
 import json
 import os
@@ -32,7 +33,8 @@ class ResearchTests(unittest.TestCase):
         self.paths = {}
         for key, name in [('flow', 'snapshot.json'), ('defi', 'defi-daily.json'),
                           ('whale', 'whale-shadow.json'), ('personal_whale', 'personal-whale-shadow.json'),
-                          ('strategy', 'strategy-shadow.json')]:
+                          ('strategy', 'strategy-shadow.json'),
+                          ('memecoin_research', 'research.json')]:
             self.paths[key] = os.path.join(self.tmp, name)
         os.mkdir(os.path.join(self.tmp, 'docs'))
         self.results = os.path.join(self.tmp, 'docs', 'evidence-strategy-results.json')
@@ -80,11 +82,60 @@ class ResearchTests(unittest.TestCase):
                 self.assertEqual(row['status'], 'invalid')
                 self.assertIsNone(row['balance_wei'])
 
+    def test_paper_replay_panel_accepts_only_completed_paper_report(self):
+        with mock.patch.object(research, 'PAPER_REPLAY_REPORT_PATH', os.path.join(self.tmp, 'paper.json')):
+            report = {'schema_version': 1, 'status': 'completed', 'execution_mode': 'paper_only',
+                'order_authorized': False, 'quote_asset': 'IRT', 'initial_cash': 1000,
+                'final_equity': 1100, 'total_return': .1, 'total_pnl': 100,
+                'realized_pnl': 50, 'unrealized_pnl': 50, 'fees_paid': 2,
+                'turnover_quote': 500, 'max_drawdown': .05, 'current_drawdown_pct': .01,
+                'sell_fill_count': 2, 'rejected_decision_count': 1,
+                'symbol_rows': [{'symbol': 'BTC_IRT', 'total_pnl': 100, 'pnl_status': 'complete', 'fill_count': 3}]}
+            with open(research.PAPER_REPLAY_REPORT_PATH, 'w', encoding='utf-8') as stream:
+                json.dump(report, stream)
+            data = self.collect()
+            self.assertEqual(data['paper_replay']['status'], 'ok')
+            self.assertEqual(data['paper_replay']['total_pnl'], 100)
+            with use('en'):
+                page = research.render(data)
+            self.assertIn('Paper portfolio replay performance', page)
+            self.assertIn('BTC_IRT', page)
+            self.assertIn('Saved historical replay only', page)
+            self.assertIn('Realized PnL', page)
+            self.assertIn('Unrealized PnL', page)
+            self.assertIn('Turnover', page)
+            self.assertIn('Portfolio concentration (HHI)', page)
+            report['order_authorized'] = True
+            with open(research.PAPER_REPLAY_REPORT_PATH, 'w', encoding='utf-8') as stream:
+                json.dump(report, stream)
+            self.assertEqual(self.collect()['paper_replay']['status'], 'invalid')
+
+    def test_paper_replay_panel_rejects_nonfinite_metrics_and_oversized_symbol_lists(self):
+        with mock.patch.object(research, 'PAPER_REPLAY_REPORT_PATH', os.path.join(self.tmp, 'paper.json')):
+            report = {'schema_version': 1, 'status': 'completed', 'execution_mode': 'paper_only',
+                'order_authorized': False, 'quote_asset': 'USDT', 'initial_cash': 1000,
+                'final_equity': float('nan'), 'total_return': 0, 'total_pnl': 0,
+                'symbol_rows': []}
+            with open(research.PAPER_REPLAY_REPORT_PATH, 'w', encoding='utf-8') as stream:
+                json.dump(report, stream)
+            self.assertEqual(self.collect()['paper_replay']['status'], 'invalid')
+            report['final_equity'] = 1000
+            report['symbol_rows'] = [{'symbol': 'BTC_USDT'}] * 101
+            with open(research.PAPER_REPLAY_REPORT_PATH, 'w', encoding='utf-8') as stream:
+                json.dump(report, stream)
+            self.assertEqual(self.collect()['paper_replay']['status'], 'invalid')
+            report['symbol_rows'] = []
+            report['win_rate'] = 1.5
+            with open(research.PAPER_REPLAY_REPORT_PATH, 'w', encoding='utf-8') as stream:
+                json.dump(report, stream)
+            self.assertEqual(self.collect()['paper_replay']['status'], 'invalid')
+
     def test_missing_delivery_receipt_is_unknown_without_changing_public_sources(self):
         data = self.collect()
         self.assertIn('live_delivery', data)
         self.assertEqual(data['live_delivery']['status'], 'missing')
-        self.assertEqual(set(data['sources']), {'flow', 'defi', 'whale', 'personal_whale', 'strategy'})
+        self.assertEqual(set(data['sources']), {'flow', 'defi', 'whale', 'personal_whale', 'strategy',
+                                                    'memecoin_research'})
 
     def test_delivery_collection_exposes_sanitized_transport_without_private_fields(self):
         with open(research.LIVE_STATUS_PATH, 'w', encoding='utf-8') as stream:
@@ -205,7 +256,7 @@ class ResearchTests(unittest.TestCase):
         response = helper.handle({'cmd': 'research', 'args': {}})
         self.assertTrue(response['ok'], response)
         self.assertEqual(set(response['data']['sources']),
-                         {'flow', 'defi', 'whale', 'personal_whale', 'strategy'})
+                         {'flow', 'defi', 'whale', 'personal_whale', 'strategy', 'memecoin_research'})
 
     def test_oversized_and_symlink_files_are_not_consumed(self):
         with open(self.paths['flow'], 'wb') as f:
@@ -341,6 +392,389 @@ class ResearchTests(unittest.TestCase):
         for literal in ('0.350%', '0.050%', '67.41%', '-88.60%', 'Cash reference',
                         'Daily equal-weight reference', 'USDT buy and hold', 'Endpoint costs only'):
             self.assertIn(literal, page)
+
+
+    def snapshot(self, **overrides):
+        doc = {
+            'schema_version': 1, 'generated_at': NOW, 'status': 'completed_with_candidates',
+            'execution_mode': 'paper_only', 'order_authorized': False,
+            'universe': {'active_symbol_count': 3, 'catalogue_symbol_count': 5,
+                         'scanned_symbol_count': 4, 'unscanned_symbol_count': 1,
+                         'screened_count': 3, 'eligible_for_paper_count': 0,
+                         'rejected_count': 3, 'error_count': 0, 'scan_coverage_pct': 80.0},
+            'screened_candidates': [{'symbol': 'BTC_IRT', 'screening_status': 'rejected',
+                                     'eligible_for_paper': False, 'screening_score': 42,
+                                     'research_priority_rank': 1,
+                                     'rejection_reasons': ['spread_too_wide', 'quote_volume_unknown'],
+                                     'private_note': 'must-not-leave-helper'}],
+            'shortlist': [{'symbol': 'BTC_IRT', 'research_priority_rank': 1,
+                           'technical_score': .5, 'data_coverage_pct': 80.0,
+                           'paper_eligible': False}],
+            'rejection_reason_counts': {'spread_too_wide': 2, 'quote_volume_unknown': 1},
+            'forecast_journal': {'status': 'ok', 'run_id': 'run-1', 'horizon_seconds': 3600,
+                                 'execution_mode': 'paper_only', 'order_authorized': False,
+                                 'issued_count': 2, 'not_issued_count': 1, 'appended_count': 2,
+                                 'duplicate_count': 0, 'write_error_count': 0}}
+        doc.update(overrides)
+        return doc
+
+    def section(self, page):
+        self.assertIn('id="research-memecoin-snapshot"', page)
+        return page.split('id="research-memecoin-snapshot"', 1)[1].split('</section>', 1)[0]
+
+    def test_memecoin_snapshot_missing_is_explicit_and_not_a_zero_candidate_claim(self):
+        data = self.collect()
+        self.assertEqual(data['sources']['memecoin_research']['status'], 'missing')
+        self.assertEqual(data['research_snapshot']['status'], 'missing')
+        with use('en'):
+            section = self.section(research.render(data))
+        self.assertIn('No research snapshot was found', section)
+        self.assertIn('Missing is not', section)
+        self.assertIn('no candidates', section)
+        self.assertNotIn('research-status good', section)
+
+    def test_memecoin_snapshot_accepts_only_validated_paper_completed_documents(self):
+        for overrides in ({'schema_version': 3}, {'schema_version': True},
+                          {'execution_mode': 'live'}, {'order_authorized': True},
+                          {'order_authorized': 0}, {'status': 'running'},
+                          {'status': ['completed_with_candidates']}):
+            doc = self.snapshot()
+            doc.update(overrides)
+            self.write('memecoin_research', doc)
+            with self.subTest(overrides=overrides):
+                self.assertEqual(self.collect()['research_snapshot']['status'], 'invalid')
+        for journal in ({'execution_mode': 'live', 'order_authorized': False},
+                        {'execution_mode': 'paper_only', 'order_authorized': True}):
+            self.write('memecoin_research', self.snapshot(forecast_journal=journal))
+            self.assertIsNone(self.collect()['research_snapshot']['forecast_journal'])
+        self.write('memecoin_research', self.snapshot())
+        snapshot = self.collect()['research_snapshot']
+        self.assertEqual(snapshot['status'], 'accepted')
+        self.assertEqual(snapshot['candidates'][0]['symbol'], 'BTC_IRT')
+        self.assertEqual(snapshot['candidates'][0]['rejection_reasons'],
+                         ['spread_too_wide', 'quote_volume_unknown'])
+        self.assertNotIn('must-not-leave-helper', json.dumps(snapshot))
+
+    def test_memecoin_snapshot_freshness_window_is_explicit(self):
+        boundary = research.RESEARCH_SNAPSHOT_MAX_AGE
+        for age, expected in ((0, 'accepted'), (boundary, 'accepted'),
+                              (boundary + 1, 'stale'), (-1, 'stale')):
+            self.write('memecoin_research', self.snapshot(generated_at=NOW - age))
+            with self.subTest(age=age):
+                self.assertEqual(self.collect()['research_snapshot']['status'], expected)
+        self.write('memecoin_research', self.snapshot(generated_at=None))
+        self.assertEqual(self.collect()['research_snapshot']['status'], 'stale')
+
+    def test_memecoin_snapshot_projection_is_allowlisted_bounded_and_drops_hostile_rows(self):
+        candidates = [{'symbol': 'S%d_IRT' % i, 'screening_status': 'rejected',
+                       'rejection_reasons': ['spread_too_wide']} for i in range(25)]
+        candidates += [{'symbol': '<script>alert(1)</script>', 'rejection_reasons': ['x']},
+                       'not-a-row']
+        candidates[0]['screening_status'] = 'bad\x01status'
+        candidates[0]['screening_score'] = 10 ** 400
+        candidates[0]['rejection_reasons'] = ['<img src=x>', 'ok_reason']
+        reasons = {'spread_too_wide': 2, '<script>': 3, 'negative': -1}
+        self.write('memecoin_research', self.snapshot(
+            screened_candidates=candidates, rejection_reason_counts=reasons))
+        snapshot = self.collect()['research_snapshot']
+        self.assertEqual(snapshot['status'], 'accepted')
+        self.assertEqual(len(snapshot['candidates']), 20)
+        self.assertTrue(snapshot['candidates_truncated'])
+        self.assertEqual(snapshot['skipped_candidate_count'], 2)
+        self.assertEqual(snapshot['candidates'][0]['screening_status'], '')
+        self.assertIsNone(snapshot['candidates'][0]['screening_score'])
+        self.assertEqual(snapshot['candidates'][0]['rejection_reasons'], ['ok_reason'])
+        self.assertEqual(snapshot['rejection_reason_counts'], {'spread_too_wide': 2})
+        with use('en'):
+            section = self.section(research.render(self.collect()))
+        for hostile in ('<script', '<img', '\x01'):
+            self.assertNotIn(hostile, section)
+        self.assertNotIn('research-status good', section)
+        self.assertIn('Rows with an invalid symbol or text were dropped', section)
+        self.assertIn('Some rows were truncated', section)
+
+    def test_memecoin_snapshot_renders_the_producer_reported_scoring_identity(self):
+        self.write('memecoin_research', self.snapshot(
+            schema_version=2,
+            technical_scoring={'weight_set_id': 'trend-weights-0123456789abcdef',
+                               'weight_schema_version': 1, 'consistent': True,
+                               'reporting_row_count': 2,
+                               'execution_mode': 'paper_only', 'order_authorized': False}))
+        snapshot = self.collect()['research_snapshot']
+        self.assertEqual(snapshot['status'], 'accepted')
+        self.assertEqual(snapshot['technical_scoring']['weight_set_id'],
+                         'trend-weights-0123456789abcdef')
+        self.assertNotIn('order_authorized', snapshot)
+        with use('en'):
+            section = self.section(research.render(self.collect()))
+        self.assertIn('Scoring weight-set id (producer-reported)', section)
+        self.assertIn('trend-weights-0123456789abcdef', section)
+        self.assertIn('Weight schema version', section)
+        self.assertIn('Consistent', section)
+        self.assertNotIn('research-status good', section)
+
+    def test_version_one_snapshot_without_identity_stays_accepted(self):
+        self.write('memecoin_research', self.snapshot())
+        snapshot = self.collect()['research_snapshot']
+        self.assertEqual(snapshot['status'], 'accepted')
+        self.assertIsNone(snapshot['technical_scoring'])
+        with use('en'):
+            section = self.section(research.render(self.collect()))
+        self.assertNotIn('Scoring weight-set id', section)
+
+    def test_invalid_state_text_is_derived_from_the_supported_version_set(self):
+        self.write('memecoin_research', self.snapshot(schema_version=3))
+        self.assertEqual(self.collect()['research_snapshot']['status'], 'invalid')
+        with use('en'):
+            section = self.section(research.render(self.collect()))
+        self.assertIn('schema_version in {1, 2}', section)
+
+    def test_malformed_or_disagreeing_scoring_identity_is_not_shown_as_verified(self):
+        for hostile in ('<script>alert(1)</script>', 'x' * 120):
+            self.write('memecoin_research', self.snapshot(
+                schema_version=2,
+                technical_scoring={'weight_set_id': hostile,
+                                   'weight_schema_version': 1, 'consistent': True}))
+            snapshot = self.collect()['research_snapshot']
+            with use('en'):
+                section = self.section(research.render(self.collect()))
+            with self.subTest(hostile=hostile):
+                self.assertEqual(snapshot['status'], 'accepted')
+                self.assertEqual(snapshot['technical_scoring']['weight_set_id'], '')
+                self.assertIs(snapshot['technical_scoring']['consistent'], False)
+                self.assertNotIn('<script', section)
+                self.assertNotIn('x' * 120, section)
+                self.assertIn('Not recorded', section)
+        self.write('memecoin_research', self.snapshot(
+            schema_version=2,
+            technical_scoring={'weight_set_id': None, 'weight_schema_version': None,
+                               'consistent': True}))
+        self.assertIsNone(self.collect()['research_snapshot']['technical_scoring'])
+        with use('en'):
+            section = self.section(research.render(self.collect()))
+        self.assertNotIn('Scoring weight-set id', section)
+
+    def test_disagreeing_scoring_rows_are_labelled_not_recorded(self):
+        self.write('memecoin_research', self.snapshot(
+            schema_version=2,
+            technical_scoring={'weight_set_id': None, 'weight_schema_version': 1,
+                               'consistent': False, 'reporting_row_count': 2}))
+        snapshot = self.collect()['research_snapshot']
+        self.assertEqual(snapshot['technical_scoring']['weight_set_id'], '')
+        with use('en'):
+            section = self.section(research.render(self.collect()))
+        self.assertIn('Not recorded', section)
+        self.assertIn('Inconsistent or unknown', section)
+        self.assertNotIn('>Consistent<', section)
+
+    def test_news_block_is_projected_bounded_and_rendered(self):
+        feeds = [{'site': 'S%d' % i, 'ok': i % 2 == 0, 'status': 200,
+                  'entry_count': i, 'route': 'rss'} for i in range(12)]
+        feeds += [{'site': '<script>alert(1)</script>', 'ok': True},
+                  'not-a-feed',
+                  {'site': 'x' * 90, 'ok': True}]
+        self.write('memecoin_research', self.snapshot(
+            schema_version=2,
+            news={'status': 'moderate', 'headline_count': 4, 'source_count': 3,
+                  'feeds_tried': 12, 'feeds_ok': 10, 'feeds_failed': 2,
+                  'feeds': feeds, 'hostile': 'must-not-leave-helper'}))
+        snapshot = self.collect()['research_snapshot']
+        self.assertEqual(snapshot['status'], 'accepted')
+        news = snapshot['news']
+        self.assertEqual(news['status'], 'moderate')
+        self.assertEqual(news['headline_count'], 4)
+        self.assertEqual(len(news['feeds']), research.MAX_NEWS_FEEDS_SHOWN)
+        self.assertTrue(news['feeds'][0]['ok'])
+        self.assertFalse(news['feeds'][1]['ok'])
+        self.assertEqual(news['feeds'][1]['route'], 'rss')
+        self.assertNotIn('must-not-leave-helper', json.dumps(snapshot))
+        with use('en'):
+            section = self.section(research.render(self.collect()))
+        self.assertIn('News evidence', section)
+        self.assertIn('News risk level', section)
+        self.assertIn('moderate', section)
+        self.assertIn('Feeds (tried/ok/failed)', section)
+        self.assertIn('12</bdi> / <bdi dir="ltr">10</bdi> / <bdi dir="ltr">2</bdi>', section)
+        self.assertIn('<bdi dir="ltr">S0</bdi>', section)
+        self.assertNotIn('S9', section)
+        self.assertNotIn('<script', section)
+        self.assertNotIn('x' * 90, section)
+        self.assertNotIn('research-status good', section)
+
+    def test_absent_news_block_is_explicitly_not_recorded(self):
+        self.write('memecoin_research', self.snapshot(schema_version=2))
+        snapshot = self.collect()['research_snapshot']
+        self.assertIsNone(snapshot['news'])
+        with use('en'):
+            section = self.section(research.render(self.collect()))
+        self.assertIn('News evidence', section)
+        self.assertIn('No news block was recorded', section)
+        self.assertIn('absence is not', section)
+        self.assertIn('no news existed', section)
+
+    def test_malformed_news_block_is_dropped_rather_than_rendered(self):
+        for hostile in (['not-a-mapping'], 'text', 7):
+            self.write('memecoin_research', self.snapshot(schema_version=2, news=hostile))
+            with self.subTest(hostile=hostile):
+                snapshot = self.collect()['research_snapshot']
+                self.assertEqual(snapshot['status'], 'accepted')
+                self.assertIsNone(snapshot['news'])
+
+    def test_empty_producer_news_block_is_not_rendered_as_zero_headlines(self):
+        empty = {'status': '', 'headline_count': 0, 'source_count': 0,
+                 'feeds_tried': 0, 'feeds_ok': 0, 'feeds_failed': 0, 'feeds': []}
+        self.write('memecoin_research', self.snapshot(schema_version=2, news=empty))
+        self.assertIsNone(self.collect()['research_snapshot']['news'])
+        with use('en'):
+            section = self.section(research.render(self.collect()))
+        self.assertIn('No news block was recorded', section)
+        recorded = dict(empty, status='low', feeds_tried=1, feeds_ok=1)
+        self.write('memecoin_research', self.snapshot(schema_version=2, news=recorded))
+        snapshot = self.collect()['research_snapshot']
+        self.assertEqual(snapshot['news']['status'], 'low')
+        self.assertEqual(snapshot['news']['headline_count'], 0)
+        with use('en'):
+            section = self.section(research.render(self.collect()))
+        self.assertNotIn('No news block was recorded', section)
+        self.assertIn('Headlines', section)
+
+    def test_cost_floor_block_is_projected_and_rendered_without_order_authority(self):
+        self.write('memecoin_research', self.snapshot(
+            schema_version=2,
+            execution_cost_floor={
+                'configured_notional_quote': 250000.0, 'configured_depth_levels': 5,
+                'model_version': 'cost-model-1', 'status_counts': {'feasible': 1, 'too_expensive': 1},
+                'execution_mode': 'paper_only', 'order_authorized': False,
+                'candidates': [
+                    {'symbol': 'BTC_IRT', 'status': 'feasible', 'reason': 'within_budget',
+                     'model_version': 'cost-model-1', 'total_round_trip_cost_bps': 12.5},
+                    {'symbol': '<script>', 'status': 'feasible'},
+                    'not-a-candidate',
+                    {'symbol': 'ETH_IRT', 'status': 'too_expensive', 'reason': 'cost_above_budget',
+                     'model_version': 'cost-model-1', 'total_round_trip_cost_bps': 90},
+                ]}))
+        snapshot = self.collect()['research_snapshot']
+        self.assertEqual(snapshot['status'], 'accepted')
+        cost = snapshot['execution_cost_floor']
+        self.assertEqual(cost['configured_notional_quote'], 250000.0)
+        self.assertEqual(cost['configured_depth_levels'], 5)
+        self.assertEqual(cost['status_counts'], {'feasible': 1, 'too_expensive': 1})
+        self.assertEqual([row['symbol'] for row in cost['candidates']], ['BTC_IRT', 'ETH_IRT'])
+        self.assertNotIn('order_authorized', json.dumps(snapshot))
+        with use('en'):
+            section = self.section(research.render(self.collect()))
+        self.assertIn('Execution cost floor (research estimate)', section)
+        self.assertIn('250,000.00', section)
+        self.assertIn('cost-model-1', section)
+        self.assertIn('within_budget', section)
+        self.assertIn('12.5', section)
+        self.assertIn('not an order authorization', section)
+        self.assertNotIn('<script', section)
+        self.assertNotIn('research-status good', section)
+
+    def test_cost_floor_block_refuses_non_paper_or_authorized_claims(self):
+        for overrides in ({'execution_mode': 'live', 'order_authorized': False},
+                          {'execution_mode': 'paper_only', 'order_authorized': True},
+                          {'execution_mode': 'paper_only', 'order_authorized': 0}):
+            block = {'configured_notional_quote': 250000.0}
+            block.update(overrides)
+            self.write('memecoin_research', self.snapshot(schema_version=2, execution_cost_floor=block))
+            with self.subTest(overrides=overrides):
+                snapshot = self.collect()['research_snapshot']
+                self.assertEqual(snapshot['status'], 'accepted')
+                self.assertIsNone(snapshot['execution_cost_floor'])
+        with use('en'):
+            section = self.section(research.render(self.collect()))
+        self.assertIn('No execution cost-floor block was recorded', section)
+        self.assertIn('absence is not zero cost', section)
+
+    def test_absent_cost_floor_block_is_not_zero_cost(self):
+        self.write('memecoin_research', self.snapshot(schema_version=2))
+        snapshot = self.collect()['research_snapshot']
+        self.assertIsNone(snapshot['execution_cost_floor'])
+        with use('en'):
+            section = self.section(research.render(self.collect()))
+        self.assertIn('No execution cost-floor block was recorded', section)
+        self.assertIn('absence is not zero cost', section)
+
+    def test_memecoin_snapshot_explains_invalid_and_stale_states(self):
+        self.write('memecoin_research', self.snapshot(execution_mode='live'))
+        with use('en'):
+            section = self.section(research.render(self.collect()))
+        self.assertIn('failed panel validation', section)
+        self.assertNotIn('research-status good', section)
+        self.write('memecoin_research',
+                   self.snapshot(generated_at=NOW - research.RESEARCH_SNAPSHOT_MAX_AGE - 1))
+        with use('en'):
+            section = self.section(research.render(self.collect()))
+        self.assertIn('outside the 12-hour window', section)
+        self.assertNotIn('research-status good', section)
+
+    def test_memecoin_snapshot_cannot_change_other_sources_weights_or_authorization(self):
+        self.write('flow', {'generated_at': NOW, 'markets': {'BTC_USDT': {
+            'quote_unit': 'USDT', 'trades': {'status': 'ok', 'received_at': NOW},
+            'windows': {'86400': {'quality': 'ready', 'as_of': NOW, 'coverage_seconds': 86400,
+            'buy_quote': 800, 'sell_quote': 200, 'pressure_ratio': .6, 'trade_count': 10}}}}})
+        self.write('strategy', {'generated_at': NOW, 'status': 'ok', 'packets': {
+            'BTC_IRT': {'weights': {'flow': .1}, 'coverage': {'flow': 'eligible'}}}, 'receipt_count': 20})
+        before = self.collect()
+        self.write('memecoin_research', self.snapshot())
+        after = self.collect()
+        self.assertEqual(after['sources']['flow'], before['sources']['flow'])
+        self.assertEqual(after['sources']['strategy'], before['sources']['strategy'])
+        self.assertEqual(after['weights'], before['weights'])
+        self.assertEqual(after['flow'], before['flow'])
+        self.assertNotIn('order_authorized', after['research_snapshot'])
+        self.assertEqual(after['research_snapshot']['candidates'][0]['eligible_for_paper'], False)
+
+    def test_memecoin_snapshot_rejects_oversized_symlink_fifo_and_duplicate_keys(self):
+        self.write('memecoin_research', self.snapshot())
+        with open(self.paths['memecoin_research'], 'wb') as f:
+            f.write(b' ' * (research.MAX_BYTES + 1))
+        self.assertEqual(self.collect()['research_snapshot']['status'], 'invalid')
+        os.remove(self.paths['memecoin_research'])
+        target = os.path.join(self.tmp, 'snapshot-target.json')
+        with open(target, 'w', encoding='utf-8') as f:
+            json.dump(self.snapshot(), f)
+        try:
+            os.symlink(target, self.paths['memecoin_research'])
+        except (OSError, NotImplementedError):
+            pass
+        else:
+            self.assertEqual(self.collect()['research_snapshot']['status'], 'invalid')
+            os.remove(self.paths['memecoin_research'])
+        with open(self.paths['memecoin_research'], 'w', encoding='utf-8') as f:
+            f.write('{"schema_version": 1, "schema_version": 1, "generated_at": %s}' % NOW)
+        self.assertEqual(self.collect()['research_snapshot']['status'], 'invalid')
+        os.remove(self.paths['memecoin_research'])
+        if hasattr(os, 'mkfifo'):
+            os.mkfifo(self.paths['memecoin_research'])
+            self.assertEqual(self.collect()['research_snapshot']['status'], 'invalid')
+            os.remove(self.paths['memecoin_research'])
+
+    def test_memecoin_snapshot_view_is_read_only_and_bilingual(self):
+        self.write('memecoin_research', self.snapshot())
+        with use('en'):
+            section = self.section(research.render(self.collect()))
+        for literal in ('Memecoin research snapshot', 'Screened candidates',
+                        'Rejection reason histogram', 'Shortlist', 'Forecasts issued',
+                        'not an order authorization', 'BTC_IRT', 'spread_too_wide'):
+            self.assertIn(literal, section)
+        self.assertNotIn('<form', section)
+        self.assertNotIn('<button', section)
+        self.assertNotIn('research-status good', section)
+        with use('fa'):
+            section = self.section(research.render(self.collect()))
+        for label in ('اسنپ‌شات پژوهش میم‌کوین', 'کاندیدهای غربال‌شده', 'تاریخچهٔ دلایل رد', 'فهرست کوتاه'):
+            self.assertIn(label, section)
+
+    def test_panel_research_imports_snapshot_constants_but_no_execution_module(self):
+        with open(os.path.join(ROOT, 'bitpin', 'panel_research.py'), encoding='utf-8') as handle:
+            tree = ast.parse(handle.read())
+        modules = {node.module for node in ast.walk(tree)
+                   if isinstance(node, ast.ImportFrom) and node.level and node.module}
+        self.assertIn('research_snapshot', modules)
+        self.assertFalse(modules & {'broker', 'runner', 'notify', 'paper_first', 'llm', 'capital', 'risk'})
 
 
 class RouteTests(unittest.TestCase):

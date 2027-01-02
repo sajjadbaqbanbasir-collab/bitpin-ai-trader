@@ -18,8 +18,8 @@ from bitpin.api import (AuthBudget, AuthBudgetExceeded, AuthError, BitpinAPIErro
 
 logging.getLogger("bitpin").addHandler(logging.NullHandler())  # keep test output quiet
 
-API_KEY = "APIKEY-1234567890-abcdef"
-SECRET = "SECRET-0987654321-zyxwvu"
+API_KEY = "APIKEY-1234567890-abcdef"  # gitleaks:allow -- synthetic test fixture; no production credential
+SECRET = "SECRET-0987654321-zyxwvu"  # gitleaks:allow -- synthetic test fixture; no production credential
 NOW = 1790000000.0
 
 
@@ -92,11 +92,14 @@ def auth_ok(clock, access_ttl=900):
 
 class Base(unittest.TestCase):
     def setUp(self):
+        self._previous_live_order_flag = api.LIVE_ORDER_EXECUTION_ENABLED
+        api.LIVE_ORDER_EXECUTION_ENABLED = True  # fake-transport protocol tests only
         self.dir = tempfile.mkdtemp(prefix="bitpin_api_test_")
         self.clock = Clock()
         self.t = FakeTransport()
 
     def tearDown(self):
+        api.LIVE_ORDER_EXECUTION_ENABLED = self._previous_live_order_flag
         shutil.rmtree(self.dir, ignore_errors=True)
 
     def client(self, **kw):
@@ -106,7 +109,22 @@ class Base(unittest.TestCase):
                             order_lookup_delay=1.0, **kw)
 
 
-class HelpersTest(unittest.TestCase):
+class LiveOrderDisabledTests(Base):
+    def test_placement_cancellation_and_transport_fail_closed_before_network(self):
+        api.LIVE_ORDER_EXECUTION_ENABLED = False
+        client = self.client()
+        with self.assertRaisesRegex(api.BitpinError, "disabled"):
+            client.place_order("BTC_USDT", "buy", quote_amount="10")
+        with self.assertRaisesRegex(api.BitpinError, "disabled"):
+            client.cancel_order("123")
+        with self.assertRaisesRegex(api.BitpinError, "disabled"):
+            client._send("POST", ORDERS, body={"symbol": "BTC_USDT"})
+        with self.assertRaisesRegex(api.BitpinError, "disabled"):
+            client._send("DELETE", ORDERS + "123/")
+        self.assertEqual(self.t.calls, [])
+
+
+class HelpersTest(Base):
     def test_jwt_exp(self):
         self.assertEqual(jwt_exp(make_jwt(1234567890)), 1234567890)
         self.assertIsNone(jwt_exp("not-a-jwt"))
@@ -117,6 +135,27 @@ class HelpersTest(unittest.TestCase):
         self.assertEqual(throttle_wait({"detail": "Expected available in 3600 seconds."}, 1, 60), 60)
         self.assertEqual(throttle_wait({"detail": "slow down"}, 4, 60), 4)
         self.assertEqual(throttle_wait(None, 2, 60), 2)
+
+    def test_public_candles_are_allowlisted_and_timeframe_is_bounded(self):
+        path = "/api/v1/mkt/candles/"
+        self.t.add("GET", path, (200, [
+            {"open": "10", "high": "12", "low": "9", "close": "11",
+             "volume": "5", "ts": self.clock.t - 60, "resolution": "1m",
+             "time": int((self.clock.t - 60) * 1000)}
+        ]))
+        client = BitpinClient(transport=self.t, state_dir=self.dir,
+                              clock=self.clock, sleep=self.clock.sleep)
+        rows = client.candles("DOGE_USDT", timeframe="1m", limit=120)
+        self.assertEqual(len(rows), 1)
+        call = self.t.calls[-1]
+        self.assertEqual(call["query"]["symbol"], "DOGE_USDT")
+        self.assertEqual(call["query"]["res"], "1m")
+        self.assertEqual(int(call["query"]["to"]), int(self.clock.t))
+        self.assertEqual(int(call["query"]["from"]), int(self.clock.t) - 120 * 60)
+        with self.assertRaises(ValueError):
+            client.candles("DOGE_USDT", timeframe="2m", limit=120)
+        with self.assertRaises(ValueError):
+            client.candles("DOGE_USDT", timeframe="1m", limit=10001)
 
     def test_https_required(self):
         with self.assertRaises(ValueError):
@@ -130,6 +169,30 @@ class HelpersTest(unittest.TestCase):
                     BitpinClient._check_allowed(m, path)
         bad = [n for n in dir(BitpinClient) if any(w in n.lower() for w in ("withdraw", "deposit", "transfer", "address"))]
         self.assertEqual(bad, [])
+
+
+class KeyFingerprintTest(unittest.TestCase):
+    """The cache-identity fingerprint: slow KDF, deterministic, key-separating, non-reversible."""
+
+    def test_deterministic_and_fixed_length_hex(self):
+        a, b = api.key_fingerprint(API_KEY), api.key_fingerprint(API_KEY)
+        self.assertEqual(a, b)
+        self.assertEqual(len(a), api.FINGERPRINT_HEX_LEN)
+        self.assertRegex(a, r"^[0-9a-f]{32}$")
+
+    def test_distinct_keys_give_distinct_fingerprints(self):
+        keys = (API_KEY, SECRET, API_KEY + "x", "", SECRET + "y")
+        self.assertEqual(len({api.key_fingerprint(k) for k in keys}), len(keys))
+
+    def test_fingerprint_never_contains_the_key(self):
+        for key in (API_KEY, SECRET):
+            fp = api.key_fingerprint(key)
+            self.assertNotIn(key, fp)
+            self.assertNotIn(key.lower(), fp)
+
+    def test_uses_a_slow_kdf_with_an_explicit_work_factor(self):
+        self.assertGreaterEqual(api.FINGERPRINT_ITERATIONS, 100_000)
+        self.assertIn(b"token-cache-fingerprint", api.FINGERPRINT_SALT)
 
 
 class AuthTest(Base):
@@ -151,10 +214,19 @@ class AuthTest(Base):
         c2.wallets()
         self.assertEqual(self.t.count("POST", AUTH), 1)
 
+    def test_token_cache_stores_the_fingerprint_not_the_key(self):
+        self.t.add("POST", AUTH, auth_ok(self.clock)).add("GET", WALLETS, (200, []))
+        self.client().wallets()
+        with open(os.path.join(self.dir, api.TOKEN_FILE)) as f:
+            text = f.read()
+        self.assertEqual(json.loads(text)["key_fp"], api.key_fingerprint(API_KEY))
+        self.assertNotIn(API_KEY, text)
+        self.assertNotIn(SECRET, text)
+
     def test_cached_token_not_reused_with_other_keys(self):
         self.t.add("POST", AUTH, auth_ok(self.clock)).add("GET", WALLETS, (200, []))
         self.client().wallets()
-        self.client(api_key="OTHERKEY-123456").wallets()
+        self.client(api_key="OTHERKEY-123456").wallets()  # gitleaks:allow -- synthetic test fixture; no production credential
         self.assertEqual(self.t.count("POST", AUTH), 2)
 
     def test_refresh_before_expiry(self):

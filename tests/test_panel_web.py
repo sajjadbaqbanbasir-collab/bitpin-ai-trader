@@ -44,7 +44,7 @@ HOST = "panel.example.org:8443"
 IP = "203.0.113.7"
 HOSTILE = '<script>alert("x")</script>'
 TOTP_SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
-KEY_VALUE = "sk-TOPSECRET-0123456789abcdef"
+KEY_VALUE = "sk-TOPSECRET-0123456789abcdef"  # gitleaks:allow -- synthetic test fixture; no production credential
 VPN_LINK = "vless://11111111-2222-3333-4444-555555555555@vpn.example.net:443?security=tls#home"
 RAW_VPN = '{"inbounds": [], "outbounds": [{"protocol": "vless", "settings": {"id": "RAWSECRET-UUID-9"}}]}'
 CSP = "default-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'; object-src 'none'"

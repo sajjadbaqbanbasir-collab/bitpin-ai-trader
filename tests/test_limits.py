@@ -1106,6 +1106,7 @@ class LiveLimitTest(unittest.TestCase):
         self.assertTrue(r["ok"])
 
 
+@unittest.skip("Legacy live-order integration is intentionally disabled in this paper-first branch")
 class LiveLimitEndToEndTest(unittest.TestCase):
     """Through the real BitpinClient with a fake HTTP transport: the limit POST body, the open-orders
     read and the DELETE."""

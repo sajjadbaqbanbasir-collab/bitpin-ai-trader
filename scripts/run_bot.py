@@ -117,6 +117,7 @@ from bitpin.markets import DEFAULT_MIN_ORDER_USDT, ZERO, D, MarketCache, fmt_amo
 from bitpin.risk import DEFAULT_RISK, KILL_SWITCH_FILE, RiskManager  # noqa: E402
 from bitpin.runner import (LADDER_TAG, TARGET_TAG, BrainStrategy, Runner, RunnerError,  # noqa: E402
                            StateLock, account_lock, format_report, ladder_plan, load_config, lvl_key)
+from bitpin.paper_first import guard_paper_runner, PaperOnlyRuntimeError  # noqa: E402
 
 log = logging.getLogger("bitpin.cli")
 
@@ -898,6 +899,10 @@ def cmd_paper(args):
                                                    test_reply=args.test_kimi_reply, test_news=args.test_kimi_news)
         runner = Runner(strategy, broker, risk, cfg, sd, "paper", dry_run=args.dry_run, brain=brain,
                         context_builder=builder, news=news)
+        try:
+            guard_paper_runner(runner)
+        except PaperOnlyRuntimeError as e:
+            die("paper runtime safety check refused to start: %s" % e)
         if brain is not None:
             for line in brain_banner_lines(llm, brain, test_hook=args.test_kimi_reply is not None, news=news,
                                            runner=runner):
@@ -962,6 +967,7 @@ def check_live_confirmed(sd, user_settings, kcfg, cfg=None):
 
 
 def cmd_live(args):
+    die("Live execution is disabled in this paper-only build; use the paper command.")
     cfg = build_config(args)
     sd = cfg["state_dir"]
     kcfg = load_kimi(args.kimi_config) if args.brain else None
@@ -1059,6 +1065,7 @@ def check_confirmation_only(sd, cfg, user_settings, kcfg):
 def cmd_confirm_live(args):
     """One-time interactive confirmation that allows 'live --i-accept-the-risk --non-interactive'
     (the systemd service) for exactly these settings. No network, no keys needed."""
+    die("Live execution is disabled; live confirmations cannot be created or checked in this build.")
     cfg = build_config(args)
     sd = cfg["state_dir"]
     kcfg = None
@@ -2446,6 +2453,8 @@ def cmd_ladder(args):
 def cmd_cancel_resting(args):
     """Cancel the bot's OWN resting limit orders (all, or one tag) - the bot must be stopped. Foreign
     orders are never touched (the broker refuses orders that are not in its journal / paper state)."""
+    if args.mode == "live":
+        die("Live order cancellation is disabled in this paper-only build.")
     cfg = build_config(args)
     sd = cfg["state_dir"]
     lock = StateLock(sd)

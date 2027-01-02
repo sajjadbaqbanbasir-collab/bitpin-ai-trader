@@ -34,7 +34,7 @@ except ImportError:  # pragma: no cover
 logging.getLogger("bitpin").addHandler(logging.NullHandler())
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-KEY = "sk-NEWSTESTKEY1234567890abcdef"
+KEY = "sk-NEWSTESTKEY1234567890abcdef"  # gitleaks:allow -- synthetic test fixture; no production credential
 ENV = {"KIMI_API_KEY": KEY}
 T0 = 1790074800.0          # 2026-09-22 11:00 UTC = 14:30 Tehran
 MIN = 60.0
@@ -780,7 +780,7 @@ class TestProxyAndSecrets(unittest.TestCase):
                 NewsResearcher({"mode": "search"}, state_dir=None, env=dict(ENV, KIMI_HTTPS_PROXY=bad))
 
     def test_key_and_proxy_credentials_never_logged(self):
-        proxy = "http://tunneluser:tunnelPW-98765@127.0.0.1:1081"
+        proxy = "https://tunneluser:tunnelPW-98765@proxy.example.net:1081"
         clock = Clock()
         leak = "failed via %s with header Bearer %s" % (proxy, KEY)
         script = [urllib.error.URLError(leak), ConnectionResetError(leak), socket.timeout(leak),
@@ -794,10 +794,10 @@ class TestProxyAndSecrets(unittest.TestCase):
             b2 = r.research(T0, force=True)
         text = "\n".join(logs.output) + b1.error + b2.error + repr(r) + json.dumps(r.status(T0))
         self.assertFalse(b1.ok or b2.ok)
-        for secret in (KEY, "tunnelPW-98765", "tunneluser"):
+        for secret in (KEY, "tunnelPW-98765", "tunneluser"):  # gitleaks:allow -- synthetic test fixture; no production credential
             self.assertNotIn(secret, text)
         self.assertIn("<redacted>", text)
-        self.assertEqual(r.proxy_display, "http://***@127.0.0.1:1081")
+        self.assertEqual(r.proxy_display, "https://***@proxy.example.net:1081")
 
     def test_no_secret_in_state_files(self):
         d = tempfile.mkdtemp(prefix="newstest_")
@@ -1231,7 +1231,7 @@ class TestAbort(NewsTestBase):
 
 
 class TestRedactionBoundary(unittest.TestCase):
-    PROXY = "http://tunneluser:tunnelPW-98765@127.0.0.1:1081"
+    PROXY = "https://tunneluser:tunnelPW-98765@proxy.example.net:1081"
 
     def test_secrets_straddling_the_truncation_point_never_leak(self):
         pw = "tunnelPW-98765"
@@ -1246,7 +1246,7 @@ class TestRedactionBoundary(unittest.TestCase):
                 self.assertNotIn(frag, b.error, "pad %d leaks %r: %r" % (pad, frag, b.error))
 
     def test_a_secret_already_cut_short_is_still_redacted(self):
-        secrets = [KEY, "tunnelPW-98765", "tunneluser"]
+        secrets = [KEY, "tunnelPW-98765", "tunneluser"]  # gitleaks:allow -- synthetic test fixture; no production credential
         for text in ("error at http://tunneluser:tunnelPW-987...", "key sk-NEWSTES...", "header Bearer sk-NEWSTESTK",
                      "partial " + KEY[:12]):
             out = redact(text, secrets)
@@ -1416,6 +1416,64 @@ class TestProxyIsolation(unittest.TestCase):
         self.assertEqual(self.seen[-1][1], "Basic " + base64.b64encode(b"u@ser:p:ss").decode("ascii"))
         self.assertIsInstance([h for h in tr.opener.handlers if isinstance(h, urllib.request.ProxyHandler)][0],
                               StrictProxyHandler)
+
+
+class TestProxyUrlValidation(unittest.TestCase):
+    def test_partial_proxy_credentials_are_rejected_without_leaking_them(self):
+        from bitpin.news import parse_proxy_url
+
+        for value in (
+                "http://alice@127.0.0.1:8080",
+                "http://:s3cr3t@127.0.0.1:8080",
+                "http://alice:@127.0.0.1:8080"):
+            with self.subTest(value=value):
+                with self.assertRaises(NewsConfigError) as caught:
+                    parse_proxy_url(value)
+                message = str(caught.exception)
+                self.assertIn("both proxy username and password", message)
+                self.assertNotIn("alice", message)
+                self.assertNotIn("s3cr3t", message)
+
+    def test_proxy_credentials_require_https_transport(self):
+        from bitpin.news import parse_proxy_url
+
+        with self.assertRaises(NewsConfigError) as caught:
+            parse_proxy_url("http://alice:s3cr3t@proxy.example.net:8080")
+        message = str(caught.exception)
+        self.assertIn("must use an https:// proxy URL", message)
+        self.assertNotIn("alice", message)
+        self.assertNotIn("s3cr3t", message)
+
+    def test_https_proxy_credentials_are_accepted(self):
+        from bitpin.news import parse_proxy_url
+
+        value = "https://alice:s3cr3t@proxy.example.net:8443"
+        self.assertEqual(parse_proxy_url(value), value)
+
+    def test_malformed_bracketed_proxy_host_raises_config_error(self):
+        from bitpin.news import parse_proxy_url
+
+        for value in ("http://[::1:8080",):
+            with self.subTest(value=value):
+                with self.assertRaises(NewsConfigError) as caught:
+                    parse_proxy_url(value)
+                self.assertIn("not a valid proxy URL", str(caught.exception))
+                self.assertNotIn(value, str(caught.exception))
+
+    def test_proxy_urls_reject_whitespace_controls_and_backslashes(self):
+        from bitpin.news import parse_proxy_url
+
+        values = (
+            "http://127.0.0.1:8080\r\nX-Injected: yes",
+            "http://127.0.0.1:8080\t",
+            "http://127.0.0.1\\evil:8080",
+            " http://127.0.0.1:8080",
+        )
+        for value in values:
+            with self.subTest(value=repr(value)):
+                with self.assertRaises(NewsConfigError) as caught:
+                    parse_proxy_url(value)
+                self.assertIn("whitespace, control characters, or backslashes", str(caught.exception))
 
 
 class TestConfigNewKeys(unittest.TestCase):

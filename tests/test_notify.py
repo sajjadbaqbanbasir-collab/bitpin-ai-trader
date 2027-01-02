@@ -24,7 +24,7 @@ from bitpin.notify import (Notifier, Renderer, Secrets, TelegramClient, Telegram
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOKEN = "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsawQ"
-KIMI_KEY = "sk-NOTIFYTESTKEY1234567890abcdef"
+KIMI_KEY = "sk-NOTIFYTESTKEY1234567890abcdef"  # gitleaks:allow -- synthetic test fixture; no production credential
 CHAT = 111222333
 CHAT2 = 444555666
 OTHER = 999888777
@@ -1823,7 +1823,7 @@ class TestPersistence(Base):
         n.start()
         n.step()
         self.tg.sent.clear()
-        jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NSJ9.abcdefghijklmnop"
+        jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NSJ9.abcdefghijklmnop"  # gitleaks:allow -- synthetic test fixture; no production credential
         n.enqueue("x1", "warning", "error: Authorization: Bearer %s / key %s" % (jwt, KIMI_KEY))
         n.deliver()
         n.reply(CHAT, "echo %s and bot%s" % (KIMI_KEY, TOKEN))

@@ -118,8 +118,25 @@ class TestParsing(unittest.TestCase):
             with self.assertRaises(nf.FeedError) as cm:
                 nf.parse_feed(body)
             self.assertIn(why, str(cm.exception), body[:40])
-        # an external DOCTYPE without an internal subset is harmless (expat never fetches it)
-        self.assertEqual(len(nf.parse_feed(b'<!DOCTYPE rss SYSTEM "http://x/rss.dtd">' + RSS_COINDESK[38:])), 2)
+        # External DTDs are rejected too: no remote or local DTD declarations are accepted.
+        with self.assertRaises(nf.FeedError):
+            nf.parse_feed(b'<!DOCTYPE rss SYSTEM "http://x/rss.dtd">' + RSS_COINDESK[38:])
+
+    def test_non_utf8_xml_is_refused_before_entity_scanning(self):
+        bomb = ('<?xml version="1.0"?><!DOCTYPE lolz [<!ENTITY lol "lol">]>'
+                '<rss><channel><item><title>&lol;</title></item></channel></rss>')
+        for encoding, bom in (("utf-16-le", b"\\xff\\xfe"), ("utf-16-be", b"\\xfe\\xff"),
+                              ("utf-32-le", b"\\xff\\xfe\\x00\\x00"),
+                              ("utf-32-be", b"\\x00\\x00\\xfe\\xff")):
+            with self.subTest(encoding=encoding):
+                encoded = bomb.encode(encoding)
+                # Also reject XML without a declaration: the first bytes are then
+                # not the "<?" signatures, but NUL bytes still identify UTF-16/32.
+                plain_feed = "<rss><channel><item><title>x</title></item></channel></rss>"
+                encoded_plain_feed = plain_feed.encode(encoding)
+                for body in (bom + encoded, encoded, encoded_plain_feed, b" " + encoded_plain_feed):
+                    with self.assertRaises(nf.FeedError):
+                        nf.parse_feed(body)
 
     def test_text_cleaning_keeps_persian_joiners_and_drops_overrides(self):
         t = nf.clean_feed_text(u"<b>بانک‌ها</b> ‮evil‬  x\x00y", 100)
@@ -216,6 +233,22 @@ class TestFetching(unittest.TestCase):
         res = nf.fetch_feeds([nf.Feed("reuters.com", "https://r/feed", "proxy")], fake, has_proxy=False)
         self.assertFalse(res[0].ok)
         self.assertEqual([c[1] for c in fake.calls], ["direct"])
+
+    def test_proxy_required_fails_closed_when_missing(self):
+        fake = FakeFeeds(default=(200, RSS_REUTERS))
+        res = nf.fetch_feeds([nf.Feed("reuters.com", "https://r/feed", "proxy")], fake,
+                             has_proxy=False, require_proxy=True)
+        self.assertFalse(res[0].ok)
+        self.assertIn("required feed proxy", res[0].error)
+        self.assertEqual(fake.calls, [])
+
+    def test_proxy_required_never_falls_back_to_direct(self):
+        fake = FakeFeeds({("https://r/feed", "proxy"): ConnectionResetError("proxy down"),
+                          ("https://r/feed", "direct"): (200, RSS_REUTERS)})
+        res = nf.fetch_feeds([nf.Feed("reuters.com", "https://r/feed", "proxy")], fake,
+                             has_proxy=True, require_proxy=True)
+        self.assertFalse(res[0].ok)
+        self.assertEqual([call[1] for call in fake.calls], ["proxy"])
 
 
 class TestMessagesAndRefs(unittest.TestCase):
@@ -377,16 +410,44 @@ class TestFeedsResearch(FeedsTestBase):
         self.assertIn("written by a separate news-research model", b.prompt_block(T0 + 60))
 
 
+class TestFeedTransportSecurity(unittest.TestCase):
+    def test_feed_redirects_are_never_followed_automatically(self):
+        handler = news_mod._NoRedirect()
+        # Every standard redirect class must be surfaced as an HTTP response,
+        # not silently followed by urllib (including method-preserving redirects).
+        for status, reason in ((301, "Moved Permanently"), (302, "Found"), (303, "See Other"),
+                               (307, "Temporary Redirect"), (308, "Permanent Redirect")):
+            with self.subTest(status=status):
+                self.assertIsNone(handler.redirect_request(
+                    object(), object(), status, reason, {}, "https://internal.example/private"
+                ))
+
+
 class TestConfig(unittest.TestCase):
     def test_mode_and_feeds(self):
         self.assertEqual(validate_news_config({})["mode"], "feeds")
         self.assertIsNone(validate_news_config({})["feeds"])
+        self.assertFalse(validate_news_config({})["feeds_require_proxy"])
+        self.assertTrue(validate_news_config({"feeds_require_proxy": True})["feeds_require_proxy"])
+        with self.assertRaises(NewsConfigError):
+            validate_news_config({"feeds_require_proxy": "true"})
         self.assertEqual(validate_news_config({"mode": "search"})["mode"], "search")
         self.assertEqual(validate_news_config({"feeds": ["https://www.tasnimnews.ir/rss",
                                                          "https://www.tasnimnews.ir/rss"]})["feeds"],
                          ["https://www.tasnimnews.ir/rss"])
         for bad in ({"mode": "rss"}, {"mode": None, "feeds": "https://x.com/rss"}, {"feeds": ["ftp://x.com/rss"]},
-                    {"feeds": ["https://127.0.0.1/rss"]}, {"feeds": ["https://user:pw@x.com/rss"]},
+                    {"feeds": ["http://news.example.com/rss"]}, {"feeds": ["https://news.example.com:8443/rss"]},
+                    {"feeds": ["https://news.example.com:444/rss"]}, {"feeds": ["https://127.0.0.1/rss"]},
+                    {"feeds": ["https://router.local/rss"]}, {"feeds": ["https://service.internal/rss"]},
+                    {"feeds": ["https://host.test/rss"]}, {"feeds": ["https://host.example/rss"]},
+                    {"feeds": ["https://host.invalid/rss"]}, {"feeds": ["https://hidden.onion/rss"]},
+                    {"feeds": ["https://device.home.arpa/rss"]}, {"feeds": ["https://home.arpa/rss"]},
+                    # A trailing DNS root dot must not bypass reserved-domain checks.
+                    {"feeds": ["https://router.local./rss"]}, {"feeds": ["https://service.internal./rss"]},
+                    {"feeds": ["https://host.example./rss"]}, {"feeds": ["https://localhost./rss"]},
+                    # IPv6 literals, including loopback, are not public feed hostnames.
+                    {"feeds": ["https://[::1]/rss"]}, {"feeds": ["https://[::ffff:127.0.0.1]/rss"]},
+                    {"feeds": ["https://user:pw@x.com/rss"]},
                     {"feeds": ["https://x.com/a b"]}, {"feeds": ["https://x.com/" + "a" * 400]},
                     {"feeds": ["https://x.com/%d" % i for i in range(31)]}, {"feeds": [5]}):
             with self.assertRaises(NewsConfigError, msg=str(bad)[:60]):
