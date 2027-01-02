@@ -122,7 +122,7 @@ class PublicBookRecordTests(unittest.TestCase):
                 "symbol": "DOGE_USDT", "notional_quote": "0.5",
                 "decision_at": 1700000001.0, "side": "buy",
                 "execution_mode": "paper_only", "order_authorized": False,
-            }) + "\\n")
+            }) + "\n")
         output = io.StringIO()
         with redirect_stdout(output):
             code = paper_fill_sim.main([
