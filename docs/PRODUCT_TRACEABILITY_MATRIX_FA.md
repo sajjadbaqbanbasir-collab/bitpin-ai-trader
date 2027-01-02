@@ -108,6 +108,18 @@
 هیچ‌کدام از این پنج مورد با ادعا یا مقدار ساختگی پر نمی‌شود؛ تا فراهم‌شدن شواهد،
 وضعیت ردیف ۲۴ «بخشی» می‌ماند.
 
+## ردیابی N97/N100/N101 — زنجیرهٔ intent به paper
+
+سه یافتهٔ باز، اندازه‌گیری‌شده در
+`docs/AUDIT_2027-01-02_FORTYFIFTH_PASS_OPENHANDS.md`، مسیر «پژوهش → intent → شبیه‌سازی paper →
+گزارش» را ناقص نگه می‌دارند. هیچ‌کدام با مقدار ساختگی پر نمی‌شود.
+
+| یافته | شاهد واقعی | اثر بر ردیف |
+|---|---|---|
+| **N97** | `scripts/paper_fill_sim.py` آرگومان `--intents PATH` را اجباری می‌کند و ورودی باید دست‌نویس باشد؛ `bitpin/portfolio_replay.py:61 build_paper_buy_decisions` به `INTENT_FIELDS` (`bitpin/paper_fill_simulation.py:67`) تصویر نمی‌شود | ردیف ۳۹ («اتصال به paper runner کامل نیست») |
+| **N100** | `report_from_path` و `aggregate_intent_outcomes` در `bitpin/paper_intent_journal.py:231,272` بیرون از `tests/` هیچ فراخوان‌کننده ندارند و `scripts/` هیچ CLI intent ندارد | ردیف ۲۴ (نرخ پرشدن/رد محاسبه می‌شود ولی برای کاربر قابل دریافت نیست) |
+| **N101** | `IntentOutcomeJournal.append` (`bitpin/paper_intent_journal.py:168-184`) بین بررسی کش شناسه و نوشتن قفل ندارد؛ دو نویسنده با کش از پیش بارگذاری‌شده دو ردیف با یک `attempt_id` می‌نویسند و `read_intent_journal:223-225` کل فایل را برای همیشه رد می‌کند | ردیف ۲۴ (دوام شاهد ثبت‌شده) |
+
 ## موانع و ریسک‌های تأییدشده در baseline
 
 1. مسیرهای LiveBroker و CLI زنده در پروژه وجود دارند؛ این شاخه/مأموریت نباید به‌اشتباه «کل محصول فاقد live» توصیف شود.
