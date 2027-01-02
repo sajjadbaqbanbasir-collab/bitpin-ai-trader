@@ -57,7 +57,7 @@
 | 36 | **Kimi Integration** | bitpin/llm.py, kimi.example.json, scripts/run_bot.py | مسیر legacy موجود؛ رایگان‌بودن تضمین نیست و در صفرهزینه باید optional/off باشد | عدم وابستگی core به Kimi؛ فعال‌سازی فقط با هزینه صفر تأییدشده | تست disabled/no-key path و timeout/fallback; وابستگی: LLM Abstraction |
 | 37 | **OpenRouter Integration** | bitpin/llm.py, config examples | مسیر legacy موجود؛ پرداختی/هزینه‌دار ممکن است | در حالت صفرهزینه خاموش؛ هیچ کلید یا مصرف پولی | تست provider disabled و cost guard; وابستگی: LLM Abstraction |
 | 38 | **LLM Provider Abstraction** | bitpin/llm.py, news.py | انتزاع provider موجود؛ هزینه صفر و failover نیازمند ممیزی | core بدون LLM کار کند؛ timeout/fallback و provenance ثبت شود | تست no-provider, timeout, malformed output; وابستگی: Kimi; OpenRouter |
-| 39 | **Memecoin Research Module** | bitpin/memecoin_research.py, scripts/memecoin_research.py | ماژول مستقل read-only موجود؛ اتصال به paper runner کامل نیست | گزارش مستقل و safe; هر اتصال paper-only بدون authorization | تست no Broker imports, fail-closed gates, report integrity; وابستگی: Market Scanner; News; Token Risk |
+| 39 | **Memecoin Research Module** | bitpin/memecoin_research.py, scripts/memecoin_research.py, bitpin/paper_intent_projection.py, scripts/paper_intent_project.py | ماژول مستقل read-only موجود؛ اتصال به paper runner اکنون از طریق `scripts/paper_intent_project.py` کامل است (N97 بسته شد) | گزارش مستقل و safe; هر اتصال paper-only بدون authorization | تست no Broker imports, fail-closed gates, report integrity, projection→paper_fill_sim end-to-end; وابستگی: Market Scanner; News; Token Risk |
 | 40 | **Automated Testing and CI** | .github/workflows/*, tests/ | CI فعال؛ تعداد/پوشش و معیارهای محصول نیازمند ممیزی | تست‌های Python، امنیت و research با artifact قابل بازبینی | CI matrix 3.11/3.12، security, integration, coverage gaps; وابستگی: All modules |
 
 ## ردیابی N87/N89 — گزارش تجمیعی ledger Paper
@@ -139,12 +139,13 @@ CLI فقط‌خواندنی بسته شد:
 
 یافته‌های باز، اندازه‌گیری‌شده در
 `docs/AUDIT_2027-01-02_FORTYFIFTH_PASS_OPENHANDS.md`، مسیر «پژوهش → intent → شبیه‌سازی paper →
-گزارش» را ناقص نگه می‌دارند. هیچ‌کدام با مقدار ساختگی پر نمی‌شود. **N100 و N101 بسته شدند**
-(`docs/AUDIT_2027-01-02_FORTYSEVENTH_PASS_OPENHANDS.md`، بخش «ردیابی N100»)؛ N97 هنوز باز است.
+گزارش» را ناقص نگه می‌دارند. هیچ‌کدام با مقدار ساختگی پر نمی‌شود. **N97، N100 و N101 بسته شدند**
+(`docs/AUDIT_2027-01-02_FORTYSEVENTH_PASS_OPENHANDS.md`، بخش «ردیابی N100»، و
+`docs/AUDIT_2027-01-02_FIFTYFIRST_PASS_OPENHANDS.md`، بخش «ردیابی N97»).
 
 | یافته | شاهد واقعی | اثر بر ردیف |
 |---|---|---|
-| **N97** | `scripts/paper_fill_sim.py` آرگومان `--intents PATH` را اجباری می‌کند و ورودی باید دست‌نویس باشد؛ `bitpin/portfolio_replay.py:61 build_paper_buy_decisions` به `INTENT_FIELDS` (`bitpin/paper_fill_simulation.py:67`) تصویر نمی‌شود | ردیف ۳۹ («اتصال به paper runner واقعی کامل نیست») |
+| **N97 — بسته شد** | `bitpin/paper_intent_projection.py:project_paper_intents` تنها نگاشتِ `build_paper_buy_decisions` به `INTENT_FIELDS` را انجام می‌دهد و `scripts/paper_intent_project.py` تنها فراخوان‌کنندهٔ محصولی آن است: `--report`، `--quote-asset`، `--budget-quote` (اجباری)، `--out`، `--max-positions`، `--allocation-pct`، `--format json\|text`، کدهای خروج ۰/۲/۴/۵. `notional_quote` از `budget_quote` همان تصمیم و با برش (نه گرد کردن) به ۸ رقم اعشار ساخته می‌شود؛ `decision_at` همان `generated_at` واقعی گزارش است. گزارش بدون timestamp، بودجهٔ نامثبت، یا quote نامعتبر با نام رد می‌شود و `--out` نوشته نمی‌شود. `grep -rn "project_paper_intents" --include=*.py . \| grep -v ^./tests/` سه مورد (تعریف، CLI، تست) را نشان می‌دهد؛ تست end-to-end خروجی را به `scripts/paper_fill_sim.py` می‌دهد و `filled` می‌گیرد | ردیف ۳۹ («اتصال به paper runner واقعی کامل نیست») |
 | **N100 — بسته شد** | `scripts/paper_intent_report.py` تنها فراخوان‌کنندهٔ محصولی `report_from_path`/`aggregate_intent_outcomes` است: `--journal`، `--format json\|text`، کدهای خروج ۰/۴/۵، رد fail-closed با نام `refused_journal_*` و بدون هیچ نرخی. `grep -rn "report_from_path\\|aggregate_intent_outcomes" --include=*.py . | grep -v ^./tests/` اکنون دو تعریف به‌علاوهٔ همین CLI را نشان می‌دهد | ردیف ۲۴ (نرخ پرشدن/رد اکنون از ژورنال intent قابل دریافت است) |
 | **N101 — بسته شد** | `IntentOutcomeJournal.append` اکنون قفل انحصاری قابل‌حمل (`fcntl.flock` / `msvcrt.locking`) را پیش از بررسی شناسه می‌گیرد و تا پایان نوشتن نگه می‌دارد؛ کش شناسه‌ها با `(dev, inode, size, mtime)` اعتبارسنجی مجدد می‌شود. دو فرایند واقعی که هر دو از پیش بارگذاری کرده‌اند: `['appended', 'duplicate']`، یک ردیف روی دیسک، `attempted=1`. کران انتظار `--journal-lock-timeout` (۰٫۰۵..۶۰ ثانیه) است و قفل نویسندهٔ زنده هرگز گرفته نمی‌شود | ردیف ۲۴ (دوام شاهد ثبت‌شده) |
 
