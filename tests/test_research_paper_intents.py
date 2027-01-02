@@ -108,7 +108,7 @@ class ResearchPaperIntentTests(unittest.TestCase):
             result = subprocess.run(command, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             snapshot = {
-                "symbol": "AAA_USDT", "observed_at": 1700000001.0,
+                "symbol": "AAA_USDT", "observed_at": 1699999999.9,
                 "bid_levels": [["9.9", "100"]], "ask_levels": [["10.1", "100"]],
             }
             with open(snapshots_path, "w", encoding="utf-8") as handle:
@@ -123,7 +123,7 @@ class ResearchPaperIntentTests(unittest.TestCase):
             payload = json.loads(result.stdout)
             self.assertEqual(payload["execution_mode"], "paper_only")
             self.assertIs(payload["order_authorized"], False)
-            self.assertEqual(payload["summary"]["accepted_intents"], 1)
+            self.assertEqual(payload["summary"]["filled"], 1)
 
 
 if __name__ == "__main__":
